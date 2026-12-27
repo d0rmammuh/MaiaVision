@@ -2,7 +2,7 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered exclusively by **Maia-3 ONNX** inside a Liquid Glass interface.
 
-> **Latest Release:** `v23.7` • **Author:** `@Dormammuh`
+> **Latest Release:** `v23.7.1` • **Author:** `@Dormammuh`
 
 ## Key Features
 

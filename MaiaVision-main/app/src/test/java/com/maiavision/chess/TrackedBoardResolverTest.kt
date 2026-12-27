@@ -66,4 +66,17 @@ class TrackedBoardResolverTest {
         assertNull(override.board.enPassantSquare)
         assertNull(override.transitionMove)
     }
+
+    @Test
+    fun staleDomSideGuessOnUnchangedPlacementNeverFlipsTurn() {
+        val start = ChessBoard.startingPosition()
+        val afterE4 = start.applyMove(Move.fromUci("e2e4")!!)
+        val first = TrackedBoardResolver.resolve(start, domFallback(afterE4))
+        // Simulate stale JS __maiaLastSide reporting White while pieces are already on the post-e4 board:
+        val staleTurnObs = domFallback(afterE4, Color.WHITE)
+        val resolved = TrackedBoardResolver.resolve(first.board, staleTurnObs)
+        assertEquals(first.board.toFen(), resolved.board.toFen())
+        assertEquals(Color.BLACK, resolved.board.sideToMove)
+        assertNull(resolved.transitionMove)
+    }
 }

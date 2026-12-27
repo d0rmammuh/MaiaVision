@@ -15,8 +15,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Auto-increments on every GitHub Actions build for smooth in-place APK updates
-        versionCode = 23700 + ciRunNumber
-        versionName = "23.7"
+        versionCode = 23710 + ciRunNumber
+        versionName = "23.7.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -126,7 +126,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
-val resolvedVersionName: String = android.defaultConfig.versionName ?: "23.7"
+val resolvedVersionName: String = android.defaultConfig.versionName ?: "23.7.1"
 tasks.register("printVersionName") {
     doLast { println("APP_VERSION_NAME=$resolvedVersionName") }
 }

@@ -504,6 +504,7 @@ class WebChessActivity : ComponentActivity() {
     private var lastBestBeforeMove: String? = null
     private val webMoveHandler = Handler(Looper.getMainLooper())
     private val webMoveCallbackToken = Any()
+    private var activeNativeDragToken: Any? = null
     private var lastArrowTapAtMs: Long = 0L
     @Volatile private var lastSiteBoardRect: Rect? = null
     @Volatile private var lastSiteBoardFlipped: Boolean = false
@@ -1693,8 +1694,104 @@ class WebChessActivity : ComponentActivity() {
         val js = """
             (function(){
               try {
-                var boards = document.querySelectorAll('wc-chess-board, chess-board, [data-cy="board"]');
                 var from = '$fromAlg', to = '$toAlg', promo = '$promotionChar';
+                var fromFile = from.charCodeAt(0) - 97, fromRank = parseInt(from[1], 10) - 1;
+                var toFile = to.charCodeAt(0) - 97, toRank = parseInt(to[1], 10) - 1;
+
+                // Lichess / Chessground (cg-board): exact CSS-pixel square centers computed in JS at dispatch time.
+                // Avoids Kotlin viewport scaling errors, Main-thread MotionEvent queue lag and overlapping drags.
+                var cg = document.querySelector('cg-board');
+                if (cg) {
+                  var wrap = cg.closest('.cg-wrap');
+                  var flipped = !!(wrap && wrap.classList.contains('orientation-black'));
+                  if (!flipped && wrap) {
+                    var rEl = wrap.querySelector('coords.ranks');
+                    if (rEl && rEl.classList.contains('black')) flipped = true;
+                  }
+                  var rect = cg.getBoundingClientRect();
+                  if (rect.width > 80 && rect.height > 80) {
+                    var sqW = rect.width / 8, sqH = rect.height / 8;
+                    var fromRow = flipped ? fromRank : (7 - fromRank);
+                    var fromCol = flipped ? (7 - fromFile) : fromFile;
+                    var toRow = flipped ? toRank : (7 - toRank);
+                    var toCol = flipped ? (7 - toFile) : toFile;
+                    var sx = rect.left + (fromCol + 0.5) * sqW, sy = rect.top + (fromRow + 0.5) * sqH;
+                    var ex = rect.left + (toCol + 0.5) * sqW, ey = rect.top + (toRow + 0.5) * sqH;
+
+                    if (window.__maiaCgCancel) { try { window.__maiaCgCancel(); } catch (e) {} }
+                    var token = (window.__maiaCgToken || 0) + 1;
+                    window.__maiaCgToken = token;
+                    var timers = [];
+                    window.__maiaCgCancel = function() {
+                      for (var k = 0; k < timers.length; k++) clearTimeout(timers[k]);
+                    };
+
+                    function tapPoint(type, x, y, buttons) {
+                      var opts = {
+                        bubbles: true, cancelable: true, composed: true, view: window,
+                        clientX: x, clientY: y, button: 0, buttons: buttons
+                      };
+                      var ev;
+                      if (window.PointerEvent) {
+                        opts.pointerId = 1; opts.pointerType = 'mouse'; opts.isPrimary = true;
+                        ev = new PointerEvent(type, opts);
+                      } else {
+                        var mt = type.indexOf('down') >= 0 ? 'mousedown' : (type.indexOf('up') >= 0 ? 'mouseup' : 'mousemove');
+                        ev = new MouseEvent(mt, opts);
+                      }
+                      cg.dispatchEvent(ev);
+                    }
+
+                    function handlePromotionIfNeeded() {
+                      if (!promo) {
+                        if (window.__maiaForceTick) window.__maiaForceTick();
+                        return;
+                      }
+                      var roleMap = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
+                      var role = roleMap[promo] || 'queen';
+                      var tries = 0;
+                      function tryPick() {
+                        if (token !== window.__maiaCgToken) return;
+                        tries++;
+                        var sel = '#promotion-choice piece.' + role + ', .promotion-choice piece.' + role +
+                                  ', .promotion-choice .' + role + ', .cg-wrap .promotion-choice .' + role +
+                                  ', [class*="promotion"] piece.' + role;
+                        var el = document.querySelector(sel);
+                        if (el) {
+                          var r = el.getBoundingClientRect();
+                          var px = r.left + r.width * 0.5, py = r.top + r.height * 0.5;
+                          tapPoint('pointerdown', px, py, 1);
+                          timers.push(setTimeout(function() {
+                            if (token !== window.__maiaCgToken) return;
+                            tapPoint('pointerup', px, py, 0);
+                            if (window.__maiaForceTick) window.__maiaForceTick();
+                          }, 35));
+                          return;
+                        }
+                        if (tries < 10) {
+                          timers.push(setTimeout(tryPick, 65));
+                        } else {
+                          if (window.__maiaForceTick) window.__maiaForceTick();
+                        }
+                      }
+                      timers.push(setTimeout(tryPick, 40));
+                    }
+
+                    tapPoint('pointerdown', sx, sy, 1);
+                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.25, sy + (ey - sy) * 0.25, 1); }, 18));
+                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.55, sy + (ey - sy) * 0.55, 1); }, 36));
+                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.85, sy + (ey - sy) * 0.85, 1); }, 54));
+                    timers.push(setTimeout(function() {
+                      if (token !== window.__maiaCgToken) return;
+                      tapPoint('pointerup', ex, ey, 0);
+                      handlePromotionIfNeeded();
+                    }, 76));
+                    return 'lichess-js-ok';
+                  }
+                }
+
+                // Chess.com internal board API path (when available).
+                var boards = document.querySelectorAll('wc-chess-board, chess-board, [data-cy="board"]');
                 for (var i = 0; i < boards.length; i++) {
                   var g = boards[i] && boards[i].game;
                   if (!g || typeof g.move !== 'function' || typeof g.getLegalMoves !== 'function') continue;
@@ -1720,7 +1817,10 @@ class WebChessActivity : ComponentActivity() {
 
         webView.evaluateJavascript(js) { result ->
             if (isDestroyed) return@evaluateJavascript
-            if (result?.trim('"') != "api-ok") {
+            val resCode = result?.trim('"')
+            if (resCode == "lichess-js-ok") {
+                // JS sequence self-completes on Lichess, handles promotion, and triggers __maiaForceTick.
+            } else if (resCode != "api-ok") {
                 performNativeBoardDrag(resolvedMove, promotionChar)
             } else {
                 val postTickMs = if (isBotBulletFastMode() || currentPrefs.botInstantMoveAnim) 95L else 180L
@@ -1735,6 +1835,9 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun performNativeBoardDrag(move: Move, promotionChar: String): Boolean {
+        cancelActiveNativeDrag()
+        val dragToken = Any()
+        activeNativeDragToken = dragToken
         val rect = lastSiteBoardRect ?: return false
         if (rect.width() < 80 || rect.height() < 80) return false
         val sqW = rect.width() / 8f
@@ -1767,7 +1870,7 @@ class WebChessActivity : ComponentActivity() {
                         )
                     }
                 },
-                webMoveCallbackToken,
+                dragToken,
                 downTime + step * stepIntervalMs
             )
         }
@@ -1776,15 +1879,20 @@ class WebChessActivity : ComponentActivity() {
                 if (isDestroyed) return@Runnable
                 dispatchWebTouch(MotionEvent.ACTION_UP, ex, ey, downTime)
                 webMoveHandler.postAtTime(
-                    Runnable { if (!isDestroyed) afterWebMoveDispatched(promotionChar) },
-                    webMoveCallbackToken,
+                    Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) afterWebMoveDispatched(promotionChar) },
+                    dragToken,
                     SystemClock.uptimeMillis() + afterTickMs
                 )
             },
-            webMoveCallbackToken,
+            dragToken,
             downTime + upAfterMs
         )
         return true
+    }
+
+    private fun cancelActiveNativeDrag() {
+        activeNativeDragToken?.let { token -> webMoveHandler.removeCallbacksAndMessages(token) }
+        activeNativeDragToken = null
     }
 
     private fun dispatchWebTouch(action: Int, x: Float, y: Float, downTime: Long) {
@@ -1816,8 +1924,9 @@ class WebChessActivity : ComponentActivity() {
             """.trimIndent()
             webView.evaluateJavascript(promoJs, null)
         }
+        // Keep __maiaPrevGrid intact so turn inference sees the real before/after diff after our move.
         webView.evaluateJavascript(
-            "window.__maiaPrevGrid = null; if (window.__maiaForceTick) window.__maiaForceTick();",
+            "if (window.__maiaForceTick) window.__maiaForceTick();",
             null
         )
     }
@@ -2346,6 +2455,7 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun onBotPositionChanged(transitionUci: String?, positionKey: String) {
+        cancelActiveNativeDrag()
         val active = hudState.botEnabled && !hudState.botPaused
         val now = SystemClock.uptimeMillis()
         val change = botSession.onPositionChanged(transitionUci, now, active)
@@ -3655,7 +3765,7 @@ class WebChessActivity : ComponentActivity() {
         if (!isAllowedChessUrl(webView.url)) return
         val fen = p.fen
         val flipped = p.flipped
-        val site = p.site
+        val site = if (webView.url?.lowercase()?.contains("lumichess.com") == true) "Lumichess" else p.site
         val turnSrc = p.turnSrc
         val playerIsWhite = p.playerWhite
         val oppRating = p.oppRating
@@ -3681,8 +3791,18 @@ class WebChessActivity : ComponentActivity() {
         val wvW = webView.width.toDouble()
         val wvH = webView.height.toDouble()
         val dpr = resources.displayMetrics.density.toDouble()
-        val scaleX = if (vw > 50.0 && wvW > 50.0) (wvW / vw) else dpr
-        val scaleY = if (vh > 50.0 && wvH > 50.0) (wvH / vh) else dpr
+        // A chessboard is square on screen: X and Y must use one uniform scale factor.
+        // innerHeight-based scaleY distorted Y under wide-viewport sizing and caused 1-square-off touches.
+        val webScale = webView.scale.toDouble()
+        val uniformScale = if (webScale.isFinite() && webScale in 0.25..4.0) {
+            webScale
+        } else if (vw > 50.0 && wvW > 50.0) {
+            (wvW / vw)
+        } else {
+            dpr
+        }
+        val scaleX = uniformScale
+        val scaleY = uniformScale
         val left = (rawLeft * scaleX).toInt()
         val top = (rawTop * scaleY).toInt()
         val right = (rawRight * scaleX).toInt()
@@ -3888,6 +4008,7 @@ class WebChessActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        cancelActiveNativeDrag()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         premoveWatchJob?.cancel()
         smartPremoveJob?.cancel()
@@ -4401,9 +4522,19 @@ class WebChessActivity : ComponentActivity() {
                 var grid = Array.from({length:8}, function(){ return Array(8).fill(null); });
                 pieces.forEach(function(el) {
                   if (el.classList.contains('ghost')) return;
-                  var pr = el.getBoundingClientRect();
-                  var col = Math.round((pr.left - rect.left) / sqW);
-                  var row = Math.round((pr.top - rect.top) / sqH);
+                  var col = -1, row = -1;
+                  // Chessground sets inline style.transform to the FINAL target square immediately;
+                  // getBoundingClientRect() mid-animation reads interpolated positions one square early/late.
+                  var st = (el.getAttribute && el.getAttribute('style')) || '';
+                  var tm = st.match(/translate3d\s*\(\s*(-?[0-9.]+)px\s*,\s*(-?[0-9.]+)px/) || st.match(/translate\s*\(\s*(-?[0-9.]+)px\s*,\s*(-?[0-9.]+)px/);
+                  if (tm) {
+                    col = Math.round(parseFloat(tm[1]) / sqW);
+                    row = Math.round(parseFloat(tm[2]) / sqH);
+                  } else {
+                    var pr = el.getBoundingClientRect();
+                    col = Math.round(((pr.left + pr.width * 0.5) - rect.left) / sqW - 0.5);
+                    row = Math.round(((pr.top + pr.height * 0.5) - rect.top) / sqH - 0.5);
+                  }
                   if (col < 0 || col > 7 || row < 0 || row > 7) return;
                   var f = flipped ? (7 - col) : col;
                   var r = flipped ? row : (7 - row);
@@ -4415,10 +4546,19 @@ class WebChessActivity : ComponentActivity() {
 
                 var side = null;
                 var src = 'Diff';
-                if (document.querySelector('.rclock-white.running')) { side = 'w'; src = 'Clk'; }
-                else if (document.querySelector('.rclock-black.running')) { side = 'b'; src = 'Clk'; }
+                if (document.querySelector('.rclock-white.running, .rclock.white.running, .rclock[data-color="white"].running')) { side = 'w'; src = 'Clk'; }
+                else if (document.querySelector('.rclock-black.running, .rclock.black.running, .rclock[data-color="black"].running')) { side = 'b'; src = 'Clk'; }
                 if (!side) {
-                  var moves = document.querySelectorAll('l4x kwdb, .tview2 move, rm6 u8t');
+                  var plyEls = document.querySelectorAll('[data-ply]');
+                  var maxPly = 0;
+                  for (var pi = 0; pi < plyEls.length; pi++) {
+                    var pv = parseInt(plyEls[pi].getAttribute('data-ply') || '0', 10);
+                    if (pv > maxPly) maxPly = pv;
+                  }
+                  if (maxPly > 0) { side = (maxPly % 2 === 0) ? 'w' : 'b'; src = 'Ply'; }
+                }
+                if (!side) {
+                  var moves = document.querySelectorAll('l4x, kwdb, .tview2 move, .moves move');
                   if (moves && moves.length > 0) { side = (moves.length % 2 === 0) ? 'w' : 'b'; src = 'Ply'; }
                 }
                 var diffSide = inferTurnFromGridDiff(grid);
