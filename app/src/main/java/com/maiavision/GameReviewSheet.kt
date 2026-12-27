@@ -1204,8 +1204,19 @@ private fun MoveQualityBreakdownCard(
                                     modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                             } else {
+                                // Fixed-column review grid: every text label and badge aligns vertically
+                                // even when Best or move labels are absent on a row.
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("#", color = Color(0xFF64748B), fontSize = 9.sp, modifier = Modifier.width(26.dp))
+                                    Text("Grade", color = Color(0xFF64748B), fontSize = 9.sp, modifier = Modifier.width(74.dp))
+                                    Text("Move", color = Color(0xFF64748B), fontSize = 9.sp, modifier = Modifier.width(58.dp))
+                                    Text("Best", color = Color(0xFF64748B), fontSize = 9.sp, modifier = Modifier.width(50.dp))
+                                }
                                 filtered.forEach { rm ->
-                                    val sideTag = if (rm.movedByWhite) "W" else "B"
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1213,38 +1224,37 @@ private fun MoveQualityBreakdownCard(
                                             .background(Color(0xFF0B1328))
                                             .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
                                             .clickable { onPlayMove(rm) }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f)
+                                        Text(
+                                            text = if (rm.movedByWhite) "${rm.moveNumber}." else "${rm.moveNumber}…",
+                                            color = Color(0xFF94A3B8), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1, modifier = Modifier.width(26.dp)
+                                        )
+                                        Box(
+                                            modifier = Modifier.width(74.dp).clip(RoundedCornerShape(5.dp))
+                                                .background(accent.copy(alpha = 0.18f)).padding(horizontal = 3.dp, vertical = 3.dp),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = AppStrings.t(LocalAppBn.current, "M${rm.moveNumber} ($sideTag) ${rm.playedUci}"),
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold
+                                                text = AppStrings.t(LocalAppBn.current, rm.classification.label),
+                                                color = accent, fontSize = 8.8.sp, fontWeight = FontWeight.Bold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis
                                             )
+                                        }
+                                        Text(
+                                            text = rm.playedUci, color = Color.White, fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(58.dp)
+                                        )
+                                        Box(modifier = Modifier.width(50.dp)) {
                                             if (!rm.bestUci.isNullOrBlank() && rm.bestUci != rm.playedUci) {
-                                                Text(
-                                                    text = AppStrings.t(LocalAppBn.current, "– Best ${rm.bestUci}"),
-                                                    color = Color(0xFF34D399),
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Text(rm.bestUci, color = Color(0xFF34D399), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                             }
                                         }
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Inspect Move",
-                                            tint = theme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Inspect Move", tint = theme.primary, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }

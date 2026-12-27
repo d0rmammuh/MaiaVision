@@ -11,6 +11,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +48,8 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -93,7 +101,7 @@ import com.maiavision.chess.WdlProbs
 import com.maiavision.engine.MaiaDiagnosticsSnapshot
 
 // Shared dock card width so BotQuickBar and MaiaCommandPillV2 always align 1:1.
-internal val CommandDockCardWidth = 340.dp
+internal val CommandDockCardWidth = 366.dp
 
 /**
  * Maia Vision v19.0 — Neon Glass Floating Command Bar (Command Pill v2).
@@ -103,6 +111,7 @@ internal val CommandDockCardWidth = 340.dp
  * - Row 2: [Green Chip] ON: maia3-23m.fp32.onnx (87MB)                              [>]
  * - Row 3: [Glowing Eye Pill] | [⇅] [↻] [📊] [🎛] [⌄]  (clean rounded pills, zero overlap)
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MaiaCommandPillV2(
     evalScore: String,
@@ -124,285 +133,166 @@ internal fun MaiaCommandPillV2(
     onToggleFlip: () -> Unit,
     onForceSync: () -> Unit,
     onOpenReview: () -> Unit,
-    onTogglePanel: () -> Unit
+    onTogglePanel: () -> Unit,
+    gestureLayerEnabled: Boolean = true
 ) {
     var isCollapsed by rememberSaveable { mutableStateOf(false) }
-
-    val gameModeLabel = when {
-        isPuzzleMode -> "Puzzle"
-        detectedTimeControl.contains("Bullet", ignoreCase = true) -> "Bullet"
-        detectedTimeControl.contains("Blitz", ignoreCase = true) -> "Blitz"
-        detectedTimeControl.contains("Rapid", ignoreCase = true) -> "Rapid"
-        detectedTimeControl.isNotEmpty() -> detectedTimeControl
-        else -> "Live"
-    }
-    val onnxLoaded = maiaDiagnostics.isLoaded
+    val outfit = FontFamily(Font(R.font.outfit, FontWeight.Normal))
     val liveDotColor = when {
         isSwitchingModel -> Color(0xFFFBBF24)
-        onnxLoaded -> Color(0xFF10D98B)
+        maiaDiagnostics.isLoaded -> Color(0xFF00F593)
         else -> Color(0xFFF87171)
     }
-    val engineStatusText = when {
-        isSwitchingModel -> "Switching model"
-        onnxLoaded -> "Engine active"
-        else -> "Model offline"
-    }
-    val engineStatusColor = when {
-        isSwitchingModel -> Color(0xFFFBBF24)
-        onnxLoaded -> Color(0xFF34D399)
-        else -> Color(0xFFF87171)
-    }
-    val slotValueText = when {
+    val engineValue = when {
         isSwitchingModel -> "..."
-        activeSlot != null && onnxLoaded -> activeSlot.shortTag
-        onnxLoaded -> "ONNX"
-        else -> "OFF"
+        activeSlot != null && maiaDiagnostics.isLoaded -> activeSlot.shortTag
+        maiaDiagnostics.isLoaded -> "23M"
+        else -> "23M"
     }
-    val slotSubText = when {
+    val engineSub = when {
         isSwitchingModel -> "Loading"
-        onnxLoaded && maiaDiagnostics.lastInferenceMs > 0L -> "${maiaDiagnostics.lastInferenceMs}ms"
-        else -> "Model"
+        maiaDiagnostics.lastInferenceMs > 0L -> "${maiaDiagnostics.lastInferenceMs}ms"
+        else -> "Ready"
     }
-    val activeOnnxFileName = when {
-        isSwitchingModel -> "Switching ONNX slot..."
-        onnxLoaded && maiaDiagnostics.fileName.isNotEmpty() -> maiaDiagnostics.fileName
-        else -> "No ONNX model loaded"
-    }
-    val activeOnnxSizeTag = if (onnxLoaded && maiaDiagnostics.fileSizeBytes > 0L) {
-        String.format("%.0f MB", maiaDiagnostics.fileSizeBytes / (1024.0 * 1024.0))
-    } else ""
 
     AnimatedContent(
         targetState = isCollapsed,
-        transitionSpec = { fadeIn(tween(170)).togetherWith(fadeOut(tween(120))) },
+        transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(110))) },
         label = "commandPillCollapse"
     ) { collapsed ->
         if (collapsed) {
-            // Compact control orb — wrap-content pill aligned to the dock's end.
             Surface(
                 shape = CircleShape,
-                color = Color(0xF40C1528),
-                border = BorderStroke(
-                    1.dp,
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color(0xFF24C5DE).copy(alpha = 0.58f),
-                            Color(0xFFA855F7).copy(alpha = 0.48f)
-                        )
-                    )
-                ),
-                shadowElevation = 10.dp,
-                modifier = Modifier.clickable {
-                    onWakeDock()
-                    isCollapsed = false
-                }
+                color = Color(0xF20B1324),
+                border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0xFF22D3EE), Color(0xFFA855F7)))),
+                shadowElevation = 12.dp,
+                modifier = Modifier.clickable { onWakeDock(); isCollapsed = false }
             ) {
                 Row(
                     modifier = Modifier.height(38.dp).padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier.size(12.dp).clip(CircleShape).background(liveDotColor.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(liveDotColor))
-                    }
-                    Text(
-                        text = activeSlot?.shortTag ?: "Maia",
-                        color = MvColors.TextPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
-                    )
-                    Box(Modifier.width(1.dp).height(12.dp).background(Color.White.copy(alpha = 0.14f)))
-                    Text(
-                        text = evalScore,
-                        color = Color(0xFF67E8F9),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "Expand controls",
-                        tint = MvColors.TextSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(liveDotColor))
+                    Text("Maia", color = Color.White, fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(evalScore, color = Color(0xFF22D3EE), fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Expand", tint = Color(0xFF94A3B8), modifier = Modifier.size(15.dp))
                 }
             }
         } else {
-            val cardShape = RoundedCornerShape(22.dp)
-            val borderBrush = Brush.horizontalGradient(
-                listOf(
-                    Color(0xFF24C5DE).copy(alpha = 0.44f),
-                    Color(0xFF38BDF8).copy(alpha = 0.18f),
-                    Color(0xFFA855F7).copy(alpha = 0.40f)
-                )
-            )
+            val cardShape = RoundedCornerShape(28.dp)
             Surface(
                 shape = cardShape,
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, borderBrush),
-                shadowElevation = 16.dp
+                border = BorderStroke(1.2.dp, Brush.horizontalGradient(listOf(Color(0xFF38BDF8).copy(alpha = 0.8f), Color(0xFF6366F1).copy(alpha = 0.45f), Color(0xFFC026FF).copy(alpha = 0.82f)))),
+                shadowElevation = 20.dp
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .width(CommandDockCardWidth)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFA101A2E), Color(0xFC0A1222))
-                            )
-                        )
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                        .background(Brush.verticalGradient(listOf(Color(0xFA10172C), Color(0xFC070B18))))
                 ) {
-                    // Header: engine identity on the left, unified metric capsule on the right.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Ambient glass sheen at the upper-left edge.
+                    Box(Modifier.fillMaxWidth().height(54.dp).background(Brush.horizontalGradient(listOf(Color(0x1622D3EE), Color.Transparent))))
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White.copy(alpha = 0.025f))
-                                .clickable {
-                                    onWakeDock()
-                                    onOpenEngineSettings()
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .pointerInput(gestureLayerEnabled) {
+                                    if (!gestureLayerEnabled) return@pointerInput
+                                    var horizontal = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { horizontal = 0f },
+                                        onHorizontalDrag = { change, drag ->
+                                            horizontal += drag
+                                            if (kotlin.math.abs(horizontal) > 90f) {
+                                                onWakeDock(); onToggleFlip(); horizontal = 0f
+                                            }
+                                        }
+                                    )
                                 }
-                                .padding(end = 6.dp),
+                                .combinedClickable(
+                                    onClick = { onWakeDock(); onOpenEngineSettings() },
+                                    onDoubleClick = { onWakeDock(); if (gestureLayerEnabled) onToggleArrows() else onCycleSlot() },
+                                    onLongClick = { onWakeDock(); if (gestureLayerEnabled) onTogglePanel() else onCycleSlot() }
+                                )
+                                .padding(horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.ic_maia_vision_logo),
-                                contentDescription = "Maia Vision",
+                                contentDescription = "Maia",
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(11.dp))
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(Brush.linearGradient(listOf(Color(0xFF1E3A8A), Color(0xFF3B0764))))
+                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.55f), RoundedCornerShape(13.dp))
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.width(65.dp)) {
+                                Text("Maia", color = Color(0xFFF8FAFC), fontFamily = outfit, fontSize = 19.sp, lineHeight = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                                 Text(
-                                    text = "Maia $maiaElo1",
-                                    color = MvColors.TextPrimary,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 17.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "$maiaElo1",
+                                    style = TextStyle(
+                                        brush = Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF3B82F6), Color(0xFFD946EF))),
+                                        fontFamily = outfit,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    maxLines = 1
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(Modifier.size(5.dp).clip(CircleShape).background(engineStatusColor))
-                                    Text(
-                                        text = "${AppStrings.t(LocalAppBn.current, gameModeLabel)} · ${AppStrings.t(LocalAppBn.current, engineStatusText)}",
-                                        color = engineStatusColor,
-                                        fontSize = 10.sp,
-                                        lineHeight = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                            }
+                            Box(Modifier.width(1.dp).height(34.dp).background(Color(0xFF334155).copy(alpha = 0.65f)))
+                            Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color(0xFFE2E8F0), modifier = Modifier.size(27.dp))
+                            Column(modifier = Modifier.width(43.dp)) {
+                                Text(engineValue, color = Color(0xFFF8FAFC), fontFamily = outfit, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                                Text(engineSub, color = Color(0xFF94A3B8), fontFamily = outfit, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+                            }
+                            Box(Modifier.width(1.dp).height(34.dp).background(Color(0xFF334155).copy(alpha = 0.65f)))
+                            Icon(Icons.Rounded.Balance, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(25.dp))
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text(evalScore, color = Color(0xFF06D6F9), fontFamily = outfit, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                                Text("Eval", color = Color(0xFF94A3B8), fontFamily = outfit, fontSize = 11.sp, lineHeight = 13.sp, modifier = Modifier.padding(end = 5.dp), maxLines = 1)
                             }
                         }
 
+                        val actionItems = listOf(
+                            CommandActionItem("Arrows", Icons.Rounded.NearMe, arrowsEnabled, Color(0xFF22D3EE)) { onToggleArrows() },
+                            CommandActionItem("Flip", Icons.Rounded.SwapHoriz, manualFlipOverride != null, Color(0xFFE2E8F0)) { onToggleFlip() },
+                            CommandActionItem("Sync", Icons.Rounded.Refresh, false, Color(0xFF34D399)) { onForceSync() },
+                            CommandActionItem("Review", Icons.Rounded.BarChart, isReviewOpen, Color(0xFFC084FC)) { onOpenReview() },
+                            CommandActionItem("Controls", Icons.Rounded.Tune, isPanelOpen, Color(0xFFF8FAFC)) { onTogglePanel() },
+                            CommandActionItem("Hide", Icons.Rounded.VisibilityOff, false, Color(0xFFE2E8F0)) { isCollapsed = true }
+                        )
                         Row(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(Color(0xFF151F33))
-                                .border(1.dp, Color(0xFF24314A), RoundedCornerShape(13.dp)),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CompactMetricCell(
-                                value = slotValueText,
-                                label = slotSubText,
-                                valueColor = MvColors.TextPrimary,
-                                onClick = { onWakeDock(); onCycleSlot() }
-                            )
-                            Box(Modifier.width(1.dp).height(24.dp).background(Color(0xFF27344E)))
-                            CompactMetricCell(
-                                value = evalScore,
-                                label = "Eval",
-                                valueColor = Color(0xFF67E8F9)
-                            )
+                            actionItems.forEach { item ->
+                                MiniActionButton(
+                                    label = item.label,
+                                    icon = item.icon,
+                                    active = item.active,
+                                    accent = item.accent,
+                                    onClick = { onWakeDock(); item.onClick() }
+                                )
+                            }
                         }
                     }
-
-                    // Slim model strip: subtle icon chip, single-line filename, quiet metadata.
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xA8121C2F))
-                            .border(0.8.dp, Color(0x1F94A3B8), RoundedCornerShape(11.dp))
-                            .clickable {
-                                onWakeDock()
-                                onTogglePanel()
-                            }
-                            .padding(horizontal = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.size(21.dp).clip(CircleShape).background(MvColors.PrimaryCyan.copy(alpha = 0.13f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color(0xFF67E8F9), modifier = Modifier.size(12.dp))
-                        }
-                        Text(
-                            text = AppStrings.t(LocalAppBn.current, activeOnnxFileName),
-                            color = Color(0xFFE6EDF7),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (activeOnnxSizeTag.isNotEmpty()) {
-                            Text(text = activeOnnxSizeTag, color = MvColors.TextMuted, fontSize = 9.5.sp, maxLines = 1)
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = "Open Studio",
-                            tint = MvColors.TextSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-
-                    // 2 x 3 control grid: generous touch targets, icon badge + readable label.
-                    val actionItems = listOf(
-                        CommandActionItem("Arrows", if (arrowsEnabled) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, arrowsEnabled, Color(0xFF38BDF8)) { onToggleArrows() },
-                        CommandActionItem("Flip", Icons.Rounded.SwapVert, manualFlipOverride != null, Color(0xFF60A5FA)) { onToggleFlip() },
-                        CommandActionItem("Sync", Icons.Rounded.Refresh, false, Color(0xFF34D399)) { onForceSync() },
-                        CommandActionItem("Review", Icons.Rounded.BarChart, isReviewOpen, Color(0xFFF59E0B)) { onOpenReview() },
-                        CommandActionItem("Controls", Icons.Rounded.Tune, isPanelOpen, Color(0xFFA855F7)) { onTogglePanel() },
-                        CommandActionItem("Hide", Icons.Rounded.KeyboardArrowDown, false, Color(0xFF94A3B8)) { isCollapsed = true }
+                            .align(Alignment.TopEnd)
+                            .padding(top = 9.dp, end = 11.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(liveDotColor)
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        actionItems.chunked(3).forEach { rowItems ->
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                rowItems.forEach { item ->
-                                    CommandActionPill(
-                                        label = item.label,
-                                        icon = item.icon,
-                                        active = item.active,
-                                        activeColor = item.accent,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onWakeDock(); item.onClick() }
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -718,6 +608,42 @@ private fun CompactMetricCell(
     ) {
         Text(value, color = valueColor, fontSize = 12.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
         Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextSecondary, fontSize = 9.5.sp, lineHeight = 11.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun MiniActionButton(
+    label: String,
+    icon: ImageVector,
+    active: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val buttonAccent = if (label == "Review") Color(0xFFC084FC) else accent
+    Column(
+        modifier = Modifier
+            .width(52.dp)
+            .height(53.dp)
+            .clip(shape)
+            .background(if (active) Brush.linearGradient(listOf(Color(0xFF0EA5E9).copy(alpha = 0.30f), Color(0xFF3B82F6).copy(alpha = 0.16f))) else Brush.verticalGradient(listOf(Color(0xFF151E33), Color(0xFF0E1627))))
+            .border(1.dp, if (active) Color(0xFF38BDF8) else Color(0xFF29354D), shape)
+            .clickable { onClick() }
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = label, tint = if (active) Color(0xFF22D3EE) else buttonAccent, modifier = Modifier.size(19.dp))
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = AppStrings.t(LocalAppBn.current, label),
+            color = if (active) Color(0xFF67E8F9) else buttonAccent,
+            fontSize = 8.2.sp,
+            lineHeight = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -1204,11 +1130,12 @@ internal data class ProMoveRowUi(
 @Composable
 internal fun VerticalProMoveCard(
     rows: List<ProMoveRowUi>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    candidatesPill: Boolean = false
 ) {
     if (rows.isEmpty()) return
-    val cardShape = RoundedCornerShape(20.dp)
-    val visibleRows = rows.take(4)
+    val cardShape = if (candidatesPill) RoundedCornerShape(28.dp) else RoundedCornerShape(20.dp)
+    val visibleRows = rows.take(3)
     Surface(
         shape = cardShape,
         color = Color.Transparent,
@@ -1256,11 +1183,12 @@ internal fun VerticalProMoveCard(
 
             visibleRows.forEach { row ->
                 val rowAccent = if (row.isBlunder) Color(0xFFEF4444) else row.accentColor
-                val rowShape = RoundedCornerShape(11.dp)
+                val rowShape = if (candidatesPill) RoundedCornerShape(50) else RoundedCornerShape(11.dp)
+                val rowHeight = if (candidatesPill) 34.dp else 38.dp
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(38.dp)
+                        .height(rowHeight)
                         .clip(rowShape)
                         .background(
                             when {
@@ -1318,7 +1246,7 @@ internal fun VerticalProMoveCard(
                         textDecoration = if (row.isBlunder) TextDecoration.LineThrough else TextDecoration.None,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.width(54.dp)
+                        modifier = Modifier.width(52.dp)
                     )
 
                     if (row.isBlunder) {
@@ -1434,7 +1362,7 @@ internal fun ComposeGlassEvalBar(
     val targetWhiteFrac = (whiteWinPct.coerceIn(4, 96) / 100f)
     val animWhiteFrac by animateFloatAsState(
         targetValue = targetWhiteFrac,
-        animationSpec = tween(durationMillis = 320),
+        animationSpec = tween(durationMillis = 900, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "evalBarFill"
     )
     val whiteWinning = whiteWinPct >= 50

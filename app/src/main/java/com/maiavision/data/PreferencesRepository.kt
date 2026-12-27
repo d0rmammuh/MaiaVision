@@ -92,6 +92,10 @@ data class OverlayPreferences(
     val speedPreset: SpeedPreset = SpeedPreset.AUTO,
     val pollingIntervalMs: Int = 250,
     val arrowOpacity: Float = 0.96f,
+    val arrowThicknessScale: Float = 1f,
+    val arrowVisualStyle: String = "NEON",
+    val arrowAnimationEnabled: Boolean = true,
+    val gestureLayerEnabled: Boolean = true,
     val showMaia1: Boolean = true,
     val showMaia2: Boolean = true,
     val showEvalTags: Boolean = true,
@@ -145,6 +149,10 @@ class PreferencesRepository(private val context: Context) {
         val SPEED_PRESET = stringPreferencesKey("speed_preset")
         val POLLING_INTERVAL_MS = intPreferencesKey("polling_interval_ms")
         val ARROW_OPACITY = floatPreferencesKey("arrow_opacity")
+        val ARROW_THICKNESS_SCALE = floatPreferencesKey("arrow_thickness_scale")
+        val ARROW_VISUAL_STYLE = stringPreferencesKey("arrow_visual_style")
+        val ARROW_ANIMATION_ENABLED = booleanPreferencesKey("arrow_animation_enabled")
+        val GESTURE_LAYER_ENABLED = booleanPreferencesKey("gesture_layer_enabled")
         val SHOW_MAIA_1 = booleanPreferencesKey("show_maia_1")
         val SHOW_MAIA_2 = booleanPreferencesKey("show_maia_2")
         val SHOW_EVAL_TAGS = booleanPreferencesKey("show_eval_tags")
@@ -192,6 +200,10 @@ class PreferencesRepository(private val context: Context) {
             speedPreset = SpeedPreset.fromString(prefs[Keys.SPEED_PRESET]),
             pollingIntervalMs = (prefs[Keys.POLLING_INTERVAL_MS] ?: 250).coerceIn(120, 2000),
             arrowOpacity = (prefs[Keys.ARROW_OPACITY] ?: 0.96f).coerceIn(0.2f, 1.0f),
+            arrowThicknessScale = (prefs[Keys.ARROW_THICKNESS_SCALE] ?: 1f).coerceIn(0.6f, 1.5f),
+            arrowVisualStyle = prefs[Keys.ARROW_VISUAL_STYLE] ?: "NEON",
+            arrowAnimationEnabled = prefs[Keys.ARROW_ANIMATION_ENABLED] ?: true,
+            gestureLayerEnabled = prefs[Keys.GESTURE_LAYER_ENABLED] ?: true,
             showMaia1 = prefs[Keys.SHOW_MAIA_1] ?: true,
             showMaia2 = prefs[Keys.SHOW_MAIA_2] ?: true,
             showEvalTags = prefs[Keys.SHOW_EVAL_TAGS] ?: true,
@@ -267,6 +279,10 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setArrowVisibility(
+        arrowThicknessScale: Float? = null,
+        arrowVisualStyle: String? = null,
+        arrowAnimationEnabled: Boolean? = null,
+        gestureLayerEnabled: Boolean? = null,
         showMaia1: Boolean? = null,
         showMaia2: Boolean? = null,
         showEvalTags: Boolean? = null,
@@ -282,6 +298,10 @@ class PreferencesRepository(private val context: Context) {
         maiaValueScoring: Boolean? = null
     ) {
         context.dataStore.edit { prefs ->
+            arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
+            arrowVisualStyle?.let { prefs[Keys.ARROW_VISUAL_STYLE] = it }
+            arrowAnimationEnabled?.let { prefs[Keys.ARROW_ANIMATION_ENABLED] = it }
+            gestureLayerEnabled?.let { prefs[Keys.GESTURE_LAYER_ENABLED] = it }
             showMaia1?.let { prefs[Keys.SHOW_MAIA_1] = it }
             showMaia2?.let { prefs[Keys.SHOW_MAIA_2] = it }
             showEvalTags?.let { prefs[Keys.SHOW_EVAL_TAGS] = it }
