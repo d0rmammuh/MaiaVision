@@ -15,7 +15,6 @@ data class OpeningTrapAlert(
  */
 object OpeningTrapBook {
     private val traps: Map<String, OpeningTrapAlert> = mapOf(
-        "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b" to OpeningTrapAlert("Scholar's Mate Threat", true, "g8f6", "g7g6", "Qxf7# threatened! Play g6 to block"),
         "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b" to OpeningTrapAlert("Scholar's Mate Threat", true, "g8f6", "g7g6", "Qxf7# threatened! Play g6 to kick Queen"),
         "rnbqkbnr/pppp1ppp/8/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b" to OpeningTrapAlert("Wayward Queen Attack", true, "g7g6", "b8c6", "Protect e5 first with Nc6 (g6 blunders Qxe5+)"),
         "r1bqkb1r/pppp1ppp/2n2n2/4p1N1/2B1P3/8/PPPP1PPP/RNBQK2R b" to OpeningTrapAlert("Fried Liver Attack", true, "f6e4", "d7d5", "Block the Bishop diagonal with d5!"),

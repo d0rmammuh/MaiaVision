@@ -476,8 +476,6 @@ class WebChessActivity : ComponentActivity() {
     @Volatile private var trapTendency: Int = 50
     private var smoothedWhiteWinPct: Float = 50f
     private var smoothedEvalWhiteCp: Float? = null
-    @Volatile private var oppEloOffset: Int = 100
-    private var lastAutoMatchedOppRating: Int? = null
     private var lastBackPressMs: Long = 0L
     private var lastGameUrlKey: String = ""
     private var lastOpeningExplorerFen: String = ""
@@ -711,7 +709,7 @@ class WebChessActivity : ComponentActivity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val target = request?.url?.toString() ?: return true
-                    if (isAllowedChessUrl(target)) return false
+                    if (isAllowedChessUrl(target) || isOAuthFlowUrl(target)) return false
                     handleExternalNavigation(target)
                     return true
                 }
@@ -719,7 +717,7 @@ class WebChessActivity : ComponentActivity() {
                 @Deprecated("Deprecated in Java")
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                     val target = url ?: return true
-                    if (isAllowedChessUrl(target)) return false
+                    if (isAllowedChessUrl(target) || isOAuthFlowUrl(target)) return false
                     handleExternalNavigation(target)
                     return true
                 }
@@ -737,6 +735,9 @@ class WebChessActivity : ComponentActivity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    if (isOAuthFlowUrl(url)) {
+                        return
+                    }
                     if (!isAllowedChessUrl(url)) {
                         view?.stopLoading()
                         view?.loadUrl(URL_CHESS_COM)
@@ -1017,7 +1018,8 @@ class WebChessActivity : ComponentActivity() {
                             getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
                                 .putBoolean("candidates_pill", next).apply()
                             hudState = hudState.copy(candidatesPill = next)
-                        }
+                        },
+                        onResetDisplaySettings = { resetDisplaySettingsToDefault() }
                     )
                 }
             }
@@ -1141,7 +1143,6 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun prevBoardLegalMoveCountForReview(): Int {
-        val targetPly = gameReview.getUciMoves().size
         // History stores post-move boards; size-2 is the position immediately before the latest ply.
         val boardBefore = if (historyBuffer.size >= 2) historyBuffer[historyBuffer.size - 2] else lastBoard
         return boardBefore?.let { MoveGenerator.generateLegalMoves(it).size } ?: 0
@@ -1712,8 +1713,9 @@ class WebChessActivity : ComponentActivity() {
             if (origin == BotMoveOrigin.BOT) resolvedMove.toUci() else null
         )
 
-        val isLichessBoard = webView.url?.lowercase()?.contains("lichess.org") == true ||
-            (lastBoard != null && hudState.site == "Lichess")
+        val isLichessBoard = webView.url?.lowercase()?.let {
+            it.contains("lichess.org") || it.contains("lumichess.com")
+        } == true || (lastBoard != null && (hudState.site == "Lichess" || hudState.site == "Lumichess"))
         if (isLichessBoard) {
             return performNativeLichessTapMove(resolvedMove, promotionChar, positionFen)
         }
@@ -1728,101 +1730,6 @@ class WebChessActivity : ComponentActivity() {
             (function(){
               try {
                 var from = '$fromAlg', to = '$toAlg', promo = '$promotionChar';
-                var fromFile = from.charCodeAt(0) - 97, fromRank = parseInt(from[1], 10) - 1;
-                var toFile = to.charCodeAt(0) - 97, toRank = parseInt(to[1], 10) - 1;
-
-                // Lichess / Chessground (cg-board): exact CSS-pixel square centers computed in JS at dispatch time.
-                // Avoids Kotlin viewport scaling errors, Main-thread MotionEvent queue lag and overlapping drags.
-                var cg = document.querySelector('cg-board');
-                if (cg) {
-                  var wrap = cg.closest('.cg-wrap');
-                  var flipped = !!(wrap && wrap.classList.contains('orientation-black'));
-                  if (!flipped && wrap) {
-                    var rEl = wrap.querySelector('coords.ranks');
-                    if (rEl && rEl.classList.contains('black')) flipped = true;
-                  }
-                  var rect = cg.getBoundingClientRect();
-                  if (rect.width > 80 && rect.height > 80) {
-                    var sqW = rect.width / 8, sqH = rect.height / 8;
-                    var fromRow = flipped ? fromRank : (7 - fromRank);
-                    var fromCol = flipped ? (7 - fromFile) : fromFile;
-                    var toRow = flipped ? toRank : (7 - toRank);
-                    var toCol = flipped ? (7 - toFile) : toFile;
-                    var sx = rect.left + (fromCol + 0.5) * sqW, sy = rect.top + (fromRow + 0.5) * sqH;
-                    var ex = rect.left + (toCol + 0.5) * sqW, ey = rect.top + (toRow + 0.5) * sqH;
-
-                    if (window.__maiaCgCancel) { try { window.__maiaCgCancel(); } catch (e) {} }
-                    var token = (window.__maiaCgToken || 0) + 1;
-                    window.__maiaCgToken = token;
-                    var timers = [];
-                    window.__maiaCgCancel = function() {
-                      for (var k = 0; k < timers.length; k++) clearTimeout(timers[k]);
-                    };
-
-                    function tapPoint(type, x, y, buttons) {
-                      var opts = {
-                        bubbles: true, cancelable: true, composed: true, view: window,
-                        clientX: x, clientY: y, button: 0, buttons: buttons
-                      };
-                      var ev;
-                      if (window.PointerEvent) {
-                        opts.pointerId = 1; opts.pointerType = 'mouse'; opts.isPrimary = true;
-                        ev = new PointerEvent(type, opts);
-                      } else {
-                        var mt = type.indexOf('down') >= 0 ? 'mousedown' : (type.indexOf('up') >= 0 ? 'mouseup' : 'mousemove');
-                        ev = new MouseEvent(mt, opts);
-                      }
-                      cg.dispatchEvent(ev);
-                    }
-
-                    function handlePromotionIfNeeded() {
-                      if (!promo) {
-                        if (window.__maiaForceTick) window.__maiaForceTick();
-                        return;
-                      }
-                      var roleMap = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
-                      var role = roleMap[promo] || 'queen';
-                      var tries = 0;
-                      function tryPick() {
-                        if (token !== window.__maiaCgToken) return;
-                        tries++;
-                        var sel = '#promotion-choice piece.' + role + ', .promotion-choice piece.' + role +
-                                  ', .promotion-choice .' + role + ', .cg-wrap .promotion-choice .' + role +
-                                  ', [class*="promotion"] piece.' + role;
-                        var el = document.querySelector(sel);
-                        if (el) {
-                          var r = el.getBoundingClientRect();
-                          var px = r.left + r.width * 0.5, py = r.top + r.height * 0.5;
-                          tapPoint('pointerdown', px, py, 1);
-                          timers.push(setTimeout(function() {
-                            if (token !== window.__maiaCgToken) return;
-                            tapPoint('pointerup', px, py, 0);
-                            if (window.__maiaForceTick) window.__maiaForceTick();
-                          }, 35));
-                          return;
-                        }
-                        if (tries < 10) {
-                          timers.push(setTimeout(tryPick, 65));
-                        } else {
-                          if (window.__maiaForceTick) window.__maiaForceTick();
-                        }
-                      }
-                      timers.push(setTimeout(tryPick, 40));
-                    }
-
-                    tapPoint('pointerdown', sx, sy, 1);
-                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.25, sy + (ey - sy) * 0.25, 1); }, 18));
-                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.55, sy + (ey - sy) * 0.55, 1); }, 36));
-                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.85, sy + (ey - sy) * 0.85, 1); }, 54));
-                    timers.push(setTimeout(function() {
-                      if (token !== window.__maiaCgToken) return;
-                      tapPoint('pointerup', ex, ey, 0);
-                      handlePromotionIfNeeded();
-                    }, 76));
-                    return 'lichess-js-ok';
-                  }
-                }
-
                 // Chess.com internal board API path (when available).
                 var boards = document.querySelectorAll('wc-chess-board, chess-board, [data-cy="board"]');
                 for (var i = 0; i < boards.length; i++) {
@@ -2243,7 +2150,8 @@ class WebChessActivity : ComponentActivity() {
                 blunderGuard = currentPrefs.botBlunderGuard,
                 humanVariation = false,
                 humanEnhance = currentPrefs.botHumanEnhance,
-                trapTendency = trapTendency
+                trapTendency = trapTendency,
+                moveCountPlies = gameReview.getUciMoves().size
             ) ?: return false
             cancelBotTimerOnly()
             val ok = executeMoveOnWebBoard(selected, BotMoveOrigin.BOT, forceNative = false)
@@ -2396,7 +2304,8 @@ class WebChessActivity : ComponentActivity() {
             varietyPenaltyByUci = if (currentPrefs.botOpeningVariety) {
                 openingVarietyMemory.varietyPenalties(sessionUcis)
             } else emptyMap(),
-            trapTendency = trapTendency
+            trapTendency = trapTendency,
+            moveCountPlies = sessionUcis.size
         )
         if (move == null) {
             botSession.markAnalyzing()
@@ -2474,8 +2383,12 @@ class WebChessActivity : ComponentActivity() {
             }
             if (!isBotSessionValid(generation, positionKey) || !botSession.beginDispatch(generation, move.toUci())) return@launch
 
+            val lichessTurn = webView.url?.lowercase()?.let {
+                it.contains("lichess.org") || it.contains("lumichess.com")
+            } == true || hudState.site == "Lichess" || hudState.site == "Lumichess"
+            val maxAttempts = if (lichessTurn) 2 else 3
             var dispatchedAny = false
-            for (attempt in 0 until 3) {
+            for (attempt in 0 until maxAttempts) {
                 if (!isBotSessionValid(generation, positionKey)) return@launch
                 val nativeTouch = attempt >= 1
                 val dispatched = executeMoveOnWebBoard(move, BotMoveOrigin.BOT, forceNative = nativeTouch)
@@ -2492,9 +2405,9 @@ class WebChessActivity : ComponentActivity() {
                 )
                 botDelayProgressFlow.value = 1f
 
-                val lichessTurn = webView.url?.lowercase()?.contains("lichess.org") == true
                 val budgetMs = when {
-                    lichessTurn -> 1050L
+                    lichessTurn && attempt == 0 -> 1500L
+                    lichessTurn -> 1150L
                     attempt >= 2 -> 520L
                     attempt == 1 -> if (fastBullet) 480L else 700L
                     fastBullet -> 260L
@@ -2509,7 +2422,7 @@ class WebChessActivity : ComponentActivity() {
                 webView.evaluateJavascript("window.__maiaForceTick && window.__maiaForceTick();", null)
             }
 
-            if (isBotSessionValid(generation, positionKey)) {
+            if (!lichessTurn && isBotSessionValid(generation, positionKey)) {
                 if (unconfirmedRecoveryFen != positionKey) {
                     unconfirmedRecoveryFen = positionKey
                     unconfirmedRecoveryCount = 0
@@ -2928,10 +2841,17 @@ class WebChessActivity : ComponentActivity() {
         botDelayProgressFlow.value = 0f
 
         val promotionChar = move.promotion?.promoChar?.toString() ?: ""
-        // Bypass BotGameSession/current-side API checks and send native touch-drag so the site's own premove handles it.
-        val sent = performNativeBoardDrag(move, promotionChar)
+        val isLichessLikeSite = webView.url?.lowercase()?.let {
+            it.contains("lichess.org") || it.contains("lumichess.com")
+        } == true || hudState.site == "Lichess" || hudState.site == "Lumichess"
+        // Bypass BotGameSession/current-side API checks and send native site-appropriate input so the site's own premove handles it.
+        val sent = if (isLichessLikeSite) {
+            performNativeLichessTapMove(move, promotionChar, board.toFen())
+        } else {
+            performNativeBoardDrag(move, promotionChar)
+        }
         if (!sent) {
-            Toast.makeText(this, "Board geometry is not ready for premove drag", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Board geometry is not ready for premove", Toast.LENGTH_SHORT).show()
             return
         }
         val ok = premoveSession.markManualSiteQueued(board, ourColor == com.maiavision.chess.Color.WHITE, move, SystemClock.uptimeMillis())
@@ -3288,6 +3208,7 @@ class WebChessActivity : ComponentActivity() {
             botHumanEnhance = d.botHumanEnhance,
             botInstantMoveAnim = d.botInstantMoveAnim,
             botOpeningBookEnabled = d.botOpeningBookEnabled,
+            botOpeningVariety = d.botOpeningVariety,
             botHumanTimeManagement = d.botHumanTimeManagement,
             maiaHumanLookahead = d.maiaHumanLookahead,
             maiaLookaheadCandidates = d.maiaLookaheadCandidates,
@@ -3302,9 +3223,14 @@ class WebChessActivity : ComponentActivity() {
             speedPreset = SpeedPreset.AUTO
         )
         currentPrefs = reset
+        trapTendency = 50
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putInt("trap_tendency", 50)
+            .apply()
         cancelBotTimerOnly()
         hudState = hudState.copy(
             prefs = reset,
+            trapTendency = 50,
             activeBotPresetId = "",
             botStatusDetail = botUiText("Bot settings reset to defaults", "বট সেটিংস ডিফল্টে ফিরেছে")
         )
@@ -3325,6 +3251,61 @@ class WebChessActivity : ComponentActivity() {
         }
         restartBotTurnWithCurrentSettings(reanalyze = true)
         Toast.makeText(this, botUiText("Bot defaults restored", "বট সেটিংস ডিফল্টে ফিরেছে"), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resetDisplaySettingsToDefault() {
+        val d = OverlayPreferences()
+        val reset = currentPrefs.copy(
+            arrowOpacity = d.arrowOpacity,
+            arrowThicknessScale = d.arrowThicknessScale,
+            arrowVisualStyle = d.arrowVisualStyle,
+            arrowAnimationEnabled = d.arrowAnimationEnabled,
+            gestureLayerEnabled = d.gestureLayerEnabled,
+            showMaia1 = d.showMaia1,
+            showMaia2 = d.showMaia2,
+            showEvalTags = d.showEvalTags,
+            showEvalBar = d.showEvalBar,
+            showThreatArrow = d.showThreatArrow,
+            showHangingPieces = d.showHangingPieces,
+            stealthDotMode = d.stealthDotMode,
+            blunderVibrationEnabled = d.blunderVibrationEnabled
+        )
+        currentPrefs = reset
+        val defaultPalette = ArrowColorPalette()
+        arrowPalette = defaultPalette
+        getSharedPreferences("maia_arrow_palette", Context.MODE_PRIVATE).edit()
+            .putString("maia1", defaultPalette.maia1Hex)
+            .putString("maia2", defaultPalette.maia2Hex)
+            .putString("maia3", defaultPalette.maia3Hex)
+            .putString("threat", defaultPalette.threatHex)
+            .apply()
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putBoolean("candidates_pill", false)
+            .apply()
+        hudState = hudState.copy(
+            prefs = reset,
+            palette = defaultPalette,
+            candidatesPill = false
+        )
+        pushCanvasState()
+        lifecycleScope.launch {
+            prefsRepo.setArrowOpacity(reset.arrowOpacity)
+            prefsRepo.setArrowVisibility(
+                arrowThicknessScale = reset.arrowThicknessScale,
+                arrowVisualStyle = reset.arrowVisualStyle,
+                arrowAnimationEnabled = reset.arrowAnimationEnabled,
+                gestureLayerEnabled = reset.gestureLayerEnabled,
+                showMaia1 = reset.showMaia1,
+                showMaia2 = reset.showMaia2,
+                showEvalTags = reset.showEvalTags,
+                showEvalBar = reset.showEvalBar,
+                showThreatArrow = reset.showThreatArrow,
+                showHangingPieces = reset.showHangingPieces,
+                stealthDotMode = reset.stealthDotMode,
+                blunderVibrationEnabled = reset.blunderVibrationEnabled
+            )
+        }
+        Toast.makeText(this, botUiText("Display defaults restored", "ডিসপ্লে সেটিংস ডিফল্টে ফিরেছে"), Toast.LENGTH_SHORT).show()
     }
 
     private fun handleExternalNavigation(targetUrl: String) {
@@ -3413,9 +3394,19 @@ class WebChessActivity : ComponentActivity() {
             hudState = hudState.copy(isPuzzleMode = puzzle)
             reanalyzeCurrentPosition()
         }
-        // Auto-reset review when navigating to a brand-new live game ID
-        val gameMatch = Regex("""/game/(live|daily)/(\d+)""").find(lower)
-        val key = gameMatch?.value ?: ""
+        // Auto-reset review when navigating to a brand-new live game ID across Chess.com, Lichess, and Lumichess
+        val rawPath = runCatching { Uri.parse(url).path }.getOrNull().orEmpty()
+        val chessComMatch = Regex("""/game/(live|daily)/(\d+)""").find(lower)?.value
+        val lichessLikeMatch = if (chessComMatch == null && !puzzle) {
+            Regex("""^/([A-Za-z0-9]{8}|[A-Za-z0-9]{12})(?:/(?:white|black))?/?$""")
+                .find(rawPath)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.takeIf { id ->
+                    id.lowercase() !in setOf("practice", "analysis", "training", "broadcast", "insights")
+                }
+        } else null
+        val key = chessComMatch ?: lichessLikeMatch ?: ""
         if (key.isNotEmpty() && lastGameUrlKey.isNotEmpty() && key != lastGameUrlKey) {
             resetForNewGame()
         }
@@ -4164,6 +4155,15 @@ class WebChessActivity : ComponentActivity() {
 
     companion object {
         private val TRUSTED_CHESS_DOMAINS = listOf("chess.com", "lichess.org", "lumichess.com")
+        private val TRUSTED_OAUTH_DOMAINS = listOf(
+            "accounts.google.com",
+            "accounts.youtube.com",
+            "appleid.apple.com",
+            "login.live.com",
+            "github.com",
+            "www.facebook.com",
+            "m.facebook.com"
+        )
 
         private fun isAllowedChessUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
@@ -4172,6 +4172,18 @@ class WebChessActivity : ComponentActivity() {
                 if (!uri.scheme.equals("https", ignoreCase = true)) return false
                 val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
                 TRUSTED_CHESS_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun isOAuthFlowUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            return try {
+                val uri = Uri.parse(url)
+                if (!uri.scheme.equals("https", ignoreCase = true)) return false
+                val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+                TRUSTED_OAUTH_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }
             } catch (_: Exception) {
                 false
             }
@@ -4824,7 +4836,8 @@ private fun WebStudioHudOverlay(
     onDeleteCustomBotPreset: (String) -> Unit,
     onResetBotSettings: () -> Unit,
     onSetTrapTendency: (Int) -> Unit,
-    onToggleCandidatesPill: () -> Unit
+    onToggleCandidatesPill: () -> Unit,
+    onResetDisplaySettings: () -> Unit
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -5090,7 +5103,8 @@ private fun WebStudioHudOverlay(
                 onDeleteCustomBotPreset = onDeleteCustomBotPreset,
                 onResetBotSettings = onResetBotSettings,
                 onSetTrapTendency = onSetTrapTendency,
-                onToggleCandidatesPill = onToggleCandidatesPill
+                onToggleCandidatesPill = onToggleCandidatesPill,
+                onResetDisplaySettings = onResetDisplaySettings
             )
         }
 
@@ -5685,33 +5699,38 @@ private class WebBoardArrowView(context: Context) : View(context) {
         liveBadge = moveBadge
         if (isNewBadge && moveBadge != null) {
             badgePopAnimator?.cancel()
-            badgePopScale = 0.25f
-            badgePopAnimator = ValueAnimator.ofFloat(0.25f, 1.0f).apply {
-                duration = 280L
-                interpolator = OvershootInterpolator(2.1f)
-                addUpdateListener {
-                    badgePopScale = it.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
-            val dramatic = moveBadge.tier == MoveBadgeTier.BRILLIANT ||
-                moveBadge.tier == MoveBadgeTier.GREAT ||
-                moveBadge.tier == MoveBadgeTier.MISS ||
-                moveBadge.tier == MoveBadgeTier.BLUNDER
             badgeRippleAnimator?.cancel()
-            if (dramatic) {
-                badgeRippleProgress = 0f
-                badgeRippleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 460L
-                    interpolator = DecelerateInterpolator()
+            if (p.arrowAnimationEnabled) {
+                badgePopScale = 0.25f
+                badgePopAnimator = ValueAnimator.ofFloat(0.25f, 1.0f).apply {
+                    duration = 280L
+                    interpolator = OvershootInterpolator(2.1f)
                     addUpdateListener {
-                        badgeRippleProgress = it.animatedValue as Float
+                        badgePopScale = it.animatedValue as Float
                         invalidate()
                     }
                     start()
                 }
+                val dramatic = moveBadge.tier == MoveBadgeTier.BRILLIANT ||
+                    moveBadge.tier == MoveBadgeTier.GREAT ||
+                    moveBadge.tier == MoveBadgeTier.MISS ||
+                    moveBadge.tier == MoveBadgeTier.BLUNDER
+                if (dramatic) {
+                    badgeRippleProgress = 0f
+                    badgeRippleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 460L
+                        interpolator = DecelerateInterpolator()
+                        addUpdateListener {
+                            badgeRippleProgress = it.animatedValue as Float
+                            invalidate()
+                        }
+                        start()
+                    }
+                } else {
+                    badgeRippleProgress = 1f
+                }
             } else {
+                badgePopScale = 1.0f
                 badgeRippleProgress = 1f
             }
         }
@@ -5755,7 +5774,10 @@ private class WebBoardArrowView(context: Context) : View(context) {
             lastKnownEvalCp = res.evalWhiteCp
             lastKnownEvalMate = res.evalWhiteMate
             val targetRatio = computeWhiteEvalRatio(lastKnownEvalCp, lastKnownEvalMate)
-            if (abs(targetRatio - animatedEvalRatio) > 0.004f) {
+            if (!p.arrowAnimationEnabled) {
+                evalAnimator?.cancel()
+                animatedEvalRatio = targetRatio
+            } else if (abs(targetRatio - animatedEvalRatio) > 0.004f) {
                 evalAnimator?.cancel()
                 evalAnimator = ValueAnimator.ofFloat(animatedEvalRatio, targetRatio).apply {
                     duration = 280L
@@ -6907,6 +6929,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
         }
 
         val styleDashed = dashed || (!solidBlack && prefs.arrowVisualStyle == "DASHED")
+        val styleClean = !styleDashed && !solidBlack && prefs.arrowVisualStyle == "CLEAN"
         if (styleDashed) {
             // v21.1: Dedicated dashedArrowFillPaint so solid arrow Paint.alpha is NEVER corrupted!
             dashedArrowFillPaint.color = Color.argb((alpha * 0.48f).toInt().coerceIn(60, 145), r, g, b)
@@ -6918,58 +6941,68 @@ private class WebBoardArrowView(context: Context) : View(context) {
             dashedArrowStrokePaint.pathEffect = DashPathEffect(floatArrayOf(dashOn, dashOff), 0f)
             canvas.drawPath(arrowPath, dashedArrowStrokePaint)
             dashedArrowStrokePaint.pathEffect = null
-            return
-        }
-
-        // 1. Subtle soft drop shadow beneath the unified polygon
-        unifiedArrowShadowPaint.color = Color.argb((alpha * 0.30f).toInt(), 0, 0, 0)
-        canvas.save()
-        canvas.translate(0f, (sqSize * 0.042f).coerceIn(2f, 4.5f))
-        canvas.drawPath(arrowPath, unifiedArrowShadowPaint)
-        canvas.restore()
-
-        // 2. Gentle ambient outer glow matching the arrow color
-        unifiedArrowGlowPaint.color = Color.argb((alpha * 0.22f).toInt(), r, g, b)
-        unifiedArrowGlowPaint.strokeWidth = (sqSize * 0.06f).coerceIn(3f, 6.5f)
-        canvas.drawPath(arrowPath, unifiedArrowGlowPaint)
-
-        // 2b. Subtle dark outer outline so overlapping diagonals stay crisp and never look washed out
-        unifiedArrowRimPaint.color = Color.argb((alpha * 0.46f).toInt(), 8, 12, 20)
-        unifiedArrowRimPaint.strokeWidth = (sqSize * 0.036f).coerceIn(2.0f, 3.8f)
-        canvas.drawPath(arrowPath, unifiedArrowRimPaint)
-        if (solidBlack) {
-            premoveWhiteOutlinePaint.strokeWidth = (sqSize * 0.048f).coerceIn(3f, 5.5f)
-            canvas.drawPath(arrowPath, premoveWhiteOutlinePaint)
-        }
-
-        // 3. Vivid solid LinearGradient fill (rich saturated tail -> luminous glowing head)
-        if (solidBlack) {
-            unifiedArrowFillPaint.shader = null
-            unifiedArrowFillPaint.alpha = 255
-            unifiedArrowFillPaint.color = Color.BLACK
-            canvas.drawPath(arrowPath, unifiedArrowFillPaint)
         } else {
-            val tailColor = Color.argb((alpha * 0.94f).toInt(), (r * 0.94f).toInt(), (g * 0.94f).toInt(), (b * 0.94f).toInt())
-            val tipR = (r + (255 - r) * 0.16f).toInt().coerceAtMost(255)
-            val tipG = (g + (255 - g) * 0.16f).toInt().coerceAtMost(255)
-            val tipB = (b + (255 - b) * 0.16f).toInt().coerceAtMost(255)
-            val tipColor = Color.argb(alpha, tipR, tipG, tipB)
-            // Always reset Paint.alpha = 255 before shader so LinearGradient colors render at true full opacity.
-            unifiedArrowFillPaint.alpha = 255
-            unifiedArrowFillPaint.shader = LinearGradient(
-                gradStartX, gradStartY, gradEndX, gradEndY,
-                tailColor, tipColor, Shader.TileMode.CLAMP
-            )
-            canvas.drawPath(arrowPath, unifiedArrowFillPaint)
-            unifiedArrowFillPaint.shader = null
+            if (!styleClean) {
+                // 1. Subtle soft drop shadow beneath the unified polygon
+                unifiedArrowShadowPaint.color = Color.argb((alpha * 0.30f).toInt(), 0, 0, 0)
+                canvas.save()
+                canvas.translate(0f, (sqSize * 0.042f).coerceIn(2f, 4.5f))
+                canvas.drawPath(arrowPath, unifiedArrowShadowPaint)
+                canvas.restore()
+
+                // 2. Gentle ambient outer glow matching the arrow color
+                unifiedArrowGlowPaint.color = Color.argb((alpha * 0.22f).toInt(), r, g, b)
+                unifiedArrowGlowPaint.strokeWidth = (sqSize * 0.06f).coerceIn(3f, 6.5f)
+                canvas.drawPath(arrowPath, unifiedArrowGlowPaint)
+            }
+
+            // 2b. Subtle dark outer outline so overlapping diagonals stay crisp and never look washed out
+            unifiedArrowRimPaint.color = Color.argb((alpha * if (styleClean) 0.28f else 0.46f).toInt(), 8, 12, 20)
+            unifiedArrowRimPaint.strokeWidth = (sqSize * if (styleClean) 0.024f else 0.036f).coerceIn(1.5f, 3.8f)
+            canvas.drawPath(arrowPath, unifiedArrowRimPaint)
+            if (solidBlack) {
+                premoveWhiteOutlinePaint.strokeWidth = (sqSize * 0.048f).coerceIn(3f, 5.5f)
+                canvas.drawPath(arrowPath, premoveWhiteOutlinePaint)
+            }
+
+            // 3. Solid flat fill for CLEAN, black fill for premove, or vivid LinearGradient for NEON
+            when {
+                solidBlack -> {
+                    unifiedArrowFillPaint.shader = null
+                    unifiedArrowFillPaint.alpha = 255
+                    unifiedArrowFillPaint.color = Color.BLACK
+                    canvas.drawPath(arrowPath, unifiedArrowFillPaint)
+                }
+                styleClean -> {
+                    unifiedArrowFillPaint.shader = null
+                    unifiedArrowFillPaint.alpha = 255
+                    unifiedArrowFillPaint.color = Color.argb((alpha * 0.95f).toInt().coerceIn(120, 255), r, g, b)
+                    canvas.drawPath(arrowPath, unifiedArrowFillPaint)
+                }
+                else -> {
+                    val tailColor = Color.argb((alpha * 0.94f).toInt(), (r * 0.94f).toInt(), (g * 0.94f).toInt(), (b * 0.94f).toInt())
+                    val tipR = (r + (255 - r) * 0.16f).toInt().coerceAtMost(255)
+                    val tipG = (g + (255 - g) * 0.16f).toInt().coerceAtMost(255)
+                    val tipB = (b + (255 - b) * 0.16f).toInt().coerceAtMost(255)
+                    val tipColor = Color.argb(alpha, tipR, tipG, tipB)
+                    // Always reset Paint.alpha = 255 before shader so LinearGradient colors render at true full opacity.
+                    unifiedArrowFillPaint.alpha = 255
+                    unifiedArrowFillPaint.shader = LinearGradient(
+                        gradStartX, gradStartY, gradEndX, gradEndY,
+                        tailColor, tipColor, Shader.TileMode.CLAMP
+                    )
+                    canvas.drawPath(arrowPath, unifiedArrowFillPaint)
+                    unifiedArrowFillPaint.shader = null
+
+                    // 4. Crisp subtle specular rim highlight (NEON only)
+                    unifiedArrowRimPaint.color = Color.argb((alpha * 0.44f).toInt(), 255, 255, 255)
+                    unifiedArrowRimPaint.strokeWidth = 1.5f
+                    canvas.drawPath(arrowPath, unifiedArrowRimPaint)
+                }
+            }
         }
 
-        // 4. Crisp subtle specular rim highlight
-        unifiedArrowRimPaint.color = Color.argb((alpha * 0.44f).toInt(), 255, 255, 255)
-        unifiedArrowRimPaint.strokeWidth = 1.5f
-        canvas.drawPath(arrowPath, unifiedArrowRimPaint)
-
-        // Register solid arrows only; premove indicator arrows never dispatch a move on tap.
+        // Register candidate arrows for tap-to-move (premove indicator arrows pass registerForTap = false).
         if (registerForTap) {
             val poolIndex = renderedArrows.size
             val savedPath = if (poolIndex < savedArrowPaths.size) {

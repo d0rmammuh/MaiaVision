@@ -1,23 +1,17 @@
 package com.maiavision
 
-import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,239 +19,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.maiavision.chess.BoardInsights
-import com.maiavision.chess.BoardInsightsAnalyzer
-import com.maiavision.chess.KingSafetyLevel
-import com.maiavision.chess.WdlProbs
-
-/**
- * Live 3-segment Win / Draw / Loss (WDL %) horizontal probability bar.
- */
-@Composable
-internal fun LiveWdlBarCard(
-    wdl: WdlProbs,
-    theme: StudioNeonTheme
-) {
-    MvCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "W ${wdl.whitePct}%",
-                color = Color(0xFFF8FAFC),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Draw ${wdl.drawPct}%",
-                color = Color(0xFF94A3B8),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "B ${wdl.blackPct}%",
-                color = Color(0xFF7DD3FC),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        val wWeight = wdl.whitePct.coerceAtLeast(1).toFloat()
-        val dWeight = wdl.drawPct.coerceAtLeast(1).toFloat()
-        val bWeight = wdl.blackPct.coerceAtLeast(1).toFloat()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(99.dp))
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(wWeight)
-                    .fillMaxHeight()
-                    .background(Color(0xFFF1F5F9))
-            )
-            Box(
-                modifier = Modifier
-                    .weight(dWeight)
-                    .fillMaxHeight()
-                    .background(Color(0xFF64748B))
-            )
-            Box(
-                modifier = Modifier
-                    .weight(bWeight)
-                    .fillMaxHeight()
-                    .background(Color(0xFF1E293B))
-            )
-        }
-    }
-}
-
-/**
- * Compact Live Material & Captured Pieces + King Safety Card.
- */
-@Composable
-internal fun MaterialAndKingSafetyCard(
-    insights: BoardInsights,
-    theme: StudioNeonTheme
-) {
-    val mat = insights.material
-    val wCapStr = mat.whiteCaptured.take(10).joinToString("") { BoardInsightsAnalyzer.pieceGlyph(it, isWhite = false) }
-    val bCapStr = mat.blackCaptured.take(10).joinToString("") { BoardInsightsAnalyzer.pieceGlyph(it, isWhite = true) }
-
-    MvCard {
-        // White Row
-        Row(
-            modifier = Modifier.fillMaxWidth().height(24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("♔", color = Color.White, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.width(16.dp))
-                Text(
-                    text = if (wCapStr.isNotEmpty()) wCapStr else "—",
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (mat.whiteAdvPawns > 0) {
-                    Text(
-                        text = "+${mat.whiteAdvPawns}",
-                        color = Color(0xFF34D399),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
-            KingSafetyPill(insights.whiteKingSafety)
-        }
-
-        // Black Row
-        Row(
-            modifier = Modifier.fillMaxWidth().height(24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("♚", color = Color(0xFF94A3B8), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.width(16.dp))
-                Text(
-                    text = if (bCapStr.isNotEmpty()) bCapStr else "—",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (mat.whiteAdvPawns < 0) {
-                    Text(
-                        text = "+${-mat.whiteAdvPawns}",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
-            KingSafetyPill(insights.blackKingSafety)
-        }
-    }
-}
-
-@Composable
-private fun KingSafetyPill(level: KingSafetyLevel) {
-    val col = Color(AndroidColor.parseColor(level.colorHex))
-    Row(
-        modifier = Modifier
-            .width(84.dp)
-            .height(24.dp)
-            .clip(RoundedCornerShape(50))
-            .background(col.copy(alpha = 0.13f))
-            .border(1.dp, col.copy(alpha = 0.26f), RoundedCornerShape(50)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-    ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(col))
-        Text(
-            text = level.label,
-            color = Color(0xFFF8FAFC),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/**
- * Displays a Maia Guard or Dual-ELO insight note.
- */
-@Composable
-internal fun MaiaInsightBanner(
-    splitNote: String,
-    theme: StudioNeonTheme
-) {
-    Surface(
-        shape = RoundedCornerShape(MvDimens.ControlRadius),
-        color = Color(0x22F59E0B),
-        border = BorderStroke(1.dp, Color(0x88F59E0B)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Bolt,
-                contentDescription = null,
-                tint = Color(0xFFFBBF24),
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = splitNote,
-                color = Color(0xFFFEF3C7),
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 /**
  * Liquid Glass In-App "What's New" Changelog Modal (v18.5).

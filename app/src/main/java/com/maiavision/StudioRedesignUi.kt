@@ -283,7 +283,8 @@ internal fun ProSettingsDrawer(
     onDeleteCustomBotPreset: (String) -> Unit,
     onResetBotSettings: () -> Unit,
     onSetTrapTendency: (Int) -> Unit,
-    onToggleCandidatesPill: () -> Unit
+    onToggleCandidatesPill: () -> Unit,
+    onResetDisplaySettings: () -> Unit
 ) {
     var activeSubScreen by remember { mutableStateOf(ProSubScreen.MAIN) }
     LaunchedEffect(selectedTab) {
@@ -559,7 +560,8 @@ internal fun ProSettingsDrawer(
                                                 onUpdatePalette = onUpdatePalette,
                                                 onCheckAppUpdate = onCheckAppUpdate,
                                                 onResetDockOffset = onResetDockOffset,
-                                                onToggleCandidatesPill = onToggleCandidatesPill
+                                                onToggleCandidatesPill = onToggleCandidatesPill,
+                                                onResetDisplaySettings = onResetDisplaySettings
                                             )
                                         }
                                     }
@@ -1266,7 +1268,8 @@ private fun ProDisplayTab(
     onUpdatePalette: (ArrowColorPalette) -> Unit,
     onCheckAppUpdate: () -> Unit,
     onResetDockOffset: () -> Unit,
-    onToggleCandidatesPill: () -> Unit
+    onToggleCandidatesPill: () -> Unit,
+    onResetDisplaySettings: () -> Unit
 ) {
     // A. Display Preset
     ProSectionCard(heading = "Display Preset") {
@@ -1347,7 +1350,7 @@ private fun ProDisplayTab(
     ProSectionCard(heading = "Gesture Layer") {
         ProSettingRow(
             title = "Panel Gestures",
-            description = "Double-tap Maia header: Arrows · Long-press: Engine · Horizontal swipe: Flip board",
+            description = "Tap header: Engine · Double-tap: Arrows · Long-press: Controls · Swipe: Flip",
             icon = Icons.Rounded.TouchApp,
             iconTint = MvColors.PrimaryCyan,
             checked = state.prefs.gestureLayerEnabled,
@@ -1591,9 +1594,16 @@ private fun ProDisplayTab(
             onClick = onResetDockOffset
         )
         Text(
-            text = AppStrings.t(LocalAppBn.current, "Dock স্ক্রিনের বাইরে গেলে bottom-right-এ ফিরিয়ে আনে।"),
+            text = AppStrings.t(LocalAppBn.current, "Restores the floating dock to bottom-right if dragged off-screen."),
             color = MvColors.TextSecondary,
             fontSize = 11.sp
+        )
+        ProButton(
+            label = "Reset Display Settings",
+            modifier = Modifier.fillMaxWidth(),
+            icon = Icons.Rounded.RestartAlt,
+            accent = MvColors.WarningYellow,
+            onClick = onResetDisplaySettings
         )
         ProButton(
             label = "Check for App Update (GitHub)",

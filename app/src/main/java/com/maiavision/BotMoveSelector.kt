@@ -39,7 +39,8 @@ internal object BotMoveSelector {
         random: Random = Random.Default,
         humanEnhance: Boolean = true,
         varietyPenaltyByUci: Map<String, Float> = emptyMap(),
-        trapTendency: Int = 50
+        trapTendency: Int = 50,
+        moveCountPlies: Int = 0
     ): Move? {
         val legalMoves = MoveGenerator.generateLegalMoves(board)
         if (legalMoves.isEmpty()) return null
@@ -74,7 +75,7 @@ internal object BotMoveSelector {
 
         val tendency = trapTendency.coerceIn(0, 100) / 100f
         val bestVWin = analysis.maiaMoveWinProbs.values.maxOrNull()
-        val openingTrap = OpeningTrapBookCounter.moveUciFor(board)
+        val openingTrap = OpeningTrapBookCounter.moveUciFor(board, moveCountPlies)
 
         val scored = pool.mapIndexed { idx, rec ->
             val polNorm = ((rec.probability ?: 0.01f).coerceAtLeast(0.005f) / maxPol).coerceIn(0f, 1f)
@@ -89,17 +90,22 @@ internal object BotMoveSelector {
                 else -> polNorm
             }
             // Human-like trap hunting: checks and known opening-trap counters get a bounded,
-            // tendency-controlled nudge, but never when Maia Value says they lose too much.
+            // tendency-controlled nudge, guarded by Maia Value win probability when available.
             val after = runCatching { board.applyMove(rec.move) }.getOrNull()
             val givesCheck = after != null && after.isInCheck(after.sideToMove)
-            val winDrop = if (bestVWin != null && analysis.maiaMoveWinProbs[rec.move] != null) {
-                (bestVWin - analysis.maiaMoveWinProbs[rec.move]!!).coerceAtLeast(0f)
-            } else 0f
-            val trapBonus = if (winDrop <= 0.14f) {
-                val checkBonus = if (givesCheck) 0.055f else 0f
-                val bookTrapBonus = if (openingTrap == rec.move.toUci()) 0.95f else 0f
+            val hasMoveWin = bestVWin != null && vWin != null
+            val winDrop = if (hasMoveWin) (bestVWin!! - vWin!!).coerceAtLeast(0f) else 0f
+            val trapBonus = run {
+                val checkBonus = if (givesCheck && (!hasMoveWin || winDrop <= 0.06f)) 0.055f else 0f
+                val bookTrapBonus = if (openingTrap == rec.move.toUci()) {
+                    when {
+                        hasMoveWin && winDrop <= 0.06f -> 0.90f
+                        !hasMoveWin -> 0.25f
+                        else -> 0f
+                    }
+                } else 0f
                 (checkBonus + bookTrapBonus) * tendency
-            } else 0f
+            }
             val score = (baseScore + trapBonus - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
             // Deterministic tie-break keeps stable lookahead order on exact ties.
             (score - idx * 0.00001f) to rec.move
@@ -176,8 +182,8 @@ internal object BotMoveSelector {
 
 /** Small bridge kept in the same module so BotMoveSelector stays easy to unit-test. */
 internal object OpeningTrapBookCounter {
-    fun moveUciFor(board: ChessBoard): String? {
-        val alert = com.maiavision.chess.OpeningTrapBook.detect(board, 0) ?: return null
+    fun moveUciFor(board: ChessBoard, moveCountPlies: Int = 0): String? {
+        val alert = com.maiavision.chess.OpeningTrapBook.detect(board, moveCountPlies) ?: return null
         if (alert.isDefense) return null
         val uci = alert.counterMoveUci ?: return null
         return MoveGenerator.generateLegalMoves(board).firstOrNull { it.toUci() == uci }?.toUci()

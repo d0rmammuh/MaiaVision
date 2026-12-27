@@ -100,16 +100,13 @@ import com.maiavision.chess.KingSafetyLevel
 import com.maiavision.chess.WdlProbs
 import com.maiavision.engine.MaiaDiagnosticsSnapshot
 
-// Shared dock card width so BotQuickBar and MaiaCommandPillV2 always align 1:1.
+private val OutfitFontFamily = FontFamily(Font(R.font.outfit))
+
+// Shared dock card width upper bound so BotQuickBar and MaiaCommandPillV2 align cleanly without overflowing 360dp phones.
 internal val CommandDockCardWidth = 366.dp
 
 /**
  * Maia Vision v19.0 — Neon Glass Floating Command Bar (Command Pill v2).
- *
- * Matches the custom sleek 3-tier Neon Cyan-to-Purple Glass HUD layout:
- * - Row 1: [● Live/Mode] | [Knight + Maia ELO / Engine Active] | [Chip + 23M / Model] | [Bars + 0.0 / Eval]
- * - Row 2: [Green Chip] ON: maia3-23m.fp32.onnx (87MB)                              [>]
- * - Row 3: [Glowing Eye Pill] | [⇅] [↻] [📊] [🎛] [⌄]  (clean rounded pills, zero overlap)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -137,7 +134,7 @@ internal fun MaiaCommandPillV2(
     gestureLayerEnabled: Boolean = true
 ) {
     var isCollapsed by rememberSaveable { mutableStateOf(false) }
-    val outfit = FontFamily(Font(R.font.outfit, FontWeight.Normal))
+    val outfit = OutfitFontFamily
     val liveDotColor = when {
         isSwitchingModel -> Color(0xFFFBBF24)
         maiaDiagnostics.isLoaded -> Color(0xFF00F593)
@@ -147,10 +144,11 @@ internal fun MaiaCommandPillV2(
         isSwitchingModel -> "..."
         activeSlot != null && maiaDiagnostics.isLoaded -> activeSlot.shortTag
         maiaDiagnostics.isLoaded -> "23M"
-        else -> "23M"
+        else -> "Off"
     }
     val engineSub = when {
         isSwitchingModel -> "Loading"
+        !maiaDiagnostics.isLoaded -> "No Model"
         maiaDiagnostics.lastInferenceMs > 0L -> "${maiaDiagnostics.lastInferenceMs}ms"
         else -> "Ready"
     }
@@ -189,7 +187,8 @@ internal fun MaiaCommandPillV2(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(CommandDockCardWidth)
+                        .widthIn(max = CommandDockCardWidth)
+                        .fillMaxWidth()
                         .background(Brush.verticalGradient(listOf(Color(0xFA10172C), Color(0xFC070B18))))
                 ) {
                     // Ambient glass sheen at the upper-left edge.
@@ -206,12 +205,19 @@ internal fun MaiaCommandPillV2(
                                 .pointerInput(gestureLayerEnabled) {
                                     if (!gestureLayerEnabled) return@pointerInput
                                     var horizontal = 0f
+                                    var flippedThisGesture = false
                                     detectHorizontalDragGestures(
-                                        onDragStart = { horizontal = 0f },
+                                        onDragStart = {
+                                            horizontal = 0f
+                                            flippedThisGesture = false
+                                        },
                                         onHorizontalDrag = { change, drag ->
+                                            change.consume()
                                             horizontal += drag
-                                            if (kotlin.math.abs(horizontal) > 90f) {
-                                                onWakeDock(); onToggleFlip(); horizontal = 0f
+                                            if (!flippedThisGesture && kotlin.math.abs(horizontal) > 90f) {
+                                                flippedThisGesture = true
+                                                onWakeDock()
+                                                onToggleFlip()
                                             }
                                         }
                                     )
@@ -249,7 +255,7 @@ internal fun MaiaCommandPillV2(
                             }
                             Box(Modifier.width(1.dp).height(34.dp).background(Color(0xFF334155).copy(alpha = 0.65f)))
                             Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color(0xFFE2E8F0), modifier = Modifier.size(27.dp))
-                            Column(modifier = Modifier.width(43.dp)) {
+                            Column(modifier = Modifier.widthIn(min = 43.dp)) {
                                 Text(engineValue, color = Color(0xFFF8FAFC), fontFamily = outfit, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                                 Text(engineSub, color = Color(0xFF94A3B8), fontFamily = outfit, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
                             }
@@ -271,7 +277,7 @@ internal fun MaiaCommandPillV2(
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             actionItems.forEach { item ->
@@ -280,6 +286,7 @@ internal fun MaiaCommandPillV2(
                                     icon = item.icon,
                                     active = item.active,
                                     accent = item.accent,
+                                    modifier = Modifier.weight(1f),
                                     onClick = { onWakeDock(); item.onClick() }
                                 )
                             }
@@ -592,38 +599,19 @@ private fun formatPillClockMs(ms: Long): String {
 }
 
 @Composable
-private fun CompactMetricCell(
-    value: String,
-    label: String,
-    valueColor: Color,
-    onClick: (() -> Unit)? = null
-) {
-    Column(
-        modifier = Modifier
-            .width(57.dp)
-            .fillMaxHeight()
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(value, color = valueColor, fontSize = 12.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-        Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextSecondary, fontSize = 9.5.sp, lineHeight = 11.sp, maxLines = 1)
-    }
-}
-
-@Composable
 private fun MiniActionButton(
     label: String,
     icon: ImageVector,
     active: Boolean,
     accent: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
     val buttonAccent = if (label == "Review") Color(0xFFC084FC) else accent
     Column(
-        modifier = Modifier
-            .width(52.dp)
+        modifier = modifier
+            .widthIn(min = 44.dp)
             .height(53.dp)
             .clip(shape)
             .background(if (active) Brush.linearGradient(listOf(Color(0xFF0EA5E9).copy(alpha = 0.30f), Color(0xFF3B82F6).copy(alpha = 0.16f))) else Brush.verticalGradient(listOf(Color(0xFF151E33), Color(0xFF0E1627))))
@@ -646,470 +634,6 @@ private fun MiniActionButton(
         )
     }
 }
-
-@Composable
-private fun CommandActionPill(
-    label: String,
-    icon: ImageVector,
-    active: Boolean,
-    activeColor: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(13.dp)
-    Row(
-        modifier = modifier
-            .height(46.dp)
-            .clip(shape)
-            .background(if (active) activeColor.copy(alpha = 0.17f) else Color(0xCC121C2F))
-            .border(1.dp, if (active) activeColor.copy(alpha = 0.56f) else Color(0xFF1F2C44), shape)
-            .clickable { onClick() }
-            .padding(horizontal = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(25.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(activeColor.copy(alpha = if (active) 0.22f else 0.11f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) activeColor else Color(0xFFD4DEEA),
-                modifier = Modifier.size(15.dp)
-            )
-        }
-        Text(
-            text = AppStrings.t(LocalAppBn.current, label),
-            color = if (active) Color.White else Color(0xFFD6E0EE),
-            fontSize = 10.5.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-/**
- * 3-Slot Multi-Model Hub Card for the Engine Tab (Maia Vision v19.0).
- * Supports 1-tap HuggingFace downloads (5M / 23M / 79M), manual import, active slot switching,
- * Auto-Switch by Time Control, and live ONNX diagnostics.
- */
-@Composable
-internal fun MultiModelHubCard(
-    activeSlot: MaiaModelSlot?,
-    slotStatuses: List<MaiaSlotStatus>,
-    autoSwitchByTc: Boolean,
-    downloadingSlot: MaiaModelSlot?,
-    downloadProgressPct: Int,
-    downloadProgressLabel: String,
-    isSwitchingModel: Boolean,
-    diagnostics: MaiaDiagnosticsSnapshot,
-    isTestingMaia: Boolean,
-    theme: StudioNeonTheme,
-    onToggleAutoSwitch: () -> Unit,
-    onActivateSlot: (MaiaModelSlot) -> Unit,
-    onDownloadSlot: (MaiaModelSlot) -> Unit,
-    onCancelDownload: () -> Unit,
-    onImportSlot: (MaiaModelSlot) -> Unit,
-    onDeleteSlot: (MaiaModelSlot) -> Unit,
-    onRunSelfTest: () -> Unit
-) {
-    MvCard {
-        val installedCount = slotStatuses.count { it.isInstalled }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            HubIconTile(Icons.Rounded.Memory, MvColors.PrimaryCyan)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Maia-3 Model Manager",
-                    color = MvColors.TextPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val activeLabel = when {
-                    isSwitchingModel -> "Loading ONNX..."
-                    diagnostics.isLoaded -> "${diagnostics.threadCount}T · ${diagnostics.fileName}"
-                    else -> "No ONNX active"
-                }
-                Text(
-                    text = activeLabel,
-                    color = when {
-                        isSwitchingModel -> MvColors.WarningYellow
-                        diagnostics.isLoaded -> MvColors.SuccessGreen
-                        else -> MvColors.DangerRed
-                    },
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            MvBadge("$installedCount/3 slots", MvColors.TextSecondary)
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(MvDimens.ControlRadius))
-                .background(MvColors.Background)
-                .clickable { onToggleAutoSwitch() }
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = MvColors.TextSecondary, modifier = Modifier.size(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Auto-Switch by Time Control", color = MvColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Bullet 5M · Blitz 23M · Rapid 79M", color = MvColors.TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            NeonSpringSwitch(checked = autoSwitchByTc, theme = theme, onToggle = onToggleAutoSwitch)
-        }
-
-        slotStatuses.forEach { st ->
-            val slot = st.slot
-            val isActive = activeSlot == slot && diagnostics.isLoaded
-            val isDownloading = downloadingSlot == slot
-            val borderCol = when {
-                isActive -> MvColors.SuccessGreen
-                isDownloading -> MvColors.WarningYellow
-                else -> MvColors.SubtleBorder
-            }
-            val (tileIcon, tileTint) = when (slot) {
-                MaiaModelSlot.FAST -> Icons.Rounded.Bolt to MvColors.WarningYellow
-                MaiaModelSlot.BALANCED -> Icons.Rounded.Balance to MvColors.PrimaryCyan
-                MaiaModelSlot.PRO -> Icons.Rounded.Psychology to MvColors.SecondaryPurple
-            }
-            val rowShape = RoundedCornerShape(MvDimens.ControlRadius)
-
-            // Active state changes only color, so content never shifts sideways
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(rowShape)
-                    .background(if (isActive) MvColors.SuccessGreen.copy(alpha = 0.08f) else MvColors.Background)
-                    .border(1.dp, borderCol, rowShape)
-                    .clickable(enabled = st.isInstalled && !isActive && !isSwitchingModel) { onActivateSlot(slot) }
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HubIconTile(tileIcon, tileTint)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(slot.title, color = MvColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${slot.recommendedTc} · ${st.sizeLabel}", color = MvColors.TextSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(st.fileName, color = MvColors.TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Box(modifier = Modifier.width(56.dp), contentAlignment = Alignment.CenterEnd) {
-                        when {
-                            isDownloading -> HubIconButton(Icons.Rounded.Close, "Cancel", MvColors.DangerRed, onCancelDownload)
-                            isActive -> MvBadge("ACTIVE", MvColors.SuccessGreen)
-                            st.isInstalled -> HubTextButton("Use", MvColors.PrimaryCyan, !isSwitchingModel) { onActivateSlot(slot) }
-                            else -> HubTextButton("Get", theme.primary, downloadingSlot == null) { onDownloadSlot(slot) }
-                        }
-                    }
-                    if (!isDownloading) {
-                        // Both slots are always reserved so columns line up across rows
-                        HubIconButton(Icons.Rounded.FolderOpen, "Import", MvColors.TextSecondary) { onImportSlot(slot) }
-                        if (st.isInstalled) {
-                            HubIconButton(Icons.Rounded.DeleteOutline, "Delete", MvColors.DangerRed) { onDeleteSlot(slot) }
-                        } else {
-                            Spacer(Modifier.width(28.dp))
-                        }
-                    }
-                }
-
-                if (isDownloading) {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        LinearProgressIndicator(
-                            progress = { (downloadProgressPct / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(99.dp)),
-                            color = Color(0xFFFBBF24),
-                            trackColor = Color.White.copy(alpha = 0.10f)
-                        )
-                        Text(
-                            text = downloadProgressLabel,
-                            color = Color(0xFFFDE68A),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
-            }
-        }
-
-        val canTest = diagnostics.isLoaded && !isTestingMaia
-        val btnShape = RoundedCornerShape(MvDimens.ControlRadius)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(MvDimens.ControlHeight)
-                .clip(btnShape)
-                .background(MvColors.PrimaryCyan.copy(alpha = if (canTest) 0.12f else 0.04f))
-                .border(1.dp, MvColors.PrimaryCyan.copy(alpha = if (canTest) 0.45f else 0.18f), btnShape)
-                .clickable(enabled = canTest) { onRunSelfTest() }
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-        ) {
-            val fg = if (canTest || isTestingMaia) MvColors.PrimaryCyan else MvColors.TextMuted
-            Icon(Icons.Rounded.Speed, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-            Text(if (isTestingMaia) "Running Benchmark..." else "Run Live Self-Test", color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            if (!isTestingMaia) {
-                Text("(${diagnostics.tokenShape})", color = MvColors.TextSecondary, fontSize = 10.sp, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-private fun HubIconTile(icon: ImageVector, tint: Color) {
-    Box(
-        modifier = Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(MvDimens.ControlRadius))
-            .background(tint.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-    }
-}
-
-@Composable
-private fun HubIconButton(icon: ImageVector, description: String, tint: Color, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(28.dp)) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(16.dp))
-    }
-}
-
-@Composable
-private fun HubTextButton(label: String, accent: Color, enabled: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(MvDimens.ChipRadius)
-    Box(
-        modifier = Modifier
-            .width(56.dp)
-            .height(28.dp)
-            .clip(shape)
-            .background(accent.copy(alpha = 0.14f))
-            .border(1.dp, accent.copy(alpha = 0.5f), shape)
-            .clickable(enabled = enabled) { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = if (enabled) MvColors.TextPrimary else MvColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-    }
-}
-
-
-/**
- * Maia Vision v19.3 — Draggable Unified Bottom Telemetry Bar.
- * Sits cleanly in the dark space below the player's name & clock by default,
- * and can be dragged freely anywhere on screen with persistent position memory.
- */
-@Composable
-internal fun DraggableTelemetryBar(
-    wdlProbs: WdlProbs,
-    boardInsights: BoardInsights,
-    hasHumanEngineSplit: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val barShape = RoundedCornerShape(14.dp)
-    val borderBrush = if (hasHumanEngineSplit) {
-        Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFFBBF24)))
-    } else {
-        Brush.horizontalGradient(
-            listOf(
-                Color(0xFF00D4FF),
-                Color(0xFF3B82F6),
-                Color(0xFF8B5CF6),
-                Color(0xFFD946EF)
-            )
-        )
-    }
-
-    Surface(
-        shape = barShape,
-        color = Color(0xEE090F22),
-        border = BorderStroke(1.3.dp, borderBrush),
-        shadowElevation = 10.dp,
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Subtle drag grip handle
-            Icon(
-                imageVector = Icons.Rounded.DragIndicator,
-                contentDescription = "Drag telemetry bar",
-                tint = Color(0xFF64748B),
-                modifier = Modifier.size(16.dp)
-            )
-
-            // Section 1: Live WDL % Bar
-            Column(
-                modifier = Modifier.width(148.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (hasHumanEngineSplit) Color(0xFFFBBF24) else Color(0xFF00D4FF))
-                        )
-                        Text(
-                            text = "W ${wdlProbs.whitePct}%",
-                            color = Color(0xFFF8FAFC),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    Text(
-                        text = if (hasHumanEngineSplit) "⚡D ${wdlProbs.drawPct}%" else "D ${wdlProbs.drawPct}%",
-                        color = if (hasHumanEngineSplit) Color(0xFFFBBF24) else Color(0xFF94A3B8),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "B ${wdlProbs.blackPct}%",
-                        color = Color(0xFF7DD3FC),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-
-                val total = (wdlProbs.whitePct + wdlProbs.drawPct + wdlProbs.blackPct).coerceAtLeast(1).toFloat()
-                val wWeight = (wdlProbs.whitePct / total).coerceAtLeast(0.02f)
-                val dWeight = (wdlProbs.drawPct / total).coerceAtLeast(0.02f)
-                val bWeight = (wdlProbs.blackPct / total).coerceAtLeast(0.02f)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(wWeight)
-                            .height(7.dp)
-                            .background(Color(0xFFF1F5F9))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(dWeight)
-                            .height(7.dp)
-                            .background(Color(0xFF64748B))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(bWeight)
-                            .height(7.dp)
-                            .background(Color(0xFF1E3A5F))
-                    )
-                }
-            }
-
-            // Glass Divider
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(26.dp)
-                    .background(Color.White.copy(alpha = 0.16f))
-            )
-
-            // White and Black stacked, sharing the same columns
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                TelemetrySideCompact(
-                    kingGlyph = "♔",
-                    advPawns = boardInsights.material.whiteAdvPawns,
-                    capturedSymbols = boardInsights.material.whiteCaptured.take(5).joinToString("") { BoardInsightsAnalyzer.pieceGlyph(it, false) },
-                    safety = boardInsights.whiteKingSafety
-                )
-                TelemetrySideCompact(
-                    kingGlyph = "♚",
-                    advPawns = -boardInsights.material.whiteAdvPawns,
-                    capturedSymbols = boardInsights.material.blackCaptured.take(5).joinToString("") { BoardInsightsAnalyzer.pieceGlyph(it, true) },
-                    safety = boardInsights.blackKingSafety
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TelemetrySideCompact(
-    kingGlyph: String,
-    advPawns: Int,
-    capturedSymbols: String,
-    safety: KingSafetyLevel
-) {
-    val matText = when {
-        advPawns > 0 -> "+$advPawns"
-        capturedSymbols.isNotEmpty() -> capturedSymbols.take(5)
-        else -> "Even"
-    }
-    val safetyColor = when (safety) {
-        KingSafetyLevel.SAFE -> Color(0xFF10B981)
-        KingSafetyLevel.EXPOSED -> Color(0xFFF59E0B)
-        KingSafetyLevel.DANGER -> Color(0xFFEF4444)
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = "$kingGlyph $matText",
-            color = if (advPawns > 0) Color(0xFF6EE7B7) else Color(0xFFE2E8F0),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(64.dp)
-        )
-        Row(
-            modifier = Modifier
-                .width(68.dp)
-                .height(20.dp)
-                .clip(RoundedCornerShape(MvDimens.ChipRadius))
-                .background(safetyColor.copy(alpha = 0.16f)),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
-        ) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(safetyColor))
-            Text(safety.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-    }
-}
-
 
 internal data class ProMoveRowUi(
     val ratingBadge: String,

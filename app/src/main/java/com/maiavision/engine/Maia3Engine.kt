@@ -47,8 +47,8 @@ import kotlin.math.roundToInt
  * 5. Policy output (`logits_move` / `policy`):
  *    - 4352-class Maia-3 move vocabulary:
  *      * Indices 0..4095: base moves `fromIdx * 64 + toIdx` (non-promotions & queen promotions)
- *      * Indices 4096..4351: 256 promotion entries `(promoPieceOffset * 64 + fromFile * 8 + toFile)`
- *        or explicit underpromotion slots matching CSSLab/maia3 `get_all_possible_moves`.
+ *      * Indices 4096..4351: 256 promotion entries `4096 + (fromFile * 8 + toFile) * 4 + {Q=0, R=1, B=2, N=3}`
+ *        matching CSSLab/maia3 `get_all_possible_moves`.
  *    - Illegal moves are masked to -Inf using MoveGenerator before numerically stable softmax.
  */
 data class MaiaDiagnosticsSnapshot(
@@ -127,6 +127,7 @@ internal object MaiaScoringPolicy {
 class Maia3Engine : AutoCloseable {
 
     private val mutex = Mutex()
+    private val diagLock = Any()
     private var ortEnv: OrtEnvironment? = null
     private var session: OrtSession? = null
     private var loadedModelPath: String? = null
@@ -156,7 +157,8 @@ class Maia3Engine : AutoCloseable {
     var modelSummary: String = "Unloaded"
         private set
 
-    fun getDiagnostics(): MaiaDiagnosticsSnapshot {
+    fun getDiagnostics(): MaiaDiagnosticsSnapshot = synchronized(diagLock) {
+        val loaded = session != null
         val eloDesc = buildList {
             selfEloInputName?.let { add(it) }
             oppoEloInputName?.let { add(it) }
@@ -165,14 +167,14 @@ class Maia3Engine : AutoCloseable {
         }
         val avgMs = if (totalInferences > 0) cumulativeInferenceMs / totalInferences else 0L
         val health = when {
-            !isLoaded && lastError != null -> "Error"
-            !isLoaded -> "Not Loaded"
+            !loaded && lastError != null -> "Error"
+            !loaded -> "Not Loaded"
             lastError != null -> "Warning"
             totalInferences > 0 -> "Healthy • Active"
             else -> "Loaded • Standby"
         }
-        return MaiaDiagnosticsSnapshot(
-            isLoaded = isLoaded,
+        MaiaDiagnosticsSnapshot(
+            isLoaded = loaded,
             fileName = loadedFileName,
             filePath = loadedModelPath ?: "",
             fileSizeBytes = loadedFileSizeBytes,
@@ -194,7 +196,7 @@ class Maia3Engine : AutoCloseable {
 
     suspend fun unloadModel() = mutex.withLock {
         closeInternal()
-        lastError = null
+        synchronized(diagLock) { lastError = null }
         modelSummary = "Unloaded"
     }
 
@@ -207,8 +209,10 @@ class Maia3Engine : AutoCloseable {
             elo1 = elo.coerceIn(600, 2600),
             elo2 = (elo + 200).coerceIn(600, 2600)
         )
-        if (res.maia1 == null && isLoaded && lastError == null) {
-            lastError = "Self-test returned no legal policy output"
+        synchronized(diagLock) {
+            if (res.maia1 == null && isLoaded && lastError == null) {
+                lastError = "Self-test returned no legal policy output"
+            }
         }
         return getDiagnostics()
     }
@@ -220,7 +224,7 @@ class Maia3Engine : AutoCloseable {
     ): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!modelFile.exists() || modelFile.length() < 1024L) {
-                lastError = "Model file missing or empty: ${modelFile.name}"
+                synchronized(diagLock) { lastError = "Model file missing or empty: ${modelFile.name}" }
                 return@withLock false
             }
             if (!forceReload && loadedModelPath == modelFile.absolutePath && session != null) return@withLock true
@@ -268,17 +272,19 @@ class Maia3Engine : AutoCloseable {
 
                 ortEnv = env
                 session = newSession
-                loadedModelPath = modelFile.absolutePath
-                loadedFileName = modelFile.name
-                loadedFileSizeBytes = modelFile.length()
-                activeThreadCount = usedThreads
-                totalInferences = 0
-                cumulativeInferenceMs = 0L
-                lastInferenceMs = 0L
-                lastTopMove = ""
-                lastTopProbPct = 0
-                lastEloUsed = 0
-                lastError = null
+                synchronized(diagLock) {
+                    loadedModelPath = modelFile.absolutePath
+                    loadedFileName = modelFile.name
+                    loadedFileSizeBytes = modelFile.length()
+                    activeThreadCount = usedThreads
+                    totalInferences = 0
+                    cumulativeInferenceMs = 0L
+                    lastInferenceMs = 0L
+                    lastTopMove = ""
+                    lastTopProbPct = 0
+                    lastEloUsed = 0
+                    lastError = null
+                }
                 modelSummary = "tokens[1,64,$tokenChannels] • out=$policyOutputName"
                 Log.i(
                     TAG,
@@ -308,7 +314,9 @@ class Maia3Engine : AutoCloseable {
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to load Maia-3 ONNX model: ${modelFile.name}", e)
                 closeInternal()
-                lastError = "${modelFile.name}: ${e.message ?: e.javaClass.simpleName}"
+                synchronized(diagLock) {
+                    lastError = "${modelFile.name}: ${e.message ?: e.javaClass.simpleName}"
+                }
                 false
             }
         }
@@ -402,13 +410,15 @@ class Maia3Engine : AutoCloseable {
         val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
         val top1 = top3Elo1.firstOrNull()
         if (top1 != null) {
-            totalInferences += 1
-            cumulativeInferenceMs += elapsedMs
-            lastInferenceMs = elapsedMs
-            lastTopMove = top1.move.toUci()
-            lastTopProbPct = ((top1.probability ?: 0f) * 100f).toInt().coerceIn(1, 99)
-            lastEloUsed = cElo1
-            lastError = null
+            synchronized(diagLock) {
+                totalInferences += 1
+                cumulativeInferenceMs += elapsedMs
+                lastInferenceMs = elapsedMs
+                lastTopMove = top1.move.toUci()
+                lastTopProbPct = ((top1.probability ?: 0f) * 100f).toInt().coerceIn(1, 99)
+                lastEloUsed = cElo1
+                lastError = null
+            }
         }
         MaiaDualResult(
             maia1 = top1,
@@ -512,7 +522,7 @@ class Maia3Engine : AutoCloseable {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Maia-3 inference failed for ELO $elo", e)
-            lastError = e.message ?: "Inference error"
+            synchronized(diagLock) { lastError = e.message ?: "Inference error" }
             emptyList<EngineMoveRecommendation>() to null
         } finally {
             createdTensors.forEach { it.close() }
@@ -553,7 +563,7 @@ class Maia3Engine : AutoCloseable {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Maia-3 inference failed for ELO $elo", e)
-            lastError = e.message ?: "Inference error"
+            synchronized(diagLock) { lastError = e.message ?: "Inference error" }
             emptyList()
         } finally {
             createdTensors.forEach { it.close() }
@@ -747,9 +757,9 @@ class Maia3Engine : AutoCloseable {
     /**
      * Maps a side-to-move-canonical move (always White moving up the board) to its
      * index in the Maia-3 policy head:
-     * - 0..4095: `fromSquare.index * 64 + toSquare.index` (standard moves + queen promotions)
+     * - 0..4095: `fromSquare.index * 64 + toSquare.index` (standard moves + queen promotions if < 4352)
      * - 4096..4351: promotion move slots (when policySize >= 4352):
-     *   4 promotion types (N=0, B=1, R=2, Q=3) * 64 (fromFile * 8 + toFile)
+     *   `4096 + (fromFile * 8 + toFile) * 4 + {Q=0, R=1, B=2, N=3}`
      */
     private fun mapMoveToPolicyIndex(move: Move, policySize: Int): Int {
         val baseIndex = move.from.index * 64 + move.to.index
@@ -1439,15 +1449,17 @@ class Maia3Engine : AutoCloseable {
         } catch (_: Exception) {
         }
         session = null
-        loadedModelPath = null
-        loadedFileName = ""
-        loadedFileSizeBytes = 0L
-        totalInferences = 0
-        cumulativeInferenceMs = 0L
-        lastInferenceMs = 0L
-        lastTopMove = ""
-        lastTopProbPct = 0
-        lastEloUsed = 0
+        synchronized(diagLock) {
+            loadedModelPath = null
+            loadedFileName = ""
+            loadedFileSizeBytes = 0L
+            totalInferences = 0
+            cumulativeInferenceMs = 0L
+            lastInferenceMs = 0L
+            lastTopMove = ""
+            lastTopProbPct = 0
+            lastEloUsed = 0
+        }
     }
 
     override fun close() {

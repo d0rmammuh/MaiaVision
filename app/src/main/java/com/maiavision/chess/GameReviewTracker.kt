@@ -200,6 +200,7 @@ class GameReviewTracker {
             return MoveClassification.BEST
         }
 
+        val effectiveBeforeCp = prevMate?.let { if (it > 0) 1000 else -1000 } ?: prevCp
         val prevWinWhite = prevMate?.let { if (it > 0) 99.8f else 0.2f } ?: whiteWinProbability(prevCp)
         val newWinWhite = newEvalWhiteMate?.let { if (it > 0) 99.8f else 0.2f } ?: whiteWinProbability(newEvalWhiteCp)
         val prevMoverWin = if (movedBy == Color.WHITE) prevWinWhite else (100f - prevWinWhite)
@@ -207,12 +208,12 @@ class GameReviewTracker {
 
         // Win% lost by the mover (positive = worse, negative = position improved)
         val winLoss = (prevMoverWin - newMoverWin).coerceAtLeast(0f)
-        val cpDeltaMover = if (movedBy == Color.WHITE) (newEvalWhiteCp - prevCp) else (prevCp - newEvalWhiteCp)
+        val cpDeltaMover = if (movedBy == Color.WHITE) (newEvalWhiteCp - effectiveBeforeCp) else (effectiveBeforeCp - newEvalWhiteCp)
         lastDeltaPawns = cpDeltaMover / 100f
 
         // v23.7 Centipawn-Loss (CPL) engine (chess.com-style thresholds 10/25/50/100/300) with Win% guard.
         val sideSign = if (movedBy == Color.WHITE) 1 else -1
-        val bestMoverCp = prevCp * sideSign
+        val bestMoverCp = effectiveBeforeCp * sideSign
         val playedMoverCp = newEvalWhiteCp * sideSign
         val prevMateMover = prevMate?.times(sideSign)
         val newMateMover = newEvalWhiteMate?.times(sideSign)

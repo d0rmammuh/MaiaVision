@@ -42,4 +42,30 @@ class GameReviewAndTrapV238Test {
         val cls = tracker.classifyAndRecordMove(10, Color.BLACK, previousEvalWhiteCp = 20, playedUci = "e7e5")
         assertTrue(cls == com.maiavision.chess.MoveClassification.BEST || cls == com.maiavision.chess.MoveClassification.EXCELLENT)
     }
+
+    @Test
+    fun openingTrapBookCounterRespects24PlyCapAndWinDropGuard() {
+        val board = ChessBoard.fromFen("r1bqkb1r/ppp2ppp/2n5/3np1N1/2B5/8/PPPP1PPP/RNBQK2R w KQkq - 0 5")!!
+        assertEquals("g5f7", OpeningTrapBookCounter.moveUciFor(board, moveCountPlies = 10))
+        assertEquals(null, OpeningTrapBookCounter.moveUciFor(board, moveCountPlies = 25))
+
+        // If trap move loses > 6% win probability, BotMoveSelector must keep the safer top move.
+        val losingTrap = AnalysisResult(
+            fen = board.toFen(),
+            maiaTopMoves = listOf(rec("g5f7", 0.25f), rec("d2d3", 0.75f)),
+            maiaMoveWinProbs = mapOf(Move.fromUci("g5f7")!! to 0.42f, Move.fromUci("d2d3")!! to 0.56f)
+        )
+        assertEquals("d2d3", BotMoveSelector.selectMove(board, losingTrap, BotEngineStyle.MAIA_HUMAN, false, false, humanEnhance = false, trapTendency = 100, moveCountPlies = 10)?.toUci())
+    }
+
+    @Test
+    fun officialModelSlotsHavePinnedHttpsUrlsAndV238TranslationsExist() {
+        com.maiavision.assets.MaiaModelSlot.entries.forEach { slot ->
+            assertTrue(slot.downloadUrl.startsWith("https://"))
+            assertTrue(!slot.downloadUrl.contains("{commit}"))
+        }
+        assertTrue(AppStrings.t(true, "Arrow Style Lab") != "Arrow Style Lab")
+        assertTrue(AppStrings.t(true, "Gesture Layer") != "Gesture Layer")
+        assertTrue(AppStrings.t(true, "Reset Display Settings") != "Reset Display Settings")
+    }
 }

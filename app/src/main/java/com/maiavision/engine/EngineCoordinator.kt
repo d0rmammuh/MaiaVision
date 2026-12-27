@@ -126,9 +126,20 @@ class EngineCoordinator(
         return maiaOk
     }
 
-    private fun buildCacheKey(fen: String, prefs: OverlayPreferences): String {
+    private fun buildCacheKey(
+        fen: String,
+        prefs: OverlayPreferences,
+        opponentRating: Int?,
+        isTimeScramble: Boolean,
+        history: List<ChessBoard>
+    ): String {
         val boardPart = fen.split(' ').take(4).joinToString(" ")
+        val oppBucket = opponentRating?.let { (it / 50) * 50 } ?: -1
+        val historyKey = if (activeModelSlot == MaiaModelSlot.PRO) {
+            history.takeLast(8).joinToString(",") { it.toFen().substringBefore(' ') }.hashCode()
+        } else 0
         return "$boardPart|${activeModelSlot?.slotKey}|${prefs.maiaElo1}|${prefs.maiaElo2}|" +
+            "$oppBucket|$isTimeScramble|$historyKey|" +
             "${prefs.bulletBotFastPath}|${prefs.bulletTurboMode}|${prefs.speedPreset.name}|" +
             "${prefs.blunderShieldEnabled}|${prefs.botBlunderGuard}|${prefs.botActiveForEngine}|" +
             "${prefs.maiaHumanLookahead}|${prefs.maiaLookaheadCandidates}|" +
@@ -143,7 +154,7 @@ class EngineCoordinator(
         isTimeScramble: Boolean = false
     ) {
         val fen = board.toFen()
-        val key = buildCacheKey(fen, prefs)
+        val key = buildCacheKey(fen, prefs, opponentRating, isTimeScramble, history)
         activeJob?.cancel()
         ponderJob?.cancel()
 
@@ -580,7 +591,8 @@ class EngineCoordinator(
                 blunderGuard = prefs.botBlunderGuard,
                 humanVariation = prefs.botHumanVariation,
                 random = Random(oppRec.move.toUci().hashCode() * 31 + prefs.maiaElo1),
-                humanEnhance = prefs.botHumanEnhance
+                humanEnhance = prefs.botHumanEnhance,
+                moveCountPlies = history.size + 1
             ) ?: return@mapNotNull null
             val afterResponse = runCatching { afterOpp.applyMove(response) }.getOrNull() ?: return@mapNotNull null
             SmartPremoveOption(
@@ -651,9 +663,9 @@ class EngineCoordinator(
         ponderJob = scope.launch(Dispatchers.Default) {
             for ((nextBoard, pathHistory, _) in upcoming) {
                 if (!isActive) return@launch
-                val key = buildCacheKey(nextBoard.toFen(), prefs)
-                if (ponderCache.get(key) != null) continue
                 val mergedHistory = (history + pathHistory).takeLast(16)
+                val key = buildCacheKey(nextBoard.toFen(), prefs, opponentRating, isTimeScramble = false, mergedHistory)
+                if (ponderCache.get(key) != null) continue
                 val precomputed = runCatching {
                     computeMaiaAnalysis(nextBoard, mergedHistory, prefs, opponentRating, isTimeScramble = false)
                 }.getOrNull() ?: continue

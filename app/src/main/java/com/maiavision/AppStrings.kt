@@ -133,7 +133,6 @@ internal object AppStrings {
         "Tactical Blunder Shield" to "ট্যাকটিক্যাল ব্লান্ডার শিল্ড",
         "Board warning pills + flags weak Maia moves; does not force bot play" to "বোর্ডে সতর্কতা পিল ও দুর্বল Maia চাল চিহ্নিত করে; বটকে জোর করে চালায় না",
         "Maia Value-drop guard plus exact mate-in-1 and hanging-piece checks" to "Maia Value পতনের সুরক্ষা সাথে নির্ভুল মেট-ইন-১ ও হ্যাংয়িং পিস যাচাই",
-        "Maia-3 Model Manager" to "Maia-3 মডেল ম্যানেজার",
         "performance tweaks on" to "টি পারফরম্যান্স টিউন সচল",
         "Models Installed" to "টি মডেল ইনস্টল করা",
         "active" to "সক্রিয়",
@@ -161,10 +160,8 @@ internal object AppStrings {
         "Human" to "হিউম্যান",
         "Value" to "ভ্যালু",
         "Bot Play Mode" to "বট চালানোর মোড",
-        "My Side" to "আমার পক্ষ",
         "Bullet Turbo Mode" to "বুলেট টার্বো মোড",
         "Bullet Turbo" to "বুলেট টার্বো",
-        "Bullet bot tempo: faster pacing & no slide animation (base delay unchanged)." to "বুলেট বট টেম্পো: দ্রুত ছন্দ ও অ্যানিমেশনবিহীন চাল (মূল ডিলে অপরিবর্তিত থাকে)।",
         "Base Move Delay" to "মূল চাল-বিরতি",
         "Scales down automatically on low clock; Smart Timing adapts to position complexity." to "কম ঘড়িতে স্বয়ংক্রিয়ভাবে কমে; স্মার্ট টাইমিং পজিশনের জটিলতা অনুযায়ী ঠিক করে।",
         "Keep Screen On" to "স্ক্রিন অন রাখুন",
@@ -251,9 +248,22 @@ internal object AppStrings {
         "Dock Studio flush to right edge" to "ডান প্রান্তে স্টুডিও প্যানেল ডক করে",
         "Maintenance" to "রক্ষণাবেক্ষণ",
         "Reset Dock Position" to "ডকের অবস্থান রিসেট",
+        "Reset Display Settings" to "ডিসপ্লে সেটিংস রিসেট",
+        "Display defaults restored" to "ডিসপ্লে সেটিংস ডিফল্টে ফিরেছে",
+        "Arrow Style Lab" to "অ্যারো স্টাইল ল্যাব",
+        "Arrow Shape & Motion" to "অ্যারোর ধরন ও গতি",
+        "Neon" to "নিয়ন",
+        "Dashed" to "ড্যাশড",
+        "Arrow Thickness" to "অ্যারোর পুরুত্ব",
+        "Arrow Entrance Animation" to "অ্যারো অ্যানিমেশন",
+        "Smooth highlight and ripple motion for new arrows" to "নতুন অ্যারোর জন্য স্মুথ হাইলাইট ও রিপল মোশন",
+        "Gesture Layer" to "জেসচার লেয়ার",
+        "Panel Gestures" to "প্যানেল জেসচার",
+        "Tap header: Engine · Double-tap: Arrows · Long-press: Controls · Swipe: Flip" to
+            "হেডারে ট্যাপ: ইঞ্জিন · ডাবল-ট্যাপ: অ্যারো · লং-প্রেস: কন্ট্রোল · সোয়াইপ: বোর্ড উল্টান",
         "Check for App Update (GitHub)" to "অ্যাপ আপডেট চেক করুন (GitHub)",
-        "Dock স্ক্রিনের বাইরে গেলে bottom-right-এ ফিরিয়ে আনে।" to "ডক স্ক্রিনের বাইরে গেলে bottom-right-এ ফিরিয়ে আনে।",
-        "Root (su) দিয়ে প্রসেসের oom_score_adj = -500 সেট করে যাতে Android ব্যাকগ্রাউন্ডে 79M মডেল কিল না করে।" to
+        "Restores the floating dock to bottom-right if dragged off-screen." to "ডক স্ক্রিনের বাইরে গেলে bottom-right-এ ফিরিয়ে আনে।",
+        "Uses root (su) to set oom_score_adj = -500 so Android does not kill the 79M model in background." to
             "Root (su) দিয়ে প্রসেসের oom_score_adj = -500 সেট করে যাতে Android ব্যাকগ্রাউন্ডে 79M মডেল কিল না করে।",
 
         // Model manager & Root screens
@@ -261,7 +271,6 @@ internal object AppStrings {
         "Auto-Switch by Time Control" to "টাইম কন্ট্রোল অনুযায়ী অটো-সুইচ",
         "Bullet 5M · Blitz 23M · Rapid 79M" to "বুলেট 5M · ব্লিৎজ 23M · র‍্যাপিড 79M",
         "Bullet · 5M / Blitz · 23M / Rapid · 79M" to "বুলেট · 5M / ব্লিৎজ · 23M / র‍্যাপিড · 79M",
-        "Cancel" to "বাতিল",
         "Run Live Self-Test" to "লাইভ সেলফ-টেস্ট চালান",
         "Running Benchmark..." to "বেঞ্চমার্ক চলছে...",
         "Running Live Self-Test..." to "লাইভ সেলফ-টেস্ট চলছে...",
@@ -276,7 +285,6 @@ internal object AppStrings {
         "Pin ONNX threads to performance cores" to "ONNX থ্রেডগুলো পারফরম্যান্স কোরে ফিক্স করে",
         "144Hz Refresh Rate Lock" to "144Hz রিফ্রেশ রেট লক",
         "Lock max display FPS while playing" to "খেলার সময় ডিসপ্লের সর্বোচ্চ FPS লক করে",
-        "Delete" to "মুছুন",
 
         // Pill, command bar, move card, telemetry
         "Switching model" to "মডেল বদল হচ্ছে",
