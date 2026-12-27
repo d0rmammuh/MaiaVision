@@ -67,5 +67,10 @@ class GameReviewAndTrapV238Test {
         assertTrue(AppStrings.t(true, "Arrow Style Lab") != "Arrow Style Lab")
         assertTrue(AppStrings.t(true, "Gesture Layer") != "Gesture Layer")
         assertTrue(AppStrings.t(true, "Reset Display Settings") != "Reset Display Settings")
+        assertTrue(AppStrings.t(true, "Maia Candidates Card Style") != "Maia Candidates Card Style")
+        assertTrue(AppStrings.t(true, "Pill Shape") != "Pill Shape")
+        assertTrue(AppStrings.t(true, "Classic Card") != "Classic Card")
+        assertTrue(AppStrings.t(true, "TURBO") != "TURBO")
+        assertTrue(AppStrings.t(true, "Switch engine") != "Switch engine")
     }
 }

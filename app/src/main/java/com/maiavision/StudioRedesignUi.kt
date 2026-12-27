@@ -1403,13 +1403,14 @@ private fun ProDisplayTab(
                     onToggle = { onTogglePref { it.copy(showMaia2 = !it.showMaia2) } }
                 )
                 ProRowDivider()
-                ProSettingRow(
-                    title = "Pill-Shaped Candidate Rows",
-                    description = "Slim rounded pill rows in Maia Candidates card",
-                    icon = Icons.Rounded.AutoAwesome,
-                    iconTint = MvColors.PrimaryCyan,
-                    checked = state.candidatesPill,
-                    onToggle = onToggleCandidatesPill
+                ProMiniLabel("Maia Candidates Card Style")
+                ProSegmentedControl(
+                    options = listOf("Classic Card", "Pill Shape"),
+                    selectedIndex = if (state.candidatesPill) 1 else 0,
+                    onSelect = { idx ->
+                        val wantPill = idx == 1
+                        if (state.candidatesPill != wantPill) onToggleCandidatesPill()
+                    }
                 )
                 HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
                 ProMiniLabel("Board markers")

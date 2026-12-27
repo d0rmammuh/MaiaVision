@@ -106,7 +106,9 @@ private val OutfitFontFamily = FontFamily(Font(R.font.outfit))
 internal val CommandDockCardWidth = 366.dp
 
 /**
- * Maia Vision v19.0 — Neon Glass Floating Command Bar (Command Pill v2).
+ * Maia Vision v24.0 — Sleek Glass-Capsule Floating Command Bar.
+ * Features integrated clickable Engine Slot switcher chip (5M / 23M / 79M-H),
+ * clean Eval capsule, gesture-enabled brand header, and responsive 6-button action bar.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -137,7 +139,7 @@ internal fun MaiaCommandPillV2(
     val outfit = OutfitFontFamily
     val liveDotColor = when {
         isSwitchingModel -> Color(0xFFFBBF24)
-        maiaDiagnostics.isLoaded -> Color(0xFF00F593)
+        maiaDiagnostics.isLoaded -> Color(0xFF10F5A0)
         else -> Color(0xFFF87171)
     }
     val engineValue = when {
@@ -152,6 +154,8 @@ internal fun MaiaCommandPillV2(
         maiaDiagnostics.lastInferenceMs > 0L -> "${maiaDiagnostics.lastInferenceMs}ms"
         else -> "Ready"
     }
+    val cleanEvalText = evalScore.replace("⚠", "").trim().ifEmpty { "0.0" }
+    val isMateThreat = evalScore.contains("Mate", ignoreCase = true) && evalScore.contains("-")
 
     AnimatedContent(
         targetState = isCollapsed,
@@ -161,7 +165,7 @@ internal fun MaiaCommandPillV2(
         if (collapsed) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xF20B1324),
+                color = Color(0xF40A1124),
                 border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0xFF22D3EE), Color(0xFFA855F7)))),
                 shadowElevation = 12.dp,
                 modifier = Modifier.clickable { onWakeDock(); isCollapsed = false }
@@ -173,97 +177,254 @@ internal fun MaiaCommandPillV2(
                 ) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(liveDotColor))
                     Text("Maia", color = Color.White, fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(evalScore, color = Color(0xFF22D3EE), fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(engineValue, color = Color(0xFF94A3B8), fontFamily = outfit, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(cleanEvalText, color = Color(0xFF22D3EE), fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Expand", tint = Color(0xFF94A3B8), modifier = Modifier.size(15.dp))
                 }
             }
         } else {
-            val cardShape = RoundedCornerShape(28.dp)
+            val cardShape = RoundedCornerShape(26.dp)
             Surface(
                 shape = cardShape,
                 color = Color.Transparent,
-                border = BorderStroke(1.2.dp, Brush.horizontalGradient(listOf(Color(0xFF38BDF8).copy(alpha = 0.8f), Color(0xFF6366F1).copy(alpha = 0.45f), Color(0xFFC026FF).copy(alpha = 0.82f)))),
+                border = BorderStroke(
+                    1.2.dp,
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFF38BDF8).copy(alpha = 0.85f),
+                            Color(0xFF6366F1).copy(alpha = 0.45f),
+                            Color(0xFFC026FF).copy(alpha = 0.85f)
+                        )
+                    )
+                ),
                 shadowElevation = 20.dp
             ) {
                 Box(
                     modifier = Modifier
                         .widthIn(max = CommandDockCardWidth)
                         .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color(0xFA10172C), Color(0xFC070B18))))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xF7101933),
+                                    Color(0xFA080D1C)
+                                )
+                            )
+                        )
                 ) {
-                    // Ambient glass sheen at the upper-left edge.
-                    Box(Modifier.fillMaxWidth().height(54.dp).background(Brush.horizontalGradient(listOf(Color(0x1622D3EE), Color.Transparent))))
+                    // Subtle top-edge ambient cyan-violet glass sheen
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color(0x1E22D3EE),
+                                        Color(0x0D6366F1),
+                                        Color(0x1CA855F7)
+                                    )
+                                )
+                            )
+                    )
                     Column(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Top Telemetry Row: [Brand + ELO capsule] [Clickable 23M Engine Switcher Pill] [Eval Capsule]
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .pointerInput(gestureLayerEnabled) {
-                                    if (!gestureLayerEnabled) return@pointerInput
-                                    var horizontal = 0f
-                                    var flippedThisGesture = false
-                                    detectHorizontalDragGestures(
-                                        onDragStart = {
-                                            horizontal = 0f
-                                            flippedThisGesture = false
-                                        },
-                                        onHorizontalDrag = { change, drag ->
-                                            change.consume()
-                                            horizontal += drag
-                                            if (!flippedThisGesture && kotlin.math.abs(horizontal) > 90f) {
-                                                flippedThisGesture = true
-                                                onWakeDock()
-                                                onToggleFlip()
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            // Brand + ELO Header (supports tap/double-tap/long-press/horizontal swipe gestures)
+                            Row(
+                                modifier = Modifier
+                                    .weight(1.12f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0x66131E3A))
+                                    .border(0.8.dp, Color(0x3338BDF8), RoundedCornerShape(16.dp))
+                                    .pointerInput(gestureLayerEnabled) {
+                                        if (!gestureLayerEnabled) return@pointerInput
+                                        var horizontal = 0f
+                                        var flippedThisGesture = false
+                                        detectHorizontalDragGestures(
+                                            onDragStart = {
+                                                horizontal = 0f
+                                                flippedThisGesture = false
+                                            },
+                                            onHorizontalDrag = { change, drag ->
+                                                change.consume()
+                                                horizontal += drag
+                                                if (!flippedThisGesture && kotlin.math.abs(horizontal) > 90f) {
+                                                    flippedThisGesture = true
+                                                    onWakeDock()
+                                                    onToggleFlip()
+                                                }
                                             }
-                                        }
+                                        )
+                                    }
+                                    .combinedClickable(
+                                        onClick = { onWakeDock(); onOpenEngineSettings() },
+                                        onDoubleClick = { onWakeDock(); if (gestureLayerEnabled) onToggleArrows() else onCycleSlot() },
+                                        onLongClick = { onWakeDock(); if (gestureLayerEnabled) onTogglePanel() else onCycleSlot() }
+                                    )
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Box(modifier = Modifier.size(38.dp)) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_maia_vision_logo),
+                                        contentDescription = "Maia",
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(Brush.linearGradient(listOf(Color(0xFF1E3A8A), Color(0xFF3B0764))))
+                                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.55f), RoundedCornerShape(11.dp))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(2.dp)
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(liveDotColor)
+                                            .border(1.dp, Color(0xFF0A1124), CircleShape)
                                     )
                                 }
-                                .combinedClickable(
-                                    onClick = { onWakeDock(); onOpenEngineSettings() },
-                                    onDoubleClick = { onWakeDock(); if (gestureLayerEnabled) onToggleArrows() else onCycleSlot() },
-                                    onLongClick = { onWakeDock(); if (gestureLayerEnabled) onTogglePanel() else onCycleSlot() }
-                                )
-                                .padding(horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_maia_vision_logo),
-                                contentDescription = "Maia",
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(Brush.linearGradient(listOf(Color(0xFF1E3A8A), Color(0xFF3B0764))))
-                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.55f), RoundedCornerShape(13.dp))
-                            )
-                            Column(modifier = Modifier.width(65.dp)) {
-                                Text("Maia", color = Color(0xFFF8FAFC), fontFamily = outfit, fontSize = 19.sp, lineHeight = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                                Text(
-                                    text = "$maiaElo1",
-                                    style = TextStyle(
-                                        brush = Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF3B82F6), Color(0xFFD946EF))),
+                                Column(verticalArrangement = Arrangement.Center) {
+                                    Text(
+                                        text = "Maia",
+                                        color = Color(0xFFF8FAFC),
                                         fontFamily = outfit,
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    maxLines = 1
+                                        fontSize = 14.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "$maiaElo1",
+                                        style = TextStyle(
+                                            brush = Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFE879F9))),
+                                            fontFamily = outfit,
+                                            fontSize = 15.sp,
+                                            lineHeight = 16.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            // Clickable Engine Switcher Pill (Tap to cycle 5M / 23M / 79M-H; Long-press to open Engine settings)
+                            val enginePillAccent = when {
+                                isSwitchingModel -> Color(0xFFFBBF24)
+                                maiaDiagnostics.isLoaded -> Color(0xFF22D3EE)
+                                else -> Color(0xFFF87171)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1.0f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                enginePillAccent.copy(alpha = 0.16f),
+                                                Color(0x99101C36)
+                                            )
+                                        )
+                                    )
+                                    .border(1.dp, enginePillAccent.copy(alpha = 0.48f), RoundedCornerShape(16.dp))
+                                    .combinedClickable(
+                                        onClick = { onWakeDock(); onCycleSlot() },
+                                        onLongClick = { onWakeDock(); onOpenEngineSettings() }
+                                    )
+                                    .padding(horizontal = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Memory,
+                                    contentDescription = "Switch engine",
+                                    tint = enginePillAccent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = engineValue,
+                                        color = Color(0xFFF8FAFC),
+                                        fontFamily = outfit,
+                                        fontSize = 15.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = engineSub,
+                                        color = Color(0xFF94A3B8),
+                                        fontFamily = outfit,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.SwapVert,
+                                    contentDescription = null,
+                                    tint = enginePillAccent.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
-                            Box(Modifier.width(1.dp).height(34.dp).background(Color(0xFF334155).copy(alpha = 0.65f)))
-                            Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color(0xFFE2E8F0), modifier = Modifier.size(27.dp))
-                            Column(modifier = Modifier.widthIn(min = 43.dp)) {
-                                Text(engineValue, color = Color(0xFFF8FAFC), fontFamily = outfit, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                                Text(engineSub, color = Color(0xFF94A3B8), fontFamily = outfit, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
-                            }
-                            Box(Modifier.width(1.dp).height(34.dp).background(Color(0xFF334155).copy(alpha = 0.65f)))
-                            Icon(Icons.Rounded.Balance, contentDescription = null, tint = Color(0xFFA855F7), modifier = Modifier.size(25.dp))
-                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                                Text(evalScore, color = Color(0xFF06D6F9), fontFamily = outfit, fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                                Text("Eval", color = Color(0xFF94A3B8), fontFamily = outfit, fontSize = 11.sp, lineHeight = 13.sp, modifier = Modifier.padding(end = 5.dp), maxLines = 1)
+
+                            // Clean Eval Capsule
+                            val evalAccent = if (isMateThreat) Color(0xFFF43F5E) else Color(0xFFA855F7)
+                            Row(
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color(0x88131B33))
+                                    .border(0.9.dp, evalAccent.copy(alpha = 0.36f), RoundedCornerShape(16.dp))
+                                    .clickable { onWakeDock(); onOpenReview() }
+                                    .padding(horizontal = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Balance,
+                                    contentDescription = null,
+                                    tint = evalAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Text(
+                                        text = cleanEvalText,
+                                        color = if (isMateThreat) Color(0xFFFCA5A5) else Color(0xFF22D3EE),
+                                        fontFamily = outfit,
+                                        fontSize = 14.5.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = if (isPuzzleMode) "Puzzle" else if (detectedTimeControl.isNotBlank()) detectedTimeControl.replace("⚡", "").trim() else AppStrings.t(LocalAppBn.current, "Eval"),
+                                        color = Color(0xFF94A3B8),
+                                        fontFamily = outfit,
+                                        fontSize = 9.5.sp,
+                                        lineHeight = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
 
@@ -292,14 +453,6 @@ internal fun MaiaCommandPillV2(
                             }
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 9.dp, end = 11.dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(liveDotColor)
-                    )
                 }
             }
         }
@@ -324,8 +477,10 @@ internal fun BotQuickBar(
     clockFlow: StateFlow<BotClockUiState>,
     delayProgressFlow: StateFlow<Float>,
     uiLanguageBn: Boolean = false,
+    bulletTurbo: Boolean = false,
     onToggleBot: () -> Unit,
     onTogglePause: () -> Unit,
+    onToggleBulletTurbo: () -> Unit = {},
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     lastMoveMs: Long = -1L
@@ -340,6 +495,7 @@ internal fun BotQuickBar(
         status == "ERROR" -> Color(0xFFEF4444)
         else -> Color(0xFF10D98B)
     }
+    val turboAccent = if (bulletTurbo) Color(0xFFFBBF24) else Color(0xFF94A3B8)
     val phaseText = when (status) {
         "ANALYZING" -> if (uiLanguageBn) "বিশ্লেষণ" else "ANALYZING"
         "READY" -> if (uiLanguageBn) "প্রস্তুত" else "READY"
@@ -352,6 +508,11 @@ internal fun BotQuickBar(
         paused -> if (uiLanguageBn) "বিরতি" else "PAUSED"
         else -> if (uiLanguageBn) "বট চালু" else "BOT ON"
     }
+    val turboLabel = if (uiLanguageBn) {
+        if (bulletTurbo) "টার্বো" else "টার্বো"
+    } else {
+        "TURBO"
+    }
     val expandedLabel = when {
         !enabled -> if (uiLanguageBn) "বট বন্ধ" else "BOT OFF"
         paused -> if (uiLanguageBn) "বট বিরতি" else "BOT PAUSED"
@@ -359,16 +520,20 @@ internal fun BotQuickBar(
     }
 
     if (!expanded) {
-        // True wrap-content stadium pill: no forced full-width container.
+        // True wrap-content glass capsule pill with direct Bot ON/OFF + Bullet Turbo ON/OFF button.
         Surface(
             shape = CircleShape,
-            color = Color(0xF5121D31),
-            border = BorderStroke(1.dp, accent.copy(alpha = if (enabled) 0.52f else 0.26f)),
+            color = Color(0xF60E172B),
+            border = BorderStroke(
+                1.dp,
+                if (bulletTurbo && enabled) Color(0xFFFBBF24).copy(alpha = 0.58f)
+                else accent.copy(alpha = if (enabled) 0.55f else 0.28f)
+            ),
             shadowElevation = 10.dp,
-            modifier = modifier.widthIn(max = 288.dp)
+            modifier = modifier.widthIn(max = CommandDockCardWidth)
         ) {
             Row(
-                modifier = Modifier.height(44.dp).padding(start = 6.dp, end = 5.dp),
+                modifier = Modifier.height(44.dp).padding(start = 5.dp, end = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -376,11 +541,11 @@ internal fun BotQuickBar(
                     modifier = Modifier
                         .height(34.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = if (enabled) 0.16f else 0.09f))
+                        .background(accent.copy(alpha = if (enabled) 0.18f else 0.10f))
                         .clickable { onToggleBot() }
                         .padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PowerSettingsNew,
@@ -399,11 +564,46 @@ internal fun BotQuickBar(
                     if (enabled && progress in 0.001f..0.999f) {
                         LinearProgressIndicator(
                             progress = { progress.coerceIn(0f, 1f) },
-                            modifier = Modifier.width(20.dp).height(3.dp).clip(CircleShape),
+                            modifier = Modifier.width(18.dp).height(3.dp).clip(CircleShape),
                             color = Color(0xFF38BDF8),
                             trackColor = Color(0xFF24324B)
                         )
                     }
+                }
+
+                // Bullet Turbo Mode quick toggle button directly on the Bot pill
+                Row(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (bulletTurbo) Color(0xFFF59E0B).copy(alpha = 0.22f)
+                            else Color(0xFF17233B)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (bulletTurbo) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color(0x3394A3B8),
+                            shape = CircleShape
+                        )
+                        .clickable { onToggleBulletTurbo() }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = "Toggle Bullet Turbo Mode",
+                        tint = turboAccent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = turboLabel,
+                        color = if (bulletTurbo) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
 
                 if (clockMs > 0L) {
@@ -440,13 +640,13 @@ internal fun BotQuickBar(
             }
         }
     } else {
-        val cardShape = RoundedCornerShape(20.dp)
+        val cardShape = RoundedCornerShape(22.dp)
         Surface(
             shape = cardShape,
             color = Color.Transparent,
             border = BorderStroke(1.dp, accent.copy(alpha = if (enabled) 0.48f else 0.24f)),
             shadowElevation = 12.dp,
-            modifier = modifier.width(CommandDockCardWidth)
+            modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier
@@ -545,7 +745,7 @@ internal fun BotQuickBar(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = AppStrings.localizeConfig(uiLanguageBn, configLabel),
@@ -555,14 +755,41 @@ internal fun BotQuickBar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    Row(
+                        modifier = Modifier
+                            .height(24.dp)
+                            .clip(CircleShape)
+                            .background(if (bulletTurbo) Color(0xFFF59E0B).copy(alpha = 0.22f) else Color(0xFF17233B))
+                            .border(
+                                1.dp,
+                                if (bulletTurbo) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color(0x3394A3B8),
+                                CircleShape
+                            )
+                            .clickable { onToggleBulletTurbo() }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = turboAccent, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = if (uiLanguageBn) {
+                                if (bulletTurbo) "টার্বো চালু" else "টার্বো বন্ধ"
+                            } else {
+                                if (bulletTurbo) "TURBO ON" else "TURBO OFF"
+                            },
+                            color = if (bulletTurbo) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
                     if (lastMoveMs >= 0L) {
                         Text(
                             text = "${lastMoveMs}ms",
                             color = Color(0xFF67E8F9),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier.padding(start = 6.dp)
+                            maxLines = 1
                         )
                     }
                 }
@@ -655,7 +882,8 @@ internal data class ProMoveRowUi(
 internal fun VerticalProMoveCard(
     rows: List<ProMoveRowUi>,
     modifier: Modifier = Modifier,
-    candidatesPill: Boolean = false
+    candidatesPill: Boolean = true,
+    onToggleCandidatesPill: (() -> Unit)? = null
 ) {
     if (rows.isEmpty()) return
     val cardShape = if (candidatesPill) RoundedCornerShape(28.dp) else RoundedCornerShape(20.dp)
@@ -673,7 +901,7 @@ internal fun VerticalProMoveCard(
             )
         ),
         shadowElevation = 12.dp,
-        modifier = modifier.width(CommandDockCardWidth)
+        modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
@@ -682,7 +910,7 @@ internal fun VerticalProMoveCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().height(16.dp),
+                modifier = Modifier.fillMaxWidth().height(20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -696,13 +924,46 @@ internal fun VerticalProMoveCard(
                         maxLines = 1
                     )
                 }
-                Text(
-                    text = AppStrings.t(LocalAppBn.current, "Top ${visibleRows.size}"),
-                    color = MvColors.TextMuted,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (onToggleCandidatesPill != null) {
+                        val chipCol = if (candidatesPill) Color(0xFF22D3EE) else Color(0xFF94A3B8)
+                        Row(
+                            modifier = Modifier
+                                .height(19.dp)
+                                .clip(CircleShape)
+                                .background(chipCol.copy(alpha = if (candidatesPill) 0.16f else 0.10f))
+                                .border(0.8.dp, chipCol.copy(alpha = 0.45f), CircleShape)
+                                .clickable { onToggleCandidatesPill() }
+                                .padding(horizontal = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(chipCol)
+                            )
+                            Text(
+                                text = AppStrings.t(LocalAppBn.current, if (candidatesPill) "Pill" else "Card"),
+                                color = if (candidatesPill) Color(0xFF67E8F9) else Color(0xFFCBD5E1),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Text(
+                        text = AppStrings.t(LocalAppBn.current, "Top ${visibleRows.size}"),
+                        color = MvColors.TextMuted,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
             }
 
             visibleRows.forEach { row ->

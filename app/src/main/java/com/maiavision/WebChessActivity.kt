@@ -401,7 +401,7 @@ internal data class WebHudUiState(
     val uiLanguageBn: Boolean = false,
     val customBotProfiles: List<BotProfileSpec> = emptyList(),
     val trapTendency: Int = 50,
-    val candidatesPill: Boolean = false,
+    val candidatesPill: Boolean = true,
     val activeBotPresetId: String = ""
 )
 
@@ -627,7 +627,7 @@ class WebChessActivity : ComponentActivity() {
         adBlockEnabled = studioSp.getBoolean("ad_block", true)
         zenMode = studioSp.getBoolean("zen_mode", false)
         trapTendency = studioSp.getInt("trap_tendency", 50).coerceIn(0, 100)
-        val initialCandidatesPill = studioSp.getBoolean("candidates_pill", false)
+        val initialCandidatesPill = studioSp.getBoolean("candidates_pill", true)
         val initialUiLanguageBn = studioSp.getBoolean("ui_language_bn", false)
         val initialCustomProfiles = BotProfiles.loadCustom(studioSp)
         val savedDockX = studioSp.getFloat("dock_offset_x", 0f)
@@ -3280,12 +3280,12 @@ class WebChessActivity : ComponentActivity() {
             .putString("threat", defaultPalette.threatHex)
             .apply()
         getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
-            .putBoolean("candidates_pill", false)
+            .putBoolean("candidates_pill", true)
             .apply()
         hudState = hudState.copy(
             prefs = reset,
             palette = defaultPalette,
-            candidatesPill = false
+            candidatesPill = true
         )
         pushCanvasState()
         lifecycleScope.launch {
@@ -3724,12 +3724,19 @@ class WebChessActivity : ComponentActivity() {
         val installed = modelManager.getAllSlotStatuses().filter { it.isInstalled }.map { it.slot }
         if (installed.isEmpty()) {
             hudState = hudState.copy(isPanelOpen = true)
-            Toast.makeText(this, "No ONNX model installed • Download from Engine tab", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, botUiText("No ONNX model installed — download from Engine tab", "কোনো ONNX মডেল নেই — Engine ট্যাব থেকে ডাউনলোড করুন"), Toast.LENGTH_SHORT).show()
             return
         }
         if (installed.size == 1) {
             val only = installed.first()
-            Toast.makeText(this, "Active ONNX: ${only.badgeEmoji} ${only.fileName}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                botUiText(
+                    "Active: ${only.badgeEmoji} ${only.shortTag} (${only.fileName}) · Add 5M/79M in Engine tab to switch",
+                    "সক্রিয়: ${only.badgeEmoji} ${only.shortTag} · বদলাতে Engine ট্যাবে আরও মডেল ডাউনলোড করুন"
+                ),
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
         val curIdx = installed.indexOf(hudState.activeSlot)
@@ -4956,6 +4963,7 @@ private fun WebStudioHudOverlay(
             if (state.preMovePreviews.isNotEmpty() && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
                 VerticalProMoveCard(
                     candidatesPill = state.candidatesPill,
+                    onToggleCandidatesPill = onToggleCandidatesPill,
                     rows = state.preMovePreviews.map { item ->
                         ProMoveRowUi(
                             ratingBadge = item.ratingBadge.ifEmpty { "Maia" },
@@ -4982,8 +4990,10 @@ private fun WebStudioHudOverlay(
                 clockFlow = clockFlow,
                 delayProgressFlow = delayProgressFlow,
                 uiLanguageBn = state.uiLanguageBn,
+                bulletTurbo = state.prefs.bulletTurboMode,
                 onToggleBot = onToggleBot,
                 onTogglePause = onToggleBotPause,
+                onToggleBulletTurbo = onToggleBulletTurbo,
                 onOpenSettings = onOpenBotSettings,
                 lastMoveMs = state.botLastResponseMs
             )
