@@ -76,6 +76,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.ViewSidebar
@@ -229,9 +230,6 @@ internal fun ProSettingsDrawer(
     onCopyPgn: () -> Unit,
     onToggleMyTurn: () -> Unit,
     onToggleTurnOverride: () -> Unit,
-    onApplyOppAutoElo: () -> Unit,
-    onToggleAutoMatchElo: () -> Unit,
-    onSelectOppEloOffset: (Int) -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onElo1Change: (Int) -> Unit,
     onElo2Change: (Int) -> Unit,
@@ -283,7 +281,9 @@ internal fun ProSettingsDrawer(
     onApplyBotPreset: (String) -> Unit,
     onSaveCustomBotPreset: (String) -> Unit,
     onDeleteCustomBotPreset: (String) -> Unit,
-    onResetBotSettings: () -> Unit
+    onResetBotSettings: () -> Unit,
+    onSetTrapTendency: (Int) -> Unit,
+    onToggleCandidatesPill: () -> Unit
 ) {
     var activeSubScreen by remember { mutableStateOf(ProSubScreen.MAIN) }
     LaunchedEffect(selectedTab) {
@@ -491,9 +491,6 @@ internal fun ProSettingsDrawer(
                                         when (tab) {
                                             0 -> ProPlayTab(
                                                 state = state,
-                                                onToggleAutoMatchElo = onToggleAutoMatchElo,
-                                                onSelectOppEloOffset = onSelectOppEloOffset,
-                                                onApplyOppAutoElo = onApplyOppAutoElo,
                                                 onSelectSpeed = onSelectSpeed,
                                                 onToggleMyTurn = onToggleMyTurn,
                                                 onToggleTurnOverride = onToggleTurnOverride,
@@ -537,7 +534,8 @@ internal fun ProSettingsDrawer(
                                                 onSaveCustomBotPreset = onSaveCustomBotPreset,
                                                 onDeleteCustomBotPreset = onDeleteCustomBotPreset,
                                                 onResetBotSettings = onResetBotSettings,
-                                                onTogglePref = onTogglePref
+                                                onTogglePref = onTogglePref,
+                                                onSetTrapTendency = onSetTrapTendency
                                             )
 
                                             else -> ProDisplayTab(
@@ -560,7 +558,8 @@ internal fun ProSettingsDrawer(
                                                 onPickArrowColor = { activeColorPicker = it },
                                                 onUpdatePalette = onUpdatePalette,
                                                 onCheckAppUpdate = onCheckAppUpdate,
-                                                onResetDockOffset = onResetDockOffset
+                                                onResetDockOffset = onResetDockOffset,
+                                                onToggleCandidatesPill = onToggleCandidatesPill
                                             )
                                         }
                                     }
@@ -667,9 +666,6 @@ internal fun ProSettingsDrawer(
 @Composable
 private fun ProPlayTab(
     state: WebHudUiState,
-    onToggleAutoMatchElo: () -> Unit,
-    onSelectOppEloOffset: (Int) -> Unit,
-    onApplyOppAutoElo: () -> Unit,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onToggleMyTurn: () -> Unit,
     onToggleTurnOverride: () -> Unit,
@@ -702,10 +698,20 @@ private fun ProPlayTab(
     ProSectionCard(heading = "Game Setup") {
         ProMiniLabel("Platform")
         ProSegmentedControl(
-            options = listOf("Chess.com", "Lichess"),
-            selectedIndex = if (state.site == "Lichess") 1 else 0,
+            options = listOf("Chess.com", "Lichess", "Lumichess"),
+            selectedIndex = when (state.site) {
+                "Lichess" -> 1
+                "Lumichess" -> 2
+                else -> 0
+            },
             onSelect = { idx ->
-                onLoadSite(if (idx == 0) WebChessActivity.URL_CHESS_COM else WebChessActivity.URL_LICHESS)
+                onLoadSite(
+                    when (idx) {
+                        1 -> WebChessActivity.URL_LICHESS
+                        2 -> WebChessActivity.URL_LUMICHESS
+                        else -> WebChessActivity.URL_CHESS_COM
+                    }
+                )
             }
         )
         ProMiniLabel("Site Sync Speed (Polling)")
@@ -733,38 +739,6 @@ private fun ProPlayTab(
                 active = state.manualTurnOverride != null,
                 modifier = Modifier.weight(1f),
                 onClick = onToggleTurnOverride
-            )
-        }
-    }
-
-    // 3. Opponent strength
-    ProSectionCard(heading = "Opponent") {
-        val oppLabel = if (state.opponentRating != null) {
-            "Auto-Match Opp ELO (${state.opponentRating} +${state.oppEloOffset})"
-        } else {
-            "Auto-Match Opp ELO (+${state.oppEloOffset})"
-        }
-        ProSettingRow(
-            title = oppLabel,
-            description = "Match opponent strength automatically",
-            icon = Icons.Rounded.EmojiEvents,
-            iconTint = MvColors.WarningYellow,
-            checked = state.autoMatchOppElo,
-            onToggle = onToggleAutoMatchElo
-        )
-        AnimatedVisibility(visible = state.autoMatchOppElo) {
-            val offsets = listOf(0, 50, 100, 200, 300, 400)
-            ProSegmentedControl(
-                options = offsets.map { "+$it" },
-                selectedIndex = offsets.indexOf(state.oppEloOffset).coerceAtLeast(0),
-                onSelect = { onSelectOppEloOffset(offsets[it]) }
-            )
-        }
-        if (state.opponentRating != null) {
-            ProButton(
-                label = "Apply Opponent ELO (${state.opponentRating} +${state.oppEloOffset})",
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onApplyOppAutoElo
             )
         }
     }
@@ -1291,7 +1265,8 @@ private fun ProDisplayTab(
     onPickArrowColor: (ColorPickerTarget) -> Unit,
     onUpdatePalette: (ArrowColorPalette) -> Unit,
     onCheckAppUpdate: () -> Unit,
-    onResetDockOffset: () -> Unit
+    onResetDockOffset: () -> Unit,
+    onToggleCandidatesPill: () -> Unit
 ) {
     // A. Display Preset
     ProSectionCard(heading = "Display Preset") {
@@ -1331,6 +1306,52 @@ private fun ProDisplayTab(
                     }
                 }
             }
+        )
+    }
+
+    // Arrow Style Lab — live persisted thickness, style and entrance animation controls.
+    ProSectionCard(heading = "Arrow Style Lab") {
+        ProMiniLabel("Arrow Shape & Motion")
+        ProSegmentedControl(
+            options = listOf("Neon", "Dashed", "Clean"),
+            selectedIndex = when (state.prefs.arrowVisualStyle) {
+                "DASHED" -> 1
+                "CLEAN" -> 2
+                else -> 0
+            },
+            onSelect = { idx ->
+                val style = when (idx) { 1 -> "DASHED"; 2 -> "CLEAN"; else -> "NEON" }
+                onTogglePref { it.copy(arrowVisualStyle = style, stealthDotMode = false) }
+            }
+        )
+        ProCompactSlider(
+            label = "Arrow Thickness",
+            value = (state.prefs.arrowThicknessScale * 100).roundToInt(),
+            minValue = 60,
+            maxValue = 150,
+            step = 5,
+            valueSuffix = "%",
+            onValueChange = { onTogglePref { p -> p.copy(arrowThicknessScale = it / 100f) } },
+            onFinished = { }
+        )
+        ProSettingRow(
+            title = "Arrow Entrance Animation",
+            description = "Smooth highlight and ripple motion for new arrows",
+            icon = Icons.Rounded.AutoAwesome,
+            iconTint = MvColors.SecondaryPurple,
+            checked = state.prefs.arrowAnimationEnabled,
+            onToggle = { onTogglePref { p -> p.copy(arrowAnimationEnabled = !p.arrowAnimationEnabled) } }
+        )
+    }
+
+    ProSectionCard(heading = "Gesture Layer") {
+        ProSettingRow(
+            title = "Panel Gestures",
+            description = "Double-tap Maia header: Arrows · Long-press: Engine · Horizontal swipe: Flip board",
+            icon = Icons.Rounded.TouchApp,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.prefs.gestureLayerEnabled,
+            onToggle = { onTogglePref { p -> p.copy(gestureLayerEnabled = !p.gestureLayerEnabled) } }
         )
     }
 
@@ -1376,6 +1397,15 @@ private fun ProDisplayTab(
                     iconTint = MvColors.SecondaryPurple,
                     checked = state.prefs.showMaia2,
                     onToggle = { onTogglePref { it.copy(showMaia2 = !it.showMaia2) } }
+                )
+                ProRowDivider()
+                ProSettingRow(
+                    title = "Pill-Shaped Candidate Rows",
+                    description = "Slim rounded pill rows in Maia Candidates card",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconTint = MvColors.PrimaryCyan,
+                    checked = state.candidatesPill,
+                    onToggle = onToggleCandidatesPill
                 )
                 HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
                 ProMiniLabel("Board markers")
@@ -1653,7 +1683,8 @@ private fun ProBotTab(
     onSaveCustomBotPreset: (String) -> Unit,
     onDeleteCustomBotPreset: (String) -> Unit,
     onResetBotSettings: () -> Unit,
-    onTogglePref: ((OverlayPreferences) -> OverlayPreferences) -> Unit
+    onTogglePref: ((OverlayPreferences) -> OverlayPreferences) -> Unit,
+    onSetTrapTendency: (Int) -> Unit
 ) {
     val clockState by clockFlow.collectAsState()
     val botProgress by delayProgressFlow.collectAsState()
@@ -1662,7 +1693,6 @@ private fun ProBotTab(
     var safetyOpen by remember { mutableStateOf(false) }
     var sessionOpen by remember { mutableStateOf(false) }
     var activityOpen by remember { mutableStateOf(false) }
-    var customPresetName by remember { mutableStateOf("") }
 
     val statusColor = when {
         !state.botEnabled -> MvColors.TextMuted
@@ -2048,97 +2078,27 @@ private fun ProBotTab(
         }
     }
 
-    // Profiles are visible immediately: one-tap built-in presets and user-saved presets.
-    ProSectionCard(heading = if (bn) "বট প্রিসেট (Profiles)" else "Bot Profiles") {
-        Text(
-            text = if (bn) "এক ট্যাপে পুরো সেটিংস বদলান; নিচের কাস্টম প্রিসেটও সেভ করতে পারেন।" else "One tap applies a full bot setup. Save your current settings as a custom profile too.",
-            color = MvColors.TextSecondary,
-            fontSize = 11.5.sp,
-            lineHeight = 16.sp
+    ProSectionCard(heading = "Trap Tendency") {
+        ProSettingRow(
+            title = "Opening Traps",
+            description = "How often Maia hunts opening traps",
+            icon = Icons.Rounded.Psychology,
+            iconTint = MvColors.SecondaryPurple,
+            checked = state.trapTendency > 0,
+            onToggle = { onSetTrapTendency(if (state.trapTendency > 0) 0 else 50) }
         )
-        BotProfiles.builtIns.chunked(2).forEach { pair ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { spec ->
-                    val active = state.activeBotPresetId == spec.id
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) MvColors.PrimaryCyan.copy(alpha = 0.18f) else MvColors.Background)
-                            .border(1.dp, if (active) MvColors.PrimaryCyan else MvColors.SubtleBorder, RoundedCornerShape(10.dp))
-                            .clickable { onApplyBotPreset(spec.id) }
-                            .padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = spec.title,
-                            color = if (active) MvColors.PrimaryCyan else MvColors.TextPrimary,
-                            fontSize = 11.5.sp,
-                            lineHeight = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-
-        if (state.customBotProfiles.isNotEmpty()) {
-            state.customBotProfiles.forEach { spec ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).clip(RoundedCornerShape(8.dp)).background(MvColors.Background).padding(start = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(spec.title, color = MvColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { onApplyBotPreset(spec.id) }) {
-                        Text(if (bn) "বসান" else "Apply", color = MvColors.PrimaryCyan, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    IconButton(onClick = { onDeleteCustomBotPreset(spec.id) }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Delete preset", tint = MvColors.DangerRed, modifier = Modifier.size(17.dp))
-                    }
-                }
-            }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(
-                value = customPresetName,
-                onValueChange = { customPresetName = it.take(28) },
-                singleLine = true,
-                textStyle = TextStyle(color = MvColors.TextPrimary, fontSize = 12.sp),
-                cursorBrush = SolidColor(MvColors.PrimaryCyan),
-                modifier = Modifier.weight(1f).height(MvDimens.ControlHeight),
-                decorationBox = { inner ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(MvDimens.ControlRadius))
-                            .background(MvColors.Background)
-                            .border(1.dp, MvColors.SubtleBorder, RoundedCornerShape(MvDimens.ControlRadius))
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (customPresetName.isEmpty()) {
-                            Text(if (bn) "প্রিসেটের নাম" else "Custom name", color = MvColors.TextMuted, fontSize = 12.sp)
-                        }
-                        inner()
-                    }
-                }
-            )
-            ProButton(
-                label = if (bn) "সেভ" else "Save",
-                modifier = Modifier.width(72.dp),
-                onClick = {
-                    if (customPresetName.isNotBlank()) {
-                        onSaveCustomBotPreset(customPresetName)
-                        customPresetName = ""
-                    }
-                }
-            )
-        }
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProCompactSlider(
+            label = "Trap Tendency",
+            value = state.trapTendency,
+            minValue = 0,
+            maxValue = 100,
+            step = 5,
+            valueSuffix = "%",
+            infoNote = "0% never hunts traps, 100% always hunts detected opening traps. Default is 50%.",
+            onValueChange = { onSetTrapTendency(it) },
+            onFinished = { }
+        )
     }
 
     // 2. Collapsed by default: safety & human style options.

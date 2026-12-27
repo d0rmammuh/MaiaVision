@@ -2,7 +2,7 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered exclusively by **Maia-3 ONNX** inside a Liquid Glass interface.
 
-> **Latest Release:** `v23.6` • **Author:** `@Dormammuh`
+> **Latest Release:** `v23.7.1` • **Author:** `@Dormammuh`
 
 ## Key Features
 
@@ -40,6 +40,12 @@
   - 78% portrait bottom sheet with navigation-bar and keyboard insets, sticky header and tab bar, larger touch targets, visible slider notes, two-line setting titles and clearer contrast.
   - Clean Maia-only Engine, Bot and Display panels; ELO badge candidate cards show Maia Value evaluation (or policy % when Value scoring is disabled).
   - Dual-ELO batched ONNX (`[2, 64, C]`), predictive Maia ponder cache, model slot manager and Root Turbo performance toggles.
+
+## v23.8.0 Highlights
+
+- Atomic Lichess select-then-destination move transport with transient DOM-position guards.
+- Move-affecting Trap Tendency, stable current-FEN EMA evaluation bar, and CAPS-style Win%-loss Game Review with aligned move columns.
+- Arrow Style Lab, Gesture Layer, Top-3 pill candidate shell, Auto-Match Opp ELO removal, and final Outfit/glassmorphism Floating Engine Panel.
 
 ## Tech Stack & Build
 

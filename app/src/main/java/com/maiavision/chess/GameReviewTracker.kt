@@ -41,7 +41,8 @@ data class ReviewedMove(
     val classification: MoveClassification,
     val evalBeforeCp: Int,
     val evalAfterCp: Int,
-    val accuracyPct: Int
+    val accuracyPct: Int,
+    val centipawnLoss: Int = 0
 )
 
 data class SideClassificationCounts(
@@ -92,6 +93,7 @@ data class GameReviewSummary(
 class GameReviewTracker {
     private val uciMoves = ArrayList<String>()
     private var lastEvalWhiteCp: Int? = null
+    private var lastEvalWhiteMate: Int? = null
     private val classifications = ArrayList<MoveClassification>()
     private val whiteMoveAccuracies = ArrayList<Float>()
     private val blackMoveAccuracies = ArrayList<Float>()
@@ -117,6 +119,7 @@ class GameReviewTracker {
         keyMoments.clear()
         reviewedMoves.clear()
         lastEvalWhiteCp = null
+        lastEvalWhiteMate = null
         lastClassification = null
         lastDeltaPawns = null
     }
@@ -156,10 +159,18 @@ class GameReviewTracker {
         wasMaterialSacrifice: Boolean = false,
         secondBestWinGapPct: Float = 0f,
         playedUci: String? = null,
-        bestUci: String? = null
+        bestUci: String? = null,
+        newEvalWhiteMate: Int? = null,
+        previousEvalWhiteCp: Int? = null,
+        previousEvalWhiteMate: Int? = null,
+        legalMoveCount: Int = 0
     ): MoveClassification {
-        val prevCp = lastEvalWhiteCp
+        // The caller passes the evaluation belonging to the exact position before this ply.
+        // Falling back to the previous classified ply avoids cross-position / late-eval leakage.
+        val prevCp = previousEvalWhiteCp ?: lastEvalWhiteCp
+        val prevMate = previousEvalWhiteMate ?: lastEvalWhiteMate
         lastEvalWhiteCp = newEvalWhiteCp
+        lastEvalWhiteMate = newEvalWhiteMate
         evalHistoryWhiteCp.add(newEvalWhiteCp.coerceIn(-1000, 1000))
         if (evalHistoryWhiteCp.size > 160) evalHistoryWhiteCp.removeAt(0)
 
@@ -189,8 +200,8 @@ class GameReviewTracker {
             return MoveClassification.BEST
         }
 
-        val prevWinWhite = whiteWinProbability(prevCp)
-        val newWinWhite = whiteWinProbability(newEvalWhiteCp)
+        val prevWinWhite = prevMate?.let { if (it > 0) 99.8f else 0.2f } ?: whiteWinProbability(prevCp)
+        val newWinWhite = newEvalWhiteMate?.let { if (it > 0) 99.8f else 0.2f } ?: whiteWinProbability(newEvalWhiteCp)
         val prevMoverWin = if (movedBy == Color.WHITE) prevWinWhite else (100f - prevWinWhite)
         val newMoverWin = if (movedBy == Color.WHITE) newWinWhite else (100f - newWinWhite)
 
@@ -199,43 +210,38 @@ class GameReviewTracker {
         val cpDeltaMover = if (movedBy == Color.WHITE) (newEvalWhiteCp - prevCp) else (prevCp - newEvalWhiteCp)
         lastDeltaPawns = cpDeltaMover / 100f
 
+        // v23.7 Centipawn-Loss (CPL) engine (chess.com-style thresholds 10/25/50/100/300) with Win% guard.
+        val sideSign = if (movedBy == Color.WHITE) 1 else -1
+        val bestMoverCp = prevCp * sideSign
+        val playedMoverCp = newEvalWhiteCp * sideSign
+        val prevMateMover = prevMate?.times(sideSign)
+        val newMateMover = newEvalWhiteMate?.times(sideSign)
+        val cpl = when {
+            prevMateMover != null && prevMateMover > 0 && newMateMover == null -> 300
+            newMateMover != null && newMateMover < 0 -> 400
+            else -> (bestMoverCp - playedMoverCp).coerceAtLeast(0)
+        }
+
+        // Chess.com-style CAPS behaviour uses Expected Points / Win% loss, not a raw pawn-drop
+        // ladder: losing a pawn at +8.0 is far cheaper than losing it in an equal position.
+        // (CAPS2's exact weights are proprietary; these thresholds mirror its visible behaviour.)
+        val onlyMove = legalMoveCount == 1
+        val missedMate = prevMateMover != null && prevMateMover > 0 &&
+            (newMateMover == null || newMateMover > prevMateMover)
         val cls = when {
-            // Genuine Brilliant: real sacrifice in a non-trivial position
-            wasMaterialSacrifice && prevMoverWin in 22f..88f && newMoverWin >= 45f && winLoss <= 2.0f ->
-                MoveClassification.BRILLIANT
-
-            // Great Move: exact/near-best move that was the ONLY good move
-            (matchedEngineBest || winLoss <= 1.2f) && secondBestWinGapPct >= 11f && prevMoverWin in 18f..88f ->
-                MoveClassification.GREAT
-
-            // Best Move: matches engine #1 or negligible win% loss
-            matchedEngineBest || winLoss <= 1.8f ->
-                MoveClassification.BEST
-
-            // Excellent Move
-            winLoss <= 4.5f ->
-                MoveClassification.EXCELLENT
-
-            // Good Move
-            winLoss <= 9.0f ->
-                MoveClassification.GOOD
-
-            // Inaccuracy
-            winLoss <= 15.0f ->
-                MoveClassification.INACCURACY
-
-            // Miss: had a clear winning advantage (>= 68% win prob) and missed the win,
-            // dropping back to roughly equal/slightly better (>= 44% win prob) without losing outright
-            prevMoverWin >= 68f && newMoverWin >= 44f && winLoss >= 18f ->
+            onlyMove -> MoveClassification.BEST
+            wasMaterialSacrifice && (matchedEngineBest || cpl <= 25) &&
+                prevMoverWin in 12f..92f && winLoss <= 6f -> MoveClassification.BRILLIANT
+            matchedEngineBest && secondBestWinGapPct >= 15f &&
+                prevMoverWin in 12f..88f -> MoveClassification.GREAT
+            (prevMoverWin >= 65f && newMoverWin in 44f..64f && winLoss >= 14f) || (missedMate && newMoverWin >= 45f) ->
                 MoveClassification.MISS
-
-            // Mistake
-            winLoss <= 23.0f ->
-                MoveClassification.MISTAKE
-
-            // Blunder: genuine >23% expected win probability drop
-            else ->
-                MoveClassification.BLUNDER
+            matchedEngineBest || cpl <= 5 -> MoveClassification.BEST
+            winLoss <= 3f -> MoveClassification.EXCELLENT
+            winLoss <= 7.5f -> MoveClassification.GOOD
+            winLoss <= 15f -> MoveClassification.INACCURACY
+            winLoss <= 30f -> MoveClassification.MISTAKE
+            else -> MoveClassification.BLUNDER
         }
 
         val acc = if (matchedEngineBest) 100f else moveAccuracyFromWinLoss(winLoss)
@@ -251,7 +257,8 @@ class GameReviewTracker {
                     classification = cls,
                     evalBeforeCp = prevCp,
                     evalAfterCp = newEvalWhiteCp,
-                    accuracyPct = acc.roundToInt().coerceIn(0, 100)
+                    accuracyPct = acc.roundToInt().coerceIn(0, 100),
+                    centipawnLoss = cpl
                 )
             )
         }
@@ -320,6 +327,13 @@ class GameReviewTracker {
         return (accs.sum() / accs.size).roundToInt().coerceIn(0, 100)
     }
 
+    private fun aggregateAccuracy(values: List<Float>): Int {
+        if (values.isEmpty()) return 100
+        val arithmetic = values.average()
+        val harmonic = values.size / values.sumOf { 1.0 / it.coerceAtLeast(1f) }
+        return (arithmetic * 0.55 + harmonic * 0.45).roundToInt().coerceIn(0, 100)
+    }
+
     private fun estimateRatingFromAccuracy(accPct: Int): Int {
         val est = when {
             accPct >= 95 -> 2200 + (accPct - 95) * 80
@@ -334,9 +348,9 @@ class GameReviewTracker {
     fun summary(): GameReviewSummary {
         val wc = countSide(whiteClassifications)
         val bc = countSide(blackClassifications)
-        val allAcc = avgAccuracy(whiteMoveAccuracies + blackMoveAccuracies)
-        val wAcc = avgAccuracy(whiteMoveAccuracies)
-        val bAcc = avgAccuracy(blackMoveAccuracies)
+        val allAcc = aggregateAccuracy(whiteMoveAccuracies + blackMoveAccuracies)
+        val wAcc = aggregateAccuracy(whiteMoveAccuracies)
+        val bAcc = aggregateAccuracy(blackMoveAccuracies)
         return GameReviewSummary(
             moveCount = uciMoves.size,
             best = wc.brilliant + wc.great + wc.best + bc.brilliant + bc.great + bc.best,

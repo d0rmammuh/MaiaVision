@@ -363,8 +363,6 @@ internal data class WebHudUiState(
     val adBlockEnabled: Boolean = true,
     val zenMode: Boolean = false,
     val continuationLine: String? = null,
-    val autoMatchOppElo: Boolean = true,
-    val oppEloOffset: Int = 100,
     val opponentBlunderBanner: String? = null,
     val openingBookStrip: String? = null,
     val isPuzzleMode: Boolean = false,
@@ -402,6 +400,8 @@ internal data class WebHudUiState(
     val boardBottomPx: Int = 0,
     val uiLanguageBn: Boolean = false,
     val customBotProfiles: List<BotProfileSpec> = emptyList(),
+    val trapTendency: Int = 50,
+    val candidatesPill: Boolean = false,
     val activeBotPresetId: String = ""
 )
 
@@ -473,7 +473,9 @@ class WebChessActivity : ComponentActivity() {
     private var arrowPalette: ArrowColorPalette = ArrowColorPalette()
     @Volatile private var adBlockEnabled: Boolean = true
     @Volatile private var zenMode: Boolean = false
-    @Volatile private var autoMatchOppElo: Boolean = true
+    @Volatile private var trapTendency: Int = 50
+    private var smoothedWhiteWinPct: Float = 50f
+    private var smoothedEvalWhiteCp: Float? = null
     @Volatile private var oppEloOffset: Int = 100
     private var lastAutoMatchedOppRating: Int? = null
     private var lastBackPressMs: Long = 0L
@@ -500,6 +502,7 @@ class WebChessActivity : ComponentActivity() {
     private var lastBestBeforeMove: String? = null
     private val webMoveHandler = Handler(Looper.getMainLooper())
     private val webMoveCallbackToken = Any()
+    private var activeNativeDragToken: Any? = null
     private var lastArrowTapAtMs: Long = 0L
     @Volatile private var lastSiteBoardRect: Rect? = null
     @Volatile private var lastSiteBoardFlipped: Boolean = false
@@ -599,6 +602,12 @@ class WebChessActivity : ComponentActivity() {
     }
     private var pendingBadgeEval: Boolean = false
     private var prevEvalWhiteCp: Int? = null
+    private var pendingTransientPlacement: String? = null
+    private var pendingTransientFirstSeenMs: Long = 0L
+    private val positionEvalCpCache = HashMap<String, Int>()
+    private val positionEvalMateCache = HashMap<String, Int?>()
+    private var evalBeforePendingMoveCp: Int? = null
+    private var evalBeforePendingMoveMate: Int? = null
     private var activeMoveBadge: LiveMoveBadge? = null
     private var hangingPieces: List<HangingPieceInfo> = emptyList()
     private var dangerPieces: List<HangingPieceInfo> = emptyList()
@@ -619,8 +628,8 @@ class WebChessActivity : ComponentActivity() {
         val studioSp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
         adBlockEnabled = studioSp.getBoolean("ad_block", true)
         zenMode = studioSp.getBoolean("zen_mode", false)
-        autoMatchOppElo = studioSp.getBoolean("auto_match_elo", true)
-        oppEloOffset = studioSp.getInt("opp_elo_offset", 100)
+        trapTendency = studioSp.getInt("trap_tendency", 50).coerceIn(0, 100)
+        val initialCandidatesPill = studioSp.getBoolean("candidates_pill", false)
         val initialUiLanguageBn = studioSp.getBoolean("ui_language_bn", false)
         val initialCustomProfiles = BotProfiles.loadCustom(studioSp)
         val savedDockX = studioSp.getFloat("dock_offset_x", 0f)
@@ -642,8 +651,6 @@ class WebChessActivity : ComponentActivity() {
             palette = arrowPalette,
             adBlockEnabled = adBlockEnabled,
             zenMode = zenMode,
-            autoMatchOppElo = autoMatchOppElo,
-            oppEloOffset = oppEloOffset,
             savedDockX = savedDockX,
             savedDockY = savedDockY,
             savedTelemetryX = savedTelemetryX,
@@ -658,7 +665,9 @@ class WebChessActivity : ComponentActivity() {
             rootCpuBoost = rootCpuBoost,
             rootRefresh144 = rootRefresh144,
             uiLanguageBn = initialUiLanguageBn,
-            customBotProfiles = initialCustomProfiles
+            customBotProfiles = initialCustomProfiles,
+            trapTendency = trapTendency,
+            candidatesPill = initialCandidatesPill
         )
         lifecycleScope.launch(Dispatchers.IO) {
             val hasRoot = RootTurboManager.checkRootAvailable()
@@ -787,9 +796,6 @@ class WebChessActivity : ComponentActivity() {
                         onTogglePanel = {
                             hudState = hudState.copy(isPanelOpen = !hudState.isPanelOpen, isReviewOpen = false)
                         },
-                        onToggleAutoMatchElo = { toggleAutoMatchElo() },
-                        onSelectOppEloOffset = { offset -> setOppEloOffset(offset) },
-                        onApplyOppAutoElo = { applyOpponentAutoElo() },
                         onSelectSpeed = { selectSpeedPreset(it) },
                         onToggleTurnOverride = {
                             if (hudState.botEnabled) pauseBot("Paused: Manual turn override")
@@ -995,7 +1001,23 @@ class WebChessActivity : ComponentActivity() {
                         onApplyBotPreset = { presetId -> applyBotPreset(presetId) },
                         onSaveCustomBotPreset = { name -> saveCustomBotPreset(name) },
                         onDeleteCustomBotPreset = { presetId -> deleteCustomBotPreset(presetId) },
-                        onResetBotSettings = { resetBotSettingsToDefault() }
+                        onResetBotSettings = { resetBotSettingsToDefault() },
+                        onSetTrapTendency = { value ->
+                            val v = value.coerceIn(0, 100)
+                            trapTendency = v
+                            studioSp.edit().putInt("trap_tendency", v).apply()
+                            hudState = hudState.copy(trapTendency = v)
+                            if (v == 0) {
+                                activeOpeningTrap = null
+                                pushCanvasState()
+                            }
+                        },
+                        onToggleCandidatesPill = {
+                            val next = !hudState.candidatesPill
+                            getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+                                .putBoolean("candidates_pill", next).apply()
+                            hudState = hudState.copy(candidatesPill = next)
+                        }
                     )
                 }
             }
@@ -1096,28 +1118,6 @@ class WebChessActivity : ComponentActivity() {
         webView.loadUrl(startUrl)
     }
 
-    private fun applyOpponentAutoElo(silent: Boolean = false) {
-        val opp = hudState.opponentRating ?: return
-        val elo1 = (((opp + oppEloOffset) / 50) * 50).coerceIn(600, 2600)
-        val elo2 = (((opp + oppEloOffset + 150) / 50) * 50).coerceIn(600, 2600)
-        currentPrefs = currentPrefs.copy(maiaElo1 = elo1, maiaElo2 = elo2)
-        hudState = hudState.copy(prefs = currentPrefs)
-        saveElosAndReanalyze()
-        if (!silent) {
-            Toast.makeText(this, "Auto ELO (+$oppEloOffset): Maia $elo1 / $elo2", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun setOppEloOffset(offset: Int) {
-        oppEloOffset = offset.coerceIn(0, 500)
-        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
-            .putInt("opp_elo_offset", oppEloOffset).apply()
-        hudState = hudState.copy(oppEloOffset = oppEloOffset)
-        if (autoMatchOppElo && hudState.opponentRating != null) {
-            applyOpponentAutoElo(silent = true)
-        }
-    }
-
     private fun loadArrowPalette(): ArrowColorPalette {
         val sp = getSharedPreferences("maia_arrow_palette", Context.MODE_PRIVATE)
         return ArrowColorPalette(
@@ -1140,6 +1140,13 @@ class WebChessActivity : ComponentActivity() {
         pushCanvasState()
     }
 
+    private fun prevBoardLegalMoveCountForReview(): Int {
+        val targetPly = gameReview.getUciMoves().size
+        // History stores post-move boards; size-2 is the position immediately before the latest ply.
+        val boardBefore = if (historyBuffer.size >= 2) historyBuffer[historyBuffer.size - 2] else lastBoard
+        return boardBefore?.let { MoveGenerator.generateLegalMoves(it).size } ?: 0
+    }
+
     private fun handleIncomingEvaluation(res: AnalysisResult) {
         if (res.isAnalyzing) return
         val mateVal = res.evalWhiteMate
@@ -1153,7 +1160,12 @@ class WebChessActivity : ComponentActivity() {
         val targetSq = lastMoveToSquare
         if (pendingBadgeEval && targetSq != null && (pendingBadgeFen.isEmpty() || res.fen == pendingBadgeFen)) {
             pendingBadgeEval = false
+            val beforeCp = evalBeforePendingMoveCp ?: prevEvalWhiteCp
+            val beforeMate = evalBeforePendingMoveMate
             prevEvalWhiteCp = newCp
+            positionEvalCpCache[res.fen] = newCp
+            positionEvalMateCache[res.fen] = mateVal
+            val legalBeforeCount = prevBoardLegalMoveCountForReview()
 
             val cls = gameReview.classifyAndRecordMove(
                 newEvalWhiteCp = newCp,
@@ -1163,7 +1175,11 @@ class WebChessActivity : ComponentActivity() {
                 wasMaterialSacrifice = lastMoveWasSacrifice,
                 secondBestWinGapPct = lastMoveSecondBestGapPct,
                 playedUci = lastPlayedUci,
-                bestUci = lastBestBeforeMove
+                bestUci = lastBestBeforeMove,
+                newEvalWhiteMate = mateVal,
+                previousEvalWhiteCp = beforeCp,
+                previousEvalWhiteMate = beforeMate,
+                legalMoveCount = legalBeforeCount
             )
             val tier = MoveBadgeTier.fromClassification(cls)
 
@@ -1187,10 +1203,18 @@ class WebChessActivity : ComponentActivity() {
                     triggerBlunderHaptic()
                 }
             }
-        } else if (prevEvalWhiteCp == null) {
-            prevEvalWhiteCp = newCp
+        } else {
+            if (prevEvalWhiteCp == null) prevEvalWhiteCp = newCp
+            if (res.fen.isNotEmpty()) {
+                positionEvalCpCache[res.fen] = newCp
+                positionEvalMateCache[res.fen] = mateVal
+            }
         }
 
+        if (res.fen.isNotEmpty() && res.fen == lastFen) {
+            positionEvalCpCache[res.fen] = newCp
+            positionEvalMateCache[res.fen] = mateVal
+        }
         if (res.fen == lastFen) {
             prevBestMoveUci = res.maiaTopMoves.firstOrNull()?.move?.toUci() ?: res.maia1?.move?.toUci()
             val bestMove = res.maiaTopMoves.firstOrNull()?.move ?: res.maia1?.move
@@ -1296,9 +1320,31 @@ class WebChessActivity : ComponentActivity() {
             else -> null
         }
         val engLabel = if (engineCoordinator.isMaiaLoaded) "Maia-3 Neural" else "Maia Model Needed"
-        val hasFreshEval = res.evalWhiteCp != null || res.evalWhiteMate != null
-        val nextEvalScore = if (hasFreshEval || lastFen.isEmpty()) formatEvalText(res) else hudState.evalScore
-        val nextWhiteWinPct = if (hasFreshEval || lastFen.isEmpty()) computeWhiteWinPct(res.evalWhiteCp, res.evalWhiteMate) else hudState.whiteWinPct
+        val isCurrentEval = lastFen.isEmpty() || res.fen == lastFen
+        val hasFreshEval = isCurrentEval && (res.evalWhiteCp != null || res.evalWhiteMate != null)
+        if (hasFreshEval) {
+            val rawCp = res.evalWhiteMate?.let { if (it > 0) 1600 else -1600 }
+                ?: (res.evalWhiteCp ?: 0).coerceIn(-1500, 1500)
+            val previous = smoothedEvalWhiteCp
+            smoothedEvalWhiteCp = when {
+                previous == null -> rawCp.toFloat()
+                res.evalWhiteMate != null -> previous * 0.45f + rawCp * 0.55f
+                abs(rawCp - previous) < 18f -> previous
+                else -> previous * 0.74f + rawCp * 0.26f
+            }
+            smoothedWhiteWinPct = computeWhiteWinPct(smoothedEvalWhiteCp!!.roundToInt(), null).toFloat()
+        }
+        val smoothedPct = smoothedWhiteWinPct.roundToInt().coerceIn(2, 98)
+        val nextWhiteWinPct = smoothedPct
+        val nextEvalScore = when {
+            !isCurrentEval -> hudState.evalScore
+            res.evalWhiteMate != null -> formatEvalText(res)
+            smoothedEvalWhiteCp != null -> {
+                val pawns = smoothedEvalWhiteCp!! / 100.0
+                String.format(java.util.Locale.US, if (pawns >= 0) "+%.1f" else "%.1f", pawns)
+            }
+            else -> hudState.evalScore.ifBlank { "0.0" }
+        }
         val nextWdl = res.maiaWdl ?: if (hasFreshEval || lastFen.isEmpty()) {
             BoardInsightsAnalyzer.computeWdl(res.evalWhiteCp, res.evalWhiteMate)
         } else {
@@ -1393,6 +1439,8 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun resetForNewGame() {
+        smoothedWhiteWinPct = 50f
+            smoothedEvalWhiteCp = null
         forceResetPremoveTracking()
         botJob?.cancel()
         botJob = null
@@ -1407,6 +1455,8 @@ class WebChessActivity : ComponentActivity() {
         lastMoveToSquare = null
         activeMoveBadge = null
         prevEvalWhiteCp = null
+        positionEvalCpCache.clear()
+        positionEvalMateCache.clear()
         pendingBadgeEval = false
         hangingPieces = emptyList()
         dangerPieces = emptyList()
@@ -1450,6 +1500,8 @@ class WebChessActivity : ComponentActivity() {
         lastMoveToSquare = null
         activeMoveBadge = null
         prevEvalWhiteCp = null
+        positionEvalCpCache.clear()
+        positionEvalMateCache.clear()
         pendingBadgeEval = false
         hangingPieces = emptyList()
         dangerPieces = emptyList()
@@ -1580,6 +1632,10 @@ class WebChessActivity : ComponentActivity() {
         visibilityPrefsSaveJob?.cancel()
         visibilityPrefsSaveJob = lifecycleScope.launch {
             prefsRepo.setArrowVisibility(
+                arrowThicknessScale = snapshot.arrowThicknessScale,
+                arrowVisualStyle = snapshot.arrowVisualStyle,
+                arrowAnimationEnabled = snapshot.arrowAnimationEnabled,
+                gestureLayerEnabled = snapshot.gestureLayerEnabled,
                 showMaia1 = snapshot.showMaia1,
                 showMaia2 = snapshot.showMaia2,
                 showEvalTags = snapshot.showEvalTags,
@@ -1656,6 +1712,11 @@ class WebChessActivity : ComponentActivity() {
             if (origin == BotMoveOrigin.BOT) resolvedMove.toUci() else null
         )
 
+        val isLichessBoard = webView.url?.lowercase()?.contains("lichess.org") == true ||
+            (lastBoard != null && hudState.site == "Lichess")
+        if (isLichessBoard) {
+            return performNativeLichessTapMove(resolvedMove, promotionChar, positionFen)
+        }
         if (forceNative) {
             return performNativeBoardDrag(resolvedMove, promotionChar)
         }
@@ -1666,8 +1727,104 @@ class WebChessActivity : ComponentActivity() {
         val js = """
             (function(){
               try {
-                var boards = document.querySelectorAll('wc-chess-board, chess-board, [data-cy="board"]');
                 var from = '$fromAlg', to = '$toAlg', promo = '$promotionChar';
+                var fromFile = from.charCodeAt(0) - 97, fromRank = parseInt(from[1], 10) - 1;
+                var toFile = to.charCodeAt(0) - 97, toRank = parseInt(to[1], 10) - 1;
+
+                // Lichess / Chessground (cg-board): exact CSS-pixel square centers computed in JS at dispatch time.
+                // Avoids Kotlin viewport scaling errors, Main-thread MotionEvent queue lag and overlapping drags.
+                var cg = document.querySelector('cg-board');
+                if (cg) {
+                  var wrap = cg.closest('.cg-wrap');
+                  var flipped = !!(wrap && wrap.classList.contains('orientation-black'));
+                  if (!flipped && wrap) {
+                    var rEl = wrap.querySelector('coords.ranks');
+                    if (rEl && rEl.classList.contains('black')) flipped = true;
+                  }
+                  var rect = cg.getBoundingClientRect();
+                  if (rect.width > 80 && rect.height > 80) {
+                    var sqW = rect.width / 8, sqH = rect.height / 8;
+                    var fromRow = flipped ? fromRank : (7 - fromRank);
+                    var fromCol = flipped ? (7 - fromFile) : fromFile;
+                    var toRow = flipped ? toRank : (7 - toRank);
+                    var toCol = flipped ? (7 - toFile) : toFile;
+                    var sx = rect.left + (fromCol + 0.5) * sqW, sy = rect.top + (fromRow + 0.5) * sqH;
+                    var ex = rect.left + (toCol + 0.5) * sqW, ey = rect.top + (toRow + 0.5) * sqH;
+
+                    if (window.__maiaCgCancel) { try { window.__maiaCgCancel(); } catch (e) {} }
+                    var token = (window.__maiaCgToken || 0) + 1;
+                    window.__maiaCgToken = token;
+                    var timers = [];
+                    window.__maiaCgCancel = function() {
+                      for (var k = 0; k < timers.length; k++) clearTimeout(timers[k]);
+                    };
+
+                    function tapPoint(type, x, y, buttons) {
+                      var opts = {
+                        bubbles: true, cancelable: true, composed: true, view: window,
+                        clientX: x, clientY: y, button: 0, buttons: buttons
+                      };
+                      var ev;
+                      if (window.PointerEvent) {
+                        opts.pointerId = 1; opts.pointerType = 'mouse'; opts.isPrimary = true;
+                        ev = new PointerEvent(type, opts);
+                      } else {
+                        var mt = type.indexOf('down') >= 0 ? 'mousedown' : (type.indexOf('up') >= 0 ? 'mouseup' : 'mousemove');
+                        ev = new MouseEvent(mt, opts);
+                      }
+                      cg.dispatchEvent(ev);
+                    }
+
+                    function handlePromotionIfNeeded() {
+                      if (!promo) {
+                        if (window.__maiaForceTick) window.__maiaForceTick();
+                        return;
+                      }
+                      var roleMap = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' };
+                      var role = roleMap[promo] || 'queen';
+                      var tries = 0;
+                      function tryPick() {
+                        if (token !== window.__maiaCgToken) return;
+                        tries++;
+                        var sel = '#promotion-choice piece.' + role + ', .promotion-choice piece.' + role +
+                                  ', .promotion-choice .' + role + ', .cg-wrap .promotion-choice .' + role +
+                                  ', [class*="promotion"] piece.' + role;
+                        var el = document.querySelector(sel);
+                        if (el) {
+                          var r = el.getBoundingClientRect();
+                          var px = r.left + r.width * 0.5, py = r.top + r.height * 0.5;
+                          tapPoint('pointerdown', px, py, 1);
+                          timers.push(setTimeout(function() {
+                            if (token !== window.__maiaCgToken) return;
+                            tapPoint('pointerup', px, py, 0);
+                            if (window.__maiaForceTick) window.__maiaForceTick();
+                          }, 35));
+                          return;
+                        }
+                        if (tries < 10) {
+                          timers.push(setTimeout(tryPick, 65));
+                        } else {
+                          if (window.__maiaForceTick) window.__maiaForceTick();
+                        }
+                      }
+                      timers.push(setTimeout(tryPick, 40));
+                    }
+
+                    tapPoint('pointerdown', sx, sy, 1);
+                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.25, sy + (ey - sy) * 0.25, 1); }, 18));
+                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.55, sy + (ey - sy) * 0.55, 1); }, 36));
+                    timers.push(setTimeout(function() { if (token === window.__maiaCgToken) tapPoint('pointermove', sx + (ex - sx) * 0.85, sy + (ey - sy) * 0.85, 1); }, 54));
+                    timers.push(setTimeout(function() {
+                      if (token !== window.__maiaCgToken) return;
+                      tapPoint('pointerup', ex, ey, 0);
+                      handlePromotionIfNeeded();
+                    }, 76));
+                    return 'lichess-js-ok';
+                  }
+                }
+
+                // Chess.com internal board API path (when available).
+                var boards = document.querySelectorAll('wc-chess-board, chess-board, [data-cy="board"]');
                 for (var i = 0; i < boards.length; i++) {
                   var g = boards[i] && boards[i].game;
                   if (!g || typeof g.move !== 'function' || typeof g.getLegalMoves !== 'function') continue;
@@ -1693,7 +1850,10 @@ class WebChessActivity : ComponentActivity() {
 
         webView.evaluateJavascript(js) { result ->
             if (isDestroyed) return@evaluateJavascript
-            if (result?.trim('"') != "api-ok") {
+            val resCode = result?.trim('"')
+            if (resCode == "lichess-js-ok") {
+                // JS sequence self-completes on Lichess, handles promotion, and triggers __maiaForceTick.
+            } else if (resCode != "api-ok") {
                 performNativeBoardDrag(resolvedMove, promotionChar)
             } else {
                 val postTickMs = if (isBotBulletFastMode() || currentPrefs.botInstantMoveAnim) 95L else 180L
@@ -1707,7 +1867,84 @@ class WebChessActivity : ComponentActivity() {
         return true
     }
 
+    /** Lichess: clean trusted select-then-destination taps; never leaves synthetic pointer-drag timers running. */
+    private fun performNativeLichessTapMove(move: Move, promotionChar: String, expectedFen: String): Boolean {
+        cancelActiveNativeDrag()
+        val rect = lastSiteBoardRect ?: return false
+        if (rect.width() < 80 || rect.height() < 80) return false
+        val dragToken = Any()
+        activeNativeDragToken = dragToken
+        val sqW = rect.width() / 8f
+        val sqH = rect.height() / 8f
+        val (fromRow, fromCol) = ChessBoard.squareToVisualRowCol(move.from, lastSiteBoardFlipped)
+        val (toRow, toCol) = ChessBoard.squareToVisualRowCol(move.to, lastSiteBoardFlipped)
+        val sx = rect.left + (fromCol + 0.5f) * sqW
+        val sy = rect.top + (fromRow + 0.5f) * sqH
+        val ex = rect.left + (toCol + 0.5f) * sqW
+        val ey = rect.top + (toRow + 0.5f) * sqH
+        webView.evaluateJavascript(
+            """(function(){try{if(window.__maiaCgCancel)window.__maiaCgCancel();window.__maiaCgToken=(window.__maiaCgToken||0)+1;var cg=document.querySelector('cg-board');if(cg&&window.PointerEvent){cg.dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,cancelable:true,pointerId:1,pointerType:'mouse',isPrimary:true}));}}catch(e){}})();""",
+            null
+        )
+        val downTime = SystemClock.uptimeMillis() + 35L
+        webMoveHandler.postAtTime(
+            Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) dispatchWebTapAt(sx, sy, downTime, dragToken) },
+            dragToken, downTime
+        )
+        webMoveHandler.postAtTime(
+            Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) dispatchWebTapAt(ex, ey, downTime + 125L, dragToken) },
+            dragToken, downTime + 125L
+        )
+        if (promotionChar.isNotEmpty()) {
+            webMoveHandler.postAtTime(
+                Runnable {
+                    if (!isDestroyed && activeNativeDragToken === dragToken) tapLichessPromotionNative(promotionChar)
+                },
+                dragToken, downTime + 270L
+            )
+        }
+        webMoveHandler.postAtTime(
+            Runnable {
+                if (isDestroyed || activeNativeDragToken !== dragToken) return@Runnable
+                if (lastBoard?.toFen() == expectedFen) afterWebMoveDispatched("")
+            },
+            dragToken, downTime + 420L
+        )
+        return true
+    }
+
+    private fun dispatchWebTapAt(x: Float, y: Float, downTime: Long, token: Any) {
+        if (isDestroyed || activeNativeDragToken !== token) return
+        val realDown = SystemClock.uptimeMillis()
+        dispatchWebTouch(MotionEvent.ACTION_DOWN, x, y, realDown)
+        webMoveHandler.postAtTime(
+            Runnable {
+                if (!isDestroyed && activeNativeDragToken === token) dispatchWebTouch(MotionEvent.ACTION_UP, x, y, realDown)
+            },
+            token, realDown + 28L
+        )
+    }
+
+    private fun tapLichessPromotionNative(promotionChar: String) {
+        val role = when (promotionChar) {
+            "r" -> "rook"; "b" -> "bishop"; "n" -> "knight"; else -> "queen"
+        }
+        val js = """(function(){var el=document.querySelector('#promotion-choice piece.$role, .promotion-choice piece.$role, .promotion-choice .$role');if(!el)return '';var r=el.getBoundingClientRect();return (r.left+r.width/2)+','+(r.top+r.height/2);})();"""
+        webView.evaluateJavascript(js) { raw ->
+            val parts = raw?.trim('"')?.split(',') ?: return@evaluateJavascript
+            if (parts.size != 2) return@evaluateJavascript
+            val cx = parts[0].toFloatOrNull() ?: return@evaluateJavascript
+            val cy = parts[1].toFloatOrNull() ?: return@evaluateJavascript
+            val webScale = webView.scale.takeIf { it.isFinite() && it > 0.2f } ?: 1f
+            val token = activeNativeDragToken ?: return@evaluateJavascript
+            dispatchWebTapAt(cx * webScale, cy * webScale, SystemClock.uptimeMillis(), token)
+        }
+    }
+
     private fun performNativeBoardDrag(move: Move, promotionChar: String): Boolean {
+        cancelActiveNativeDrag()
+        val dragToken = Any()
+        activeNativeDragToken = dragToken
         val rect = lastSiteBoardRect ?: return false
         if (rect.width() < 80 || rect.height() < 80) return false
         val sqW = rect.width() / 8f
@@ -1740,7 +1977,7 @@ class WebChessActivity : ComponentActivity() {
                         )
                     }
                 },
-                webMoveCallbackToken,
+                dragToken,
                 downTime + step * stepIntervalMs
             )
         }
@@ -1749,15 +1986,20 @@ class WebChessActivity : ComponentActivity() {
                 if (isDestroyed) return@Runnable
                 dispatchWebTouch(MotionEvent.ACTION_UP, ex, ey, downTime)
                 webMoveHandler.postAtTime(
-                    Runnable { if (!isDestroyed) afterWebMoveDispatched(promotionChar) },
-                    webMoveCallbackToken,
+                    Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) afterWebMoveDispatched(promotionChar) },
+                    dragToken,
                     SystemClock.uptimeMillis() + afterTickMs
                 )
             },
-            webMoveCallbackToken,
+            dragToken,
             downTime + upAfterMs
         )
         return true
+    }
+
+    private fun cancelActiveNativeDrag() {
+        activeNativeDragToken?.let { token -> webMoveHandler.removeCallbacksAndMessages(token) }
+        activeNativeDragToken = null
     }
 
     private fun dispatchWebTouch(action: Int, x: Float, y: Float, downTime: Long) {
@@ -1789,8 +2031,9 @@ class WebChessActivity : ComponentActivity() {
             """.trimIndent()
             webView.evaluateJavascript(promoJs, null)
         }
+        // Keep __maiaPrevGrid intact so turn inference sees the real before/after diff after our move.
         webView.evaluateJavascript(
-            "window.__maiaPrevGrid = null; if (window.__maiaForceTick) window.__maiaForceTick();",
+            "if (window.__maiaForceTick) window.__maiaForceTick();",
             null
         )
     }
@@ -1999,7 +2242,8 @@ class WebChessActivity : ComponentActivity() {
                 style = currentPrefs.botEngineStyle,
                 blunderGuard = currentPrefs.botBlunderGuard,
                 humanVariation = false,
-                humanEnhance = currentPrefs.botHumanEnhance
+                humanEnhance = currentPrefs.botHumanEnhance,
+                trapTendency = trapTendency
             ) ?: return false
             cancelBotTimerOnly()
             val ok = executeMoveOnWebBoard(selected, BotMoveOrigin.BOT, forceNative = false)
@@ -2151,7 +2395,8 @@ class WebChessActivity : ComponentActivity() {
             humanEnhance = currentPrefs.botHumanEnhance,
             varietyPenaltyByUci = if (currentPrefs.botOpeningVariety) {
                 openingVarietyMemory.varietyPenalties(sessionUcis)
-            } else emptyMap()
+            } else emptyMap(),
+            trapTendency = trapTendency
         )
         if (move == null) {
             botSession.markAnalyzing()
@@ -2247,7 +2492,9 @@ class WebChessActivity : ComponentActivity() {
                 )
                 botDelayProgressFlow.value = 1f
 
+                val lichessTurn = webView.url?.lowercase()?.contains("lichess.org") == true
                 val budgetMs = when {
+                    lichessTurn -> 1050L
                     attempt >= 2 -> 520L
                     attempt == 1 -> if (fastBullet) 480L else 700L
                     fastBullet -> 260L
@@ -2319,6 +2566,7 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun onBotPositionChanged(transitionUci: String?, positionKey: String) {
+        cancelActiveNativeDrag()
         val active = hudState.botEnabled && !hudState.botPaused
         val now = SystemClock.uptimeMillis()
         val change = botSession.onPositionChanged(transitionUci, now, active)
@@ -3219,16 +3467,6 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
-    private fun toggleAutoMatchElo() {
-        autoMatchOppElo = !autoMatchOppElo
-        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit().putBoolean("auto_match_elo", autoMatchOppElo).apply()
-        hudState = hudState.copy(autoMatchOppElo = autoMatchOppElo)
-        if (autoMatchOppElo && hudState.opponentRating != null) {
-            lastAutoMatchedOppRating = hudState.opponentRating
-            applyOpponentAutoElo(silent = false)
-        }
-    }
-
     private fun fetchLiveOpeningBookStrip(fen: String) {
         if (fen == lastOpeningExplorerFen) return
         lastOpeningExplorerFen = fen
@@ -3632,7 +3870,7 @@ class WebChessActivity : ComponentActivity() {
         if (!isAllowedChessUrl(webView.url)) return
         val fen = p.fen
         val flipped = p.flipped
-        val site = p.site
+        val site = if (webView.url?.lowercase()?.contains("lumichess.com") == true) "Lumichess" else p.site
         val turnSrc = p.turnSrc
         val playerIsWhite = p.playerWhite
         val oppRating = p.oppRating
@@ -3658,8 +3896,18 @@ class WebChessActivity : ComponentActivity() {
         val wvW = webView.width.toDouble()
         val wvH = webView.height.toDouble()
         val dpr = resources.displayMetrics.density.toDouble()
-        val scaleX = if (vw > 50.0 && wvW > 50.0) (wvW / vw) else dpr
-        val scaleY = if (vh > 50.0 && wvH > 50.0) (wvH / vh) else dpr
+        // A chessboard is square on screen: X and Y must use one uniform scale factor.
+        // innerHeight-based scaleY distorted Y under wide-viewport sizing and caused 1-square-off touches.
+        val webScale = webView.scale.toDouble()
+        val uniformScale = if (webScale.isFinite() && webScale in 0.25..4.0) {
+            webScale
+        } else if (vw > 50.0 && wvW > 50.0) {
+            (wvW / vw)
+        } else {
+            dpr
+        }
+        val scaleX = uniformScale
+        val scaleY = uniformScale
         val left = (rawLeft * scaleX).toInt()
         val top = (rawTop * scaleY).toInt()
         val right = (rawRight * scaleX).toInt()
@@ -3687,10 +3935,7 @@ class WebChessActivity : ComponentActivity() {
                 boardRightPx = boardRect.right,
                 boardBottomPx = boardRect.bottom
             )
-            if (autoMatchOppElo && !hudState.isPuzzleMode && oppRating != null && oppRating != lastAutoMatchedOppRating) {
-                lastAutoMatchedOppRating = oppRating
-                applyOpponentAutoElo(silent = true)
-            }
+            // Auto-Match Opp ELO removed in v23.7: Maia ELO is controlled only by user settings.
         }
 
         val parsedRaw = try { ChessBoard.fromFen(fen) } catch (_: Exception) { null } ?: return
@@ -3711,6 +3956,20 @@ class WebChessActivity : ComponentActivity() {
         val parsed = resolution.board
         val transitionMove = resolution.transitionMove
         val positionKey = parsed.toFen()
+        val unresolvedPlacementJump = prevBoard != null &&
+            !samePiecePlacement(prevBoard, parsed) && transitionMove == null
+        if (unresolvedPlacementJump) {
+            val pendingUci = botSession.snapshot().pendingMoveUci
+            if (pendingUci != null && hudState.manualTurnOverride == null) return
+            val placementKey = parsed.toFen().substringBefore(' ')
+            if (pendingTransientPlacement != placementKey) {
+                pendingTransientPlacement = placementKey
+                pendingTransientFirstSeenMs = SystemClock.uptimeMillis()
+                return
+            }
+            if (SystemClock.uptimeMillis() - pendingTransientFirstSeenMs < 110L) return
+        }
+        pendingTransientPlacement = null
 
         // Identical tracked position: update only clock/geometry, never touch bot timer or engine.
         if (positionKey == lastFen && prevBoard != null) {
@@ -3769,6 +4028,8 @@ class WebChessActivity : ComponentActivity() {
             }
             pendingBadgeFen = positionKey
             pendingBadgeEval = lastMoveToSquare != null
+            evalBeforePendingMoveCp = positionEvalCpCache[lastFen] ?: prevEvalWhiteCp
+            evalBeforePendingMoveMate = positionEvalMateCache[lastFen]
         }
 
         lastFen = positionKey
@@ -3817,9 +4078,15 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
-    private fun formatEvalText(res: AnalysisResult): String {
+    private fun formatEvalText(res: AnalysisResult, smoothedPct: Int? = null): String {
         val mate = res.evalWhiteMate
         if (mate != null) return if (mate > 0) "♔ Mate $mate" else "⚠ -Mate ${abs(mate)}"
+        if (smoothedPct != null) {
+            val z = (smoothedPct / 100.0 - 0.5).coerceIn(-0.96, 0.96)
+            val approxCp = 0.5 * kotlin.math.ln((1.0 + z) / (1.0 - z)) / 0.00184104
+            val spawns = approxCp / 100.0
+            return if (spawns >= 0) String.format("+%.1f", spawns) else String.format("%.1f", spawns)
+        }
         val cp = res.evalWhiteCp ?: return "0.0"
         val pawns = cp / 100.0
         return if (pawns >= 0) String.format("+%.1f", pawns) else String.format("%.1f", pawns)
@@ -3862,6 +4129,7 @@ class WebChessActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        cancelActiveNativeDrag()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         premoveWatchJob?.cancel()
         smartPremoveJob?.cancel()
@@ -3895,7 +4163,7 @@ class WebChessActivity : ComponentActivity() {
     }
 
     companion object {
-        private val TRUSTED_CHESS_DOMAINS = listOf("chess.com", "lichess.org")
+        private val TRUSTED_CHESS_DOMAINS = listOf("chess.com", "lichess.org", "lumichess.com")
 
         private fun isAllowedChessUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
@@ -3915,6 +4183,7 @@ class WebChessActivity : ComponentActivity() {
         const val EXTRA_START_URL = "extra_start_url"
         const val URL_CHESS_COM = "https://www.chess.com/play"
         const val URL_LICHESS = "https://lichess.org"
+        const val URL_LUMICHESS = "https://lumichess.com"
 
         fun launch(context: Context, url: String) {
             context.startActivity(Intent(context, WebChessActivity::class.java).apply {
@@ -4374,9 +4643,19 @@ class WebChessActivity : ComponentActivity() {
                 var grid = Array.from({length:8}, function(){ return Array(8).fill(null); });
                 pieces.forEach(function(el) {
                   if (el.classList.contains('ghost')) return;
-                  var pr = el.getBoundingClientRect();
-                  var col = Math.round((pr.left - rect.left) / sqW);
-                  var row = Math.round((pr.top - rect.top) / sqH);
+                  var col = -1, row = -1;
+                  // Chessground sets inline style.transform to the FINAL target square immediately;
+                  // getBoundingClientRect() mid-animation reads interpolated positions one square early/late.
+                  var st = (el.getAttribute && el.getAttribute('style')) || '';
+                  var tm = st.match(/translate3d\s*\(\s*(-?[0-9.]+)px\s*,\s*(-?[0-9.]+)px/) || st.match(/translate\s*\(\s*(-?[0-9.]+)px\s*,\s*(-?[0-9.]+)px/);
+                  if (tm) {
+                    col = Math.round(parseFloat(tm[1]) / sqW);
+                    row = Math.round(parseFloat(tm[2]) / sqH);
+                  } else {
+                    var pr = el.getBoundingClientRect();
+                    col = Math.round(((pr.left + pr.width * 0.5) - rect.left) / sqW - 0.5);
+                    row = Math.round(((pr.top + pr.height * 0.5) - rect.top) / sqH - 0.5);
+                  }
                   if (col < 0 || col > 7 || row < 0 || row > 7) return;
                   var f = flipped ? (7 - col) : col;
                   var r = flipped ? row : (7 - row);
@@ -4388,10 +4667,19 @@ class WebChessActivity : ComponentActivity() {
 
                 var side = null;
                 var src = 'Diff';
-                if (document.querySelector('.rclock-white.running')) { side = 'w'; src = 'Clk'; }
-                else if (document.querySelector('.rclock-black.running')) { side = 'b'; src = 'Clk'; }
+                if (document.querySelector('.rclock-white.running, .rclock.white.running, .rclock[data-color="white"].running')) { side = 'w'; src = 'Clk'; }
+                else if (document.querySelector('.rclock-black.running, .rclock.black.running, .rclock[data-color="black"].running')) { side = 'b'; src = 'Clk'; }
                 if (!side) {
-                  var moves = document.querySelectorAll('l4x kwdb, .tview2 move, rm6 u8t');
+                  var plyEls = document.querySelectorAll('[data-ply]');
+                  var maxPly = 0;
+                  for (var pi = 0; pi < plyEls.length; pi++) {
+                    var pv = parseInt(plyEls[pi].getAttribute('data-ply') || '0', 10);
+                    if (pv > maxPly) maxPly = pv;
+                  }
+                  if (maxPly > 0) { side = (maxPly % 2 === 0) ? 'w' : 'b'; src = 'Ply'; }
+                }
+                if (!side) {
+                  var moves = document.querySelectorAll('l4x, kwdb, .tview2 move, .moves move');
                   if (moves && moves.length > 0) { side = (moves.length % 2 === 0) ? 'w' : 'b'; src = 'Ply'; }
                 }
                 var diffSide = inferTurnFromGridDiff(grid);
@@ -4416,7 +4704,7 @@ class WebChessActivity : ComponentActivity() {
                 lastTickRunAt = Date.now();
                 try {
                   // v20.2 Mid-Drag Phantom FEN Flicker Filter: skip transient frames while a piece is mid-drag
-                  if (force !== true && document.querySelector('.dragging, piece.dragging, .piece.dragging')) {
+                  if (document.querySelector('.dragging, piece.dragging, .piece.dragging')) {
                     return;
                   }
                   var data = extractChessCom() || extractLichess();
@@ -4467,9 +4755,7 @@ private fun WebStudioHudOverlay(
     onLoadSite: (String) -> Unit,
     onToggleArrows: () -> Unit,
     onTogglePanel: () -> Unit,
-    onToggleAutoMatchElo: () -> Unit,
-    onSelectOppEloOffset: (Int) -> Unit,
-    onApplyOppAutoElo: () -> Unit,
+
     onSelectSpeed: (SpeedPreset) -> Unit,
     onToggleTurnOverride: () -> Unit,
     onToggleMyTurn: () -> Unit,
@@ -4536,7 +4822,9 @@ private fun WebStudioHudOverlay(
     onApplyBotPreset: (String) -> Unit,
     onSaveCustomBotPreset: (String) -> Unit,
     onDeleteCustomBotPreset: (String) -> Unit,
-    onResetBotSettings: () -> Unit
+    onResetBotSettings: () -> Unit,
+    onSetTrapTendency: (Int) -> Unit,
+    onToggleCandidatesPill: () -> Unit
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -4654,6 +4942,7 @@ private fun WebStudioHudOverlay(
             // Compact Maia Candidate Card (Rating Badge + SAN Move + Value / Policy label + Blunder Guard)
             if (state.preMovePreviews.isNotEmpty() && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
                 VerticalProMoveCard(
+                    candidatesPill = state.candidatesPill,
                     rows = state.preMovePreviews.map { item ->
                         ProMoveRowUi(
                             ratingBadge = item.ratingBadge.ifEmpty { "Maia" },
@@ -4710,7 +4999,8 @@ private fun WebStudioHudOverlay(
                 onToggleFlip = onToggleFlip,
                 onForceSync = onForceSync,
                 onOpenReview = onOpenReview,
-                onTogglePanel = onTogglePanel
+                onTogglePanel = onTogglePanel,
+                gestureLayerEnabled = state.prefs.gestureLayerEnabled
             )
         }
 
@@ -4747,9 +5037,6 @@ private fun WebStudioHudOverlay(
                 onCopyPgn = onCopyPgn,
                 onToggleMyTurn = onToggleMyTurn,
                 onToggleTurnOverride = onToggleTurnOverride,
-                onApplyOppAutoElo = onApplyOppAutoElo,
-                onToggleAutoMatchElo = onToggleAutoMatchElo,
-                onSelectOppEloOffset = onSelectOppEloOffset,
                 onSelectSpeed = onSelectSpeed,
                 onElo1Change = onElo1Change,
                 onElo2Change = onElo2Change,
@@ -4801,7 +5088,9 @@ private fun WebStudioHudOverlay(
                 onApplyBotPreset = onApplyBotPreset,
                 onSaveCustomBotPreset = onSaveCustomBotPreset,
                 onDeleteCustomBotPreset = onDeleteCustomBotPreset,
-                onResetBotSettings = onResetBotSettings
+                onResetBotSettings = onResetBotSettings,
+                onSetTrapTendency = onSetTrapTendency,
+                onToggleCandidatesPill = onToggleCandidatesPill
             )
         }
 
@@ -5335,11 +5624,12 @@ private class WebBoardArrowView(context: Context) : View(context) {
     }
 
     fun showBotMoveHighlight(square: Square, durationMs: Long = 360L) {
+        val effectiveDuration = if (prefs.arrowAnimationEnabled) durationMs else 1L
         botHighlightSquare = square
         botHighlightAnimator?.cancel()
         botHighlightProgress = 0f
         botHighlightAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = durationMs
+            duration = effectiveDuration
             interpolator = DecelerateInterpolator()
             addUpdateListener {
                 botHighlightProgress = it.animatedValue as Float
@@ -6527,10 +6817,11 @@ private class WebBoardArrowView(context: Context) : View(context) {
         val b = Color.blue(baseColor)
 
         // Chess.com exact proportions: bold flat shaft + wide crisp triangle head
-        val shaftW = (sqSize * 0.21f * widthScale).coerceIn(8f, 28f)
+        val styleWidth = widthScale * prefs.arrowThicknessScale.coerceIn(0.6f, 1.5f)
+        val shaftW = (sqSize * 0.21f * styleWidth).coerceIn(6f, 38f)
         val halfS = shaftW / 2f
-        val headLen = (sqSize * 0.35f * widthScale).coerceIn(14f, 44f)
-        val headHalfW = (sqSize * 0.26f * widthScale).coerceIn(11f, 34f)
+        val headLen = (sqSize * 0.35f * styleWidth).coerceIn(12f, 54f)
+        val headHalfW = (sqSize * 0.26f * styleWidth).coerceIn(9f, 44f)
         val startTrim = (sqSize * 0.32f).coerceAtMost(dist * 0.26f)
         val tipTrim = sqSize * 0.04f
 
@@ -6615,7 +6906,8 @@ private class WebBoardArrowView(context: Context) : View(context) {
             gradEndX = tipX; gradEndY = tipY
         }
 
-        if (dashed) {
+        val styleDashed = dashed || (!solidBlack && prefs.arrowVisualStyle == "DASHED")
+        if (styleDashed) {
             // v21.1: Dedicated dashedArrowFillPaint so solid arrow Paint.alpha is NEVER corrupted!
             dashedArrowFillPaint.color = Color.argb((alpha * 0.48f).toInt().coerceIn(60, 145), r, g, b)
             canvas.drawPath(arrowPath, dashedArrowFillPaint)

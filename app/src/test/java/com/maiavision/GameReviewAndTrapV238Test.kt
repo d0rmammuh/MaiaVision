@@ -1,0 +1,45 @@
+package com.maiavision
+
+import com.maiavision.chess.ChessBoard
+import com.maiavision.chess.Color
+import com.maiavision.chess.GameReviewTracker
+import com.maiavision.chess.Move
+import com.maiavision.data.BotEngineStyle
+import com.maiavision.engine.AnalysisResult
+import com.maiavision.engine.EngineMoveRecommendation
+import com.maiavision.engine.EngineSource
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GameReviewAndTrapV238Test {
+    private fun rec(uci: String, p: Float) = EngineMoveRecommendation(
+        source = EngineSource.MAIA_ELO_1, move = Move.fromUci(uci)!!,
+        tagText = "${(p * 100).toInt()}%", probability = p
+    )
+
+    @Test
+    fun trapTendencyZeroNeverAddsTrapBonusAndBookCounterIsLegal() {
+        val board = ChessBoard.fromFen("r1bqkb1r/ppp2ppp/2n5/3np1N1/2B5/8/PPPP1PPP/RNBQK2R w KQkq - 0 5")!!
+        val counter = OpeningTrapBookCounter.moveUciFor(board)
+        assertEquals("g5f7", counter)
+        val analysis = AnalysisResult(
+            fen = board.toFen(),
+            maiaTopMoves = listOf(rec("g5f7", 0.12f), rec("d2d3", 0.80f)),
+            maiaMoveWinProbs = mapOf(Move.fromUci("g5f7")!! to 0.55f, Move.fromUci("d2d3")!! to 0.56f)
+        )
+        assertEquals("d2d3", BotMoveSelector.selectMove(board, analysis, BotEngineStyle.MAIA_HUMAN, false, false, humanEnhance = false, trapTendency = 0)?.toUci())
+        assertEquals("g5f7", BotMoveSelector.selectMove(board, analysis, BotEngineStyle.MAIA_HUMAN, false, false, humanEnhance = false, trapTendency = 100)?.toUci())
+    }
+
+    @Test
+    fun exactBeforeEvalPreventsStalePreviousPlyAndSmallDropIsNotBlunder() {
+        val tracker = GameReviewTracker()
+        tracker.recordMove("e2e4")
+        tracker.classifyAndRecordMove(300, Color.WHITE)
+        tracker.recordMove("e7e5")
+        // Caller supplies exact +0.20 position-before value rather than stale +3.00.
+        val cls = tracker.classifyAndRecordMove(10, Color.BLACK, previousEvalWhiteCp = 20, playedUci = "e7e5")
+        assertTrue(cls == com.maiavision.chess.MoveClassification.BEST || cls == com.maiavision.chess.MoveClassification.EXCELLENT)
+    }
+}
