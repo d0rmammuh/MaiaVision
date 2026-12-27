@@ -99,6 +99,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.LaunchedEffect
@@ -195,7 +196,7 @@ internal fun MvBadge(text: String, color: ComposeColor, modifier: Modifier = Mod
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(AppStrings.t(LocalAppBn.current, text), color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -277,6 +278,7 @@ internal fun ProSettingsDrawer(
     onToggleBotHumanEnhance: () -> Unit,
     onToggleBotInstantAnim: () -> Unit,
     onToggleBotOpeningBook: () -> Unit,
+    onToggleBotOpeningVariety: () -> Unit,
     onToggleBotHumanTimeManagement: () -> Unit,
     onApplyBotPreset: (String) -> Unit,
     onSaveCustomBotPreset: (String) -> Unit,
@@ -370,7 +372,7 @@ internal fun ProSettingsDrawer(
                                             .clickable { onOpenChangelog() }
                                     ) {
                                         Text(
-                                            text = "Maia Vision",
+                                            text = AppStrings.t(LocalAppBn.current, "Maia Vision"),
                                             color = MvColors.TextPrimary,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold,
@@ -378,7 +380,7 @@ internal fun ProSettingsDrawer(
                                         )
                                         val tc = if (state.detectedTimeControl.isNotEmpty()) " · ${state.detectedTimeControl}" else ""
                                         Text(
-                                            text = "v${BuildConfig.VERSION_NAME} · ${state.site} · ${state.turnLabel}$tc",
+                                            text = AppStrings.t(LocalAppBn.current, "v${BuildConfig.VERSION_NAME} · ${state.site} · ${if (state.uiLanguageBn) (if (state.turnLabel == "W") "সাদা" else "কালো") else state.turnLabel}$tc"),
                                             color = MvColors.TextSecondary,
                                             fontSize = 11.sp,
                                             maxLines = 1,
@@ -410,7 +412,8 @@ internal fun ProSettingsDrawer(
                                 ProTabBar(
                                     selectedTab = selectedTab,
                                     onSelect = { onSelectTab(it) },
-                                    botTabBadge = state.prefs.bulletTurboMode || state.botEnabled
+                                    botTabBadge = state.prefs.bulletTurboMode || state.botEnabled,
+                                    uiLanguageBn = state.uiLanguageBn
                                 )
                             }
                         }
@@ -528,13 +531,12 @@ internal fun ProSettingsDrawer(
                                                 onToggleBotHumanEnhance = onToggleBotHumanEnhance,
                                                 onToggleBotInstantAnim = onToggleBotInstantAnim,
                                                 onToggleBotOpeningBook = onToggleBotOpeningBook,
+                                                onToggleBotOpeningVariety = onToggleBotOpeningVariety,
                                                 onToggleBotHumanTimeManagement = onToggleBotHumanTimeManagement,
                                                 onApplyBotPreset = onApplyBotPreset,
                                                 onSaveCustomBotPreset = onSaveCustomBotPreset,
                                                 onDeleteCustomBotPreset = onDeleteCustomBotPreset,
                                                 onResetBotSettings = onResetBotSettings,
-                                                onElo1Change = onElo1Change,
-                                                onEloCommit = onEloCommit,
                                                 onTogglePref = onTogglePref
                                             )
 
@@ -608,7 +610,7 @@ internal fun ProSettingsDrawer(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Maia Vision v${BuildConfig.VERSION_NAME} · Made by @Dormammuh · What's New",
+                                text = AppStrings.t(LocalAppBn.current, "Maia Vision v${BuildConfig.VERSION_NAME} · Made by @Dormammuh · What's New"),
                                 color = MvColors.TextMuted,
                                 fontSize = 11.sp
                             )
@@ -639,19 +641,19 @@ internal fun ProSettingsDrawer(
             containerColor = MvColors.CardSurface,
             titleContentColor = MvColors.TextPrimary,
             textContentColor = MvColors.TextSecondary,
-            title = { Text("Delete ${slot.title}?", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
-            text = { Text("Remove ${slot.fileName} from device storage? You can re-download or import it anytime.", fontSize = 12.5.sp) },
+            title = { Text(AppStrings.t(LocalAppBn.current, "Delete ${slot.title}?"), fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = { Text(AppStrings.t(LocalAppBn.current, "Remove ${slot.fileName} from device storage? You can re-download or import it anytime."), fontSize = 12.5.sp) },
             confirmButton = {
                 TextButton(onClick = {
                     onDeleteSlot(slot)
                     pendingDeleteSlot = null
                 }) {
-                    Text("Delete", color = MvColors.DangerRed, fontWeight = FontWeight.Bold)
+                    Text(AppStrings.t(LocalAppBn.current, "Delete"), color = MvColors.DangerRed, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteSlot = null }) {
-                    Text("Cancel", color = MvColors.TextSecondary)
+                    Text(AppStrings.t(LocalAppBn.current, "Cancel"), color = MvColors.TextSecondary)
                 }
             }
         )
@@ -706,7 +708,7 @@ private fun ProPlayTab(
                 onLoadSite(if (idx == 0) WebChessActivity.URL_CHESS_COM else WebChessActivity.URL_LICHESS)
             }
         )
-        ProMiniLabel("Speed Profile")
+        ProMiniLabel("Site Sync Speed (Polling)")
         val presets = SpeedPreset.entries
         ProSegmentedControl(
             options = presets.map { it.shortLabel },
@@ -802,7 +804,7 @@ private fun ProEngineTab(
     }
 
     ProSectionCard(
-        heading = "Quick Presets",
+        heading = "Lookahead Presets",
         headerAction = {
             ProIconAction(
                 Icons.Rounded.Info,
@@ -813,9 +815,10 @@ private fun ProEngineTab(
         }
     ) {
         val selectedPresetIdx = when {
-            state.prefs.maiaLookaheadCandidates <= 3 && state.prefs.maiaLookaheadPolicyPct >= 75 -> 0
-            state.prefs.maiaLookaheadCandidates >= 5 && state.prefs.maiaLookaheadPolicyPct <= 65 -> 2
-            else -> 1
+            state.prefs.maiaLookaheadCandidates == 3 && state.prefs.maiaLookaheadPolicyPct == 78 -> 0
+            state.prefs.maiaLookaheadCandidates == 4 && state.prefs.maiaLookaheadPolicyPct == 70 -> 1
+            state.prefs.maiaLookaheadCandidates == 5 && state.prefs.maiaLookaheadPolicyPct == 60 -> 2
+            else -> -1
         }
         ProSegmentedControl(
             options = listOf("Bullet Fast", "Balanced", "Deep Human"),
@@ -824,32 +827,23 @@ private fun ProEngineTab(
                 when (idx) {
                     0 -> onTogglePref {
                         it.copy(
-                            blunderShieldEnabled = true,
-                            maiaProOpponentLock = true,
                             maiaHumanLookahead = true,
                             maiaLookaheadCandidates = 3,
-                            maiaLookaheadPolicyPct = 78,
-                            maiaValueScoring = true
+                            maiaLookaheadPolicyPct = 78
                         )
                     }
                     1 -> onTogglePref {
                         it.copy(
-                            blunderShieldEnabled = true,
-                            maiaProOpponentLock = true,
                             maiaHumanLookahead = true,
                             maiaLookaheadCandidates = 4,
-                            maiaLookaheadPolicyPct = 70,
-                            maiaValueScoring = true
+                            maiaLookaheadPolicyPct = 70
                         )
                     }
                     else -> onTogglePref {
                         it.copy(
-                            blunderShieldEnabled = true,
-                            maiaProOpponentLock = true,
                             maiaHumanLookahead = true,
                             maiaLookaheadCandidates = 5,
-                            maiaLookaheadPolicyPct = 60,
-                            maiaValueScoring = true
+                            maiaLookaheadPolicyPct = 60
                         )
                     }
                 }
@@ -857,7 +851,7 @@ private fun ProEngineTab(
         )
         AnimatedVisibility(visible = showPresetsInfo) {
             Text(
-                text = "Bullet Fast: 3 candidates, 78% Policy, faster turnaround.\nBalanced: 4 candidates, 70% Policy for everyday play.\nDeep Human: 5 candidates, 60% Policy for deeper Value lookahead. Changes apply immediately to the current position.",
+                text = AppStrings.t(LocalAppBn.current, "Bullet Fast: 3 candidates, 78% Policy, faster replies.\nBalanced: 4 candidates, 70% Policy for everyday play.\nDeep Human: 5 candidates, 60% Policy for deeper Value lookahead. Applies without touching opponent ELO."),
                 color = MvColors.TextSecondary,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp
@@ -909,12 +903,12 @@ private fun ProEngineTab(
                 ProCompactSlider(
                     label = "Policy Intuition %",
                     value = state.prefs.maiaLookaheadPolicyPct,
-                    minValue = 55,
-                    maxValue = 85,
+                    minValue = 40,
+                    maxValue = 90,
                     step = 5,
                     valueSuffix = "%",
                     accent = MvColors.SecondaryPurple,
-                    infoNote = "Higher % trusts natural Maia moves; lower % leans on Maia Value head.",
+                    infoNote = "Higher % trusts natural Maia intuition; lower % lets Maia Value and 2-ply reply checks tip close moves.",
                     onValueChange = { v -> onTogglePref { it.copy(maiaLookaheadPolicyPct = v) } },
                     onFinished = {}
                 )
@@ -923,20 +917,6 @@ private fun ProEngineTab(
     )
 
     ProSectionCard(heading = "Maia Behaviour") {
-        ProSettingRow(
-            title = "Maia Pro Opponent Lock",
-            description = "Assume equal opponent ELO for solid play",
-            icon = Icons.Rounded.VerifiedUser,
-            iconTint = MvColors.PrimaryCyan,
-            checked = state.prefs.maiaProOpponentLock,
-            guide = SettingGuideInfo(
-                howItWorks = "নিজের আর প্রতিপক্ষের ELO সমান ধরে Maia-র সবচেয়ে সলিড চাল বাছাই করে।",
-                bestSetting = "ON রাখুন (বিশেষ করে ১৮০০+ প্রতিপক্ষের বিরুদ্ধে)।",
-                avoidSetting = "প্রতিপক্ষের রেটিং অনুযায়ী ট্র্যাপ স্টাইল চাইলে OFF রাখতে পারেন।"
-            ),
-            onToggle = { onTogglePref { it.copy(maiaProOpponentLock = !it.maiaProOpponentLock) } }
-        )
-        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
         ProSettingRow(
             title = "Maia-3 Human Lookahead",
             description = "2-ply opponent-reply check before ranking (skips only under 20s scramble)",
@@ -961,8 +941,8 @@ private fun ProEngineTab(
         )
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
         ProSettingRow(
-            title = "Tactical Blunder Shield",
-            description = "Maia Value-drop guard plus exact mate-in-1 and hanging-piece checks",
+            title = "Tactical Blunder Shield (Board)",
+            description = "Board warning pills + flags weak Maia moves; does not force bot play",
             icon = Icons.Rounded.Shield,
             iconTint = MvColors.SuccessGreen,
             checked = state.prefs.blunderShieldEnabled,
@@ -1058,13 +1038,13 @@ private fun ProModelManagerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Downloading ${downloadingSlot.title} ($downloadProgressPct%)",
+                    text = AppStrings.t(LocalAppBn.current, "Downloading ${downloadingSlot.title} ($downloadProgressPct%)"),
                     color = MvColors.PrimaryCyan,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 TextButton(onClick = onCancelDownload, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text("Cancel", color = MvColors.DangerRed, fontSize = 11.5.sp)
+                    Text(AppStrings.t(LocalAppBn.current, "Cancel"), color = MvColors.DangerRed, fontSize = 11.5.sp)
                 }
             }
             LinearProgressIndicator(
@@ -1123,7 +1103,7 @@ private fun ProModelManagerScreen(
                         )
                     }
                     Text(
-                        text = "${slot.recommendedTc} · $sizeText",
+                        text = AppStrings.t(LocalAppBn.current, "${slot.recommendedTc} · $sizeText"),
                         color = MvColors.TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -1170,7 +1150,7 @@ private fun ProModelManagerScreen(
                         containerColor = MvColors.ElevatedSurface
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Import Local ONNX", color = MvColors.TextPrimary, fontSize = 12.5.sp) },
+                            text = { Text(AppStrings.t(LocalAppBn.current, "Import Local ONNX"), color = MvColors.TextPrimary, fontSize = 12.5.sp) },
                             leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MvColors.PrimaryCyan, modifier = Modifier.size(16.dp)) },
                             onClick = {
                                 menuExpanded = false
@@ -1179,7 +1159,7 @@ private fun ProModelManagerScreen(
                         )
                         if (isInstalled) {
                             DropdownMenuItem(
-                                text = { Text("Delete Model", color = MvColors.DangerRed, fontSize = 12.5.sp) },
+                                text = { Text(AppStrings.t(LocalAppBn.current, "Delete Model"), color = MvColors.DangerRed, fontSize = 12.5.sp) },
                                 leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MvColors.DangerRed, modifier = Modifier.size(16.dp)) },
                                 onClick = {
                                     menuExpanded = false
@@ -1278,7 +1258,7 @@ private fun ProRootTurboScreen(
     if (rootAvailable == false) {
         MvCard {
             Text(
-                text = "Root Unavailable — KernelSU / Magisk su permission not detected. All other Maia Vision features work normally without root.",
+                text = AppStrings.t(LocalAppBn.current, "Root Unavailable — KernelSU / Magisk su permission not detected. All other Maia Vision features work normally without root."),
                 color = MvColors.TextSecondary,
                 fontSize = 11.5.sp
             )
@@ -1581,7 +1561,7 @@ private fun ProDisplayTab(
             onClick = onResetDockOffset
         )
         Text(
-            text = "Dock স্ক্রিনের বাইরে গেলে bottom-right-এ ফিরিয়ে আনে।",
+            text = AppStrings.t(LocalAppBn.current, "Dock স্ক্রিনের বাইরে গেলে bottom-right-এ ফিরিয়ে আনে।"),
             color = MvColors.TextSecondary,
             fontSize = 11.sp
         )
@@ -1629,7 +1609,7 @@ private fun CollapsibleProSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(icon, contentDescription = null, tint = MvColors.PrimaryCyan, modifier = Modifier.size(18.dp))
-            Text(heading, color = MvColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(AppStrings.t(LocalAppBn.current, heading), color = MvColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Icon(
                 imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = if (expanded) "Collapse" else "Expand",
@@ -1667,13 +1647,12 @@ private fun ProBotTab(
     onToggleBotHumanEnhance: () -> Unit,
     onToggleBotInstantAnim: () -> Unit,
     onToggleBotOpeningBook: () -> Unit,
+    onToggleBotOpeningVariety: () -> Unit,
     onToggleBotHumanTimeManagement: () -> Unit,
     onApplyBotPreset: (String) -> Unit,
     onSaveCustomBotPreset: (String) -> Unit,
     onDeleteCustomBotPreset: (String) -> Unit,
     onResetBotSettings: () -> Unit,
-    onElo1Change: (Int) -> Unit,
-    onEloCommit: () -> Unit,
     onTogglePref: ((OverlayPreferences) -> OverlayPreferences) -> Unit
 ) {
     val clockState by clockFlow.collectAsState()
@@ -1712,7 +1691,7 @@ private fun ProBotTab(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = state.botStatusDetail,
+                    text = AppStrings.t(bn, state.botStatusDetail),
                     color = MvColors.TextSecondary,
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
@@ -1722,10 +1701,12 @@ private fun ProBotTab(
             }
             MvBadge(
                     text = when {
-                        state.botPaused -> "PAUSED"
+                        state.botPaused -> if (bn) "বিরতি" else "PAUSED"
                         state.botStatus == "ANALYZING" && bn -> "বিশ্লেষণ"
                         state.botStatus == "MOVING" && bn -> "চাল দিচ্ছে"
                         state.botStatus == "WAITING" && bn -> "অপেক্ষা"
+                        state.botStatus == "READY" && bn -> "প্রস্তুত"
+                        state.botStatus == "OFF" && bn -> "বন্ধ"
                         else -> state.botStatus
                     },
                 color = statusColor
@@ -1833,8 +1814,8 @@ private fun ProBotTab(
             onSelect = { idx -> BotPlayMode.entries.getOrNull(idx)?.let(onSelectBotPlayMode) }
         )
         ProSettingRow(
-            title = if (bn) "Bullet Turbo" else "Bullet Turbo Mode",
-            description = if (bn) "দ্রুত Maia-first চাল, ছোট বিরতি ও অ্যানিমেশনবিহীন মুভ।" else "Fast Maia-first moves, short base delay and instant move animation.",
+            title = "Bullet Turbo Mode",
+            description = "Bullet bot tempo: faster pacing & no slide animation (base delay unchanged).",
             icon = Icons.Rounded.Bolt,
             iconTint = MvColors.WarningYellow,
             checked = state.prefs.bulletTurboMode,
@@ -1903,7 +1884,7 @@ private fun ProBotTab(
             }
         )
         Text(
-            text = state.premoveStatus,
+            text = AppStrings.t(bn, state.premoveStatus),
             color = if (state.premoveArmed || state.premovePreparing) MvColors.SuccessGreen else MvColors.TextSecondary,
             fontSize = 11.5.sp,
             lineHeight = 16.sp
@@ -2040,7 +2021,7 @@ private fun ProBotTab(
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (manualInput.isEmpty()) {
-                                Text("Move (e.g. g1f3 / Nf3)", color = MvColors.TextMuted, fontSize = 12.sp)
+                                Text(AppStrings.t(LocalAppBn.current, "Move (e.g. g1f3 / Nf3)"), color = MvColors.TextMuted, fontSize = 12.sp)
                             }
                             inner()
                         }
@@ -2167,20 +2148,9 @@ private fun ProBotTab(
         expanded = safetyOpen,
         onExpandedChange = { safetyOpen = it }
     ) {
-        ProCompactSlider(
-            label = "Maia Strength (ELO)",
-            value = state.prefs.maiaElo1,
-            minValue = 600,
-            maxValue = 2600,
-            step = 50,
-            accent = MvColors.SecondaryPurple,
-            onValueChange = onElo1Change,
-            onFinished = onEloCommit
-        )
-        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
         ProSettingRow(
-            title = "Blunder Guard",
-            description = if (bn) "তালিকাভুক্ত ভুল চাল বাদ দিয়ে নিরাপদ বিকল্প বেছে নেয়।" else "Rejects flagged moves when a safe engine alternative exists.",
+            title = "Bot Blunder Guard",
+            description = "Bot rejects flagged moves when a safe Maia alternative exists.",
             icon = Icons.Rounded.Shield,
             iconTint = MvColors.SuccessGreen,
             checked = state.prefs.botBlunderGuard,
@@ -2197,8 +2167,8 @@ private fun ProBotTab(
         )
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
         ProSettingRow(
-            title = "Maia Human Enhance",
-            description = if (bn) "Maia Policy ও Value score একসাথে চাল বেছে নেয়; OFF করলে শুধু Policy।" else "Combines Maia Policy + Value scores; OFF uses pure Policy order.",
+            title = "Bot Value / Lookahead Blend",
+            description = "Bot uses Lookahead + Value scores; OFF plays pure Maia Policy order.",
             icon = Icons.Rounded.AutoAwesome,
             iconTint = MvColors.PrimaryCyan,
             checked = state.prefs.botHumanEnhance,
@@ -2206,12 +2176,21 @@ private fun ProBotTab(
         )
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
         ProSettingRow(
-            title = if (bn) "ওপেনিং বুক (প্রথম ১২ প্লাই)" else "Opening Book Fast-Path",
-            description = if (bn) "প্রথম ১২ প্লাই <৫ms বিল্ট-ইন ECO বুক থেকে তাৎক্ষণিক চাল।" else "Preloaded ECO book picks first 12 plies in <5ms without engine wait.",
+            title = "Opening Book Fast-Path",
+            description = "Preloaded ECO book picks first 12 plies in <5ms without engine wait.",
             icon = Icons.Rounded.EmojiEvents,
             iconTint = MvColors.WarningYellow,
             checked = state.prefs.botOpeningBookEnabled,
             onToggle = onToggleBotOpeningBook
+        )
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProSettingRow(
+            title = "Opening Variety Memory",
+            description = "Avoids repeating the exact same opening lines from recent session games.",
+            icon = Icons.Rounded.AutoAwesome,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.prefs.botOpeningVariety,
+            onToggle = onToggleBotOpeningVariety
         )
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
         ProSettingRow(
@@ -2290,7 +2269,8 @@ private fun ProBotTab(
 private fun ProTabBar(
     selectedTab: Int,
     onSelect: (Int) -> Unit,
-    botTabBadge: Boolean = false
+    botTabBadge: Boolean = false,
+    uiLanguageBn: Boolean = false
 ) {
     val tabs = listOf(
         Triple("Play", Icons.Rounded.PlayArrow, 0),
@@ -2339,7 +2319,7 @@ private fun ProTabBar(
                 Icon(icon, contentDescription = null, tint = contentCol, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = label,
+                    text = AppStrings.t(uiLanguageBn, label),
                     color = if (selected) MvColors.TextPrimary else contentCol,
                     fontSize = 11.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
@@ -2372,10 +2352,10 @@ private fun ProSubScreenTopBar(
     ) {
         ProIconAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = MvColors.PrimaryCyan, onClick = onBack)
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = MvColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = MvColors.TextSecondary, fontSize = 11.sp)
+            Text(AppStrings.t(LocalAppBn.current, title), color = MvColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(AppStrings.t(LocalAppBn.current, subtitle), color = MvColors.TextSecondary, fontSize = 11.sp)
         }
-        MvBadge(statusText, statusColor)
+        MvBadge(AppStrings.t(LocalAppBn.current, statusText), statusColor)
         ProIconAction(Icons.Rounded.Close, "Close", onClick = onClose)
     }
 }
@@ -2393,7 +2373,7 @@ private fun ProSectionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = heading,
+                    text = AppStrings.t(LocalAppBn.current, heading),
                     color = MvColors.TextPrimary,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -2468,7 +2448,7 @@ private fun ProButton(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
-        Text(label, color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(AppStrings.t(LocalAppBn.current, label), color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -2487,8 +2467,8 @@ private fun ProStatusRow(
     ) {
         ProIconBadge(icon, tint)
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = MvColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = MvColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(AppStrings.t(LocalAppBn.current, title), color = MvColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(AppStrings.t(LocalAppBn.current, subtitle), color = MvColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing?.invoke()
     }
@@ -2502,14 +2482,14 @@ private fun ProStat(label: String, value: String, valueColor: ComposeColor, modi
             .background(MvColors.ElevatedSurface)
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Text(label, color = MvColors.TextSecondary, fontSize = 10.sp, maxLines = 1)
+        Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextSecondary, fontSize = 10.sp, maxLines = 1)
         Text(value, color = valueColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
 @Composable
 private fun ProMiniLabel(text: String) {
-    Text(text, color = MvColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    Text(AppStrings.t(LocalAppBn.current, text), color = MvColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
 }
 
 /** Divider indented to line up with row titles (32dp icon + 10dp gap). */
@@ -2576,7 +2556,7 @@ private fun ProSettingRow(
             ProIconBadge(icon, iconTint)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = title,
+                    text = AppStrings.t(LocalAppBn.current, title),
                     color = MvColors.TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
@@ -2586,7 +2566,7 @@ private fun ProSettingRow(
                 )
                 if (description.isNotBlank()) {
                     Text(
-                        text = description,
+                        text = AppStrings.t(LocalAppBn.current, description),
                         color = MvColors.TextSecondary,
                         fontSize = 11.sp,
                         lineHeight = 14.sp,
@@ -2621,11 +2601,12 @@ private fun ProSettingRow(
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(guide.howItWorks, color = MvColors.TextPrimary, fontSize = 11.sp, lineHeight = 15.sp)
-                    Text("Best: ${guide.bestSetting}", color = MvColors.SuccessGreen, fontSize = 11.sp, lineHeight = 15.sp)
-                    Text("Avoid: ${guide.avoidSetting}", color = MvColors.WarningYellow, fontSize = 11.sp, lineHeight = 15.sp)
+                    val gBn = LocalAppBn.current
+                    Text(AppStrings.t(gBn, guide.howItWorks), color = MvColors.TextPrimary, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("${if (gBn) "সেরা: " else "Best: "}${AppStrings.t(gBn, guide.bestSetting)}", color = MvColors.SuccessGreen, fontSize = 11.sp, lineHeight = 15.sp)
+                    Text("${if (gBn) "এড়িয়ে চলুন: " else "Avoid: "}${AppStrings.t(gBn, guide.avoidSetting)}", color = MvColors.WarningYellow, fontSize = 11.sp, lineHeight = 15.sp)
                     if (!guide.redNote.isNullOrBlank()) {
-                        Text("Note: ${guide.redNote}", color = MvColors.DangerRed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${if (gBn) "নোট: " else "Note: "}${AppStrings.t(gBn, guide.redNote)}", color = MvColors.DangerRed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -2655,7 +2636,7 @@ private fun ProCompactSlider(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(label, color = MvColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
             }
             Box(
                 modifier = Modifier
@@ -2665,7 +2646,7 @@ private fun ProCompactSlider(
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = "$value$valueSuffix",
+                    text = AppStrings.t(LocalAppBn.current, "$value$valueSuffix"),
                     color = accent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
@@ -2693,7 +2674,7 @@ private fun ProCompactSlider(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("−", color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(AppStrings.t(LocalAppBn.current, "−"), color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
 
             Slider(
@@ -2727,12 +2708,12 @@ private fun ProCompactSlider(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("+", color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(AppStrings.t(LocalAppBn.current, "+"), color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
 
         if (infoNote != null) {
-            Text(infoNote, color = MvColors.TextMuted, fontSize = 10.5.sp, lineHeight = 14.sp)
+            Text(AppStrings.t(LocalAppBn.current, infoNote), color = MvColors.TextMuted, fontSize = 10.5.sp, lineHeight = 14.sp)
         }
     }
 
@@ -2741,14 +2722,14 @@ private fun ProCompactSlider(
         AlertDialog(
             onDismissRequest = { showDirectInput = false },
             containerColor = MvColors.CardSurface,
-            title = { Text(label, color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            title = { Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { s -> inputText = s.filter { it.isDigit() } },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    label = { Text("$minValue – $maxValue") }
+                    label = { Text(AppStrings.t(LocalAppBn.current, "$minValue – $maxValue")) }
                 )
             },
             confirmButton = {
@@ -2760,12 +2741,12 @@ private fun ProCompactSlider(
                     }
                     showDirectInput = false
                 }) {
-                    Text("Apply", color = MvColors.PrimaryCyan, fontWeight = FontWeight.Bold)
+                    Text(AppStrings.t(LocalAppBn.current, "Apply"), color = MvColors.PrimaryCyan, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDirectInput = false }) {
-                    Text("Cancel", color = MvColors.TextSecondary)
+                    Text(AppStrings.t(LocalAppBn.current, "Cancel"), color = MvColors.TextSecondary)
                 }
             }
         )
@@ -2805,7 +2786,7 @@ private fun ProSegmentedControl(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = label,
+                    text = AppStrings.t(LocalAppBn.current, label),
                     color = if (selected) MvColors.Background else MvColors.TextSecondary,
                     fontSize = 11.5.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -2844,7 +2825,7 @@ private fun ProTogglePill(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
             Text(
-                text = label,
+                text = AppStrings.t(LocalAppBn.current, label),
                 color = tint,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -2903,7 +2884,7 @@ private fun ProColorPickerDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Select an arrow color:", color = MvColors.TextSecondary, fontSize = 12.sp)
+                Text(AppStrings.t(LocalAppBn.current, "Select an arrow color:"), color = MvColors.TextSecondary, fontSize = 12.sp)
                 val rows = PRESET_ARROW_SWATCHES.chunked(4)
                 rows.forEach { rowHexes ->
                     Row(
@@ -2936,7 +2917,7 @@ private fun ProColorPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Done", color = MvColors.PrimaryCyan, fontWeight = FontWeight.SemiBold)
+                Text(AppStrings.t(LocalAppBn.current, "Done"), color = MvColors.PrimaryCyan, fontWeight = FontWeight.SemiBold)
             }
         }
     )

@@ -131,7 +131,7 @@ class EngineCoordinator(
         return "$boardPart|${activeModelSlot?.slotKey}|${prefs.maiaElo1}|${prefs.maiaElo2}|" +
             "${prefs.bulletBotFastPath}|${prefs.bulletTurboMode}|${prefs.speedPreset.name}|" +
             "${prefs.blunderShieldEnabled}|${prefs.botBlunderGuard}|${prefs.botActiveForEngine}|" +
-            "${prefs.maiaHumanLookahead}|${prefs.maiaProOpponentLock}|${prefs.maiaLookaheadCandidates}|" +
+            "${prefs.maiaHumanLookahead}|${prefs.maiaLookaheadCandidates}|" +
             "${prefs.maiaLookaheadPolicyPct}|${prefs.maiaValueScoring}|${prefs.botHumanEnhance}"
     }
 
@@ -165,7 +165,16 @@ class EngineCoordinator(
         )
 
         activeJob = scope.launch(Dispatchers.Default) {
-            val result = computeMaiaAnalysis(board, history, prefs, opponentRating, isTimeScramble)
+            val result = computeMaiaAnalysis(
+                board = board,
+                history = history,
+                prefs = prefs,
+                opponentRating = opponentRating,
+                isTimeScramble = isTimeScramble,
+                onStageOne = { partial ->
+                    _analysisResult.value = partial
+                }
+            )
             currentCoroutineContext().ensureActive()
             _analysisResult.value = result
             ponderCache.put(key, result)
@@ -179,7 +188,9 @@ class EngineCoordinator(
         prefs: OverlayPreferences,
         opponentRating: Int?,
         isTimeScramble: Boolean,
-        includeContinuation: Boolean = true
+        includeContinuation: Boolean = true,
+        lightweight: Boolean = false,
+        onStageOne: ((AnalysisResult) -> Unit)? = null
     ): AnalysisResult {
         val fen = board.toFen()
         val legalMoves = MoveGenerator.generateLegalMoves(board)
@@ -187,11 +198,8 @@ class EngineCoordinator(
             return AnalysisResult(fen = fen, isAnalyzing = false, stageOneReady = true)
         }
 
-        val effectiveOppoElo = if (prefs.maiaProOpponentLock) {
-            prefs.maiaElo1
-        } else {
-            (opponentRating ?: prefs.maiaElo1).coerceIn(600, 2600)
-        }
+        // Opponent Maia conditioning always uses the real opponent rating (fallback 1600 when unknown).
+        val effectiveOppoElo = (opponentRating ?: 1600).coerceIn(600, 2600)
 
         // Always run Maia for analysis/bot even when the player hides arrows on the board.
         val maiaRes = maiaEngine.analyzeDualEloWithTopMoves(
@@ -213,58 +221,87 @@ class EngineCoordinator(
         val lookaheadPool = (maiaRes.maia1Top3 + maiaRes.maia2Top3 + mergedTop)
             .distinctBy { it.move }
         var refinedTop = mergedTop
+        var lookaheadOutcome: MaiaLookaheadOutcome? = null
 
-        // Honor Human Lookahead in Bullet too; only true low-clock scramble skips the extra pass.
+        // Honor the user's full Human Lookahead candidate count (batched Pass 1 costs one ONNX call regardless).
         if (prefs.maiaHumanLookahead && !isTimeScramble && lookaheadPool.size >= 2) {
-            val maxLookahead = if (prefs.bulletTurboMode || prefs.bulletBotFastPath) {
-                prefs.maiaLookaheadCandidates.coerceIn(2, 5).coerceAtMost(3)
-            } else {
-                prefs.maiaLookaheadCandidates.coerceIn(2, 5)
-            }
-            val lookaheadRes = maiaEngine.refineWithHumanLookahead(
+            val maxLookahead = prefs.maiaLookaheadCandidates.coerceIn(2, 5)
+            val outcome = maiaEngine.refineWithHumanLookaheadDetailed(
                 board = board,
                 history = history,
                 candidates = lookaheadPool,
                 selfElo = prefs.maiaElo1,
                 oppoElo = effectiveOppoElo,
                 maxCandidates = maxLookahead,
-                policyWeightPct = prefs.maiaLookaheadPolicyPct.coerceIn(55, 85)
+                policyWeightPct = prefs.maiaLookaheadPolicyPct.coerceIn(40, 90),
+                enableSecondPly = !lightweight
             )
             currentCoroutineContext().ensureActive()
-            if (lookaheadRes.isNotEmpty()) {
+            lookaheadOutcome = outcome
+            if (outcome.ranked.isNotEmpty()) {
                 val metaByMove = (lookaheadPool + mergedTop).associateBy { it.move }
-                val orderedMoves = (lookaheadRes.map { it.move } + mergedTop.map { it.move }).distinct()
+                val orderedMoves = (outcome.ranked.map { it.move } + mergedTop.map { it.move }).distinct()
                 refinedTop = orderedMoves.take(3).mapNotNull { mv -> metaByMove[mv] }
             }
         }
 
+        // Emit a real bot-ready Stage-1 result immediately in Bullet so the human delay overlaps the
+        // remaining lookahead/value work instead of idling until every pass completes.
+        if (onStageOne != null && (prefs.bulletBotFastPath || prefs.bulletTurboMode || isTimeScramble)) {
+            val partial = AnalysisResult(
+                fen = fen,
+                maia1 = mergedTop.firstOrNull() ?: maiaRes.maia1,
+                maia2 = maiaRes.maia2,
+                maiaTopMoves = mergedTop,
+                dualEloAgreedOnTop = dualAgreed,
+                maiaWdl = maiaRes.maiaWdl,
+                maiaEvalWhiteCp = maiaRes.maiaEvalWhiteCp,
+                isAnalyzing = true,
+                stageOneReady = true,
+                timestampMs = System.currentTimeMillis()
+            )
+            onStageOne(partial)
+        }
+
+        // Reuse Pass-1 evaluations produced by Human Lookahead; only evaluate candidates that are still missing.
+        val evaluatedByMove = LinkedHashMap<Move, MaiaCandidateEvaluation>()
+        lookaheadOutcome?.candidateEvaluations?.forEach { evaluatedByMove[it.move] = it }
+
         val needCandidateValues = prefs.maiaValueScoring || prefs.botHumanEnhance ||
-            prefs.blunderShieldEnabled || (prefs.botActiveForEngine && prefs.botBlunderGuard)
+            prefs.blunderShieldEnabled || (prefs.botActiveForEngine && prefs.botBlunderGuard) || evaluatedByMove.isNotEmpty()
         val scorePool = (refinedTop + mergedTop + listOfNotNull(maiaRes.maia1, maiaRes.maia2))
             .distinctBy { it.move }
-        val candidateEvals = if (needCandidateValues && scorePool.isNotEmpty()) {
+        val maxExtraEvals = when {
+            lightweight || isTimeScramble -> 3
+            prefs.bulletBotFastPath || prefs.bulletTurboMode -> 3
+            else -> 5
+        }
+        val missingPool = scorePool.filter { it.move !in evaluatedByMove }.take(maxExtraEvals)
+        val extraEvals = if (needCandidateValues && missingPool.isNotEmpty()) {
             maiaEngine.evaluateMaiaCandidates(
                 board = board,
                 history = history,
-                candidates = scorePool,
+                candidates = missingPool,
                 selfElo = prefs.maiaElo1,
                 oppoElo = effectiveOppoElo,
-                maxCandidates = if (prefs.bulletBotFastPath || isTimeScramble) 3 else 5
+                maxCandidates = missingPool.size
             )
         } else {
             emptyList()
         }
+        extraEvals.forEach { evaluatedByMove[it.move] = it }
         currentCoroutineContext().ensureActive()
 
-        val winMap = candidateEvals.associate { it.move to it.expectedScore }
-        val whiteCpMap = candidateEvals.associate {
-            it.move to expectedScoreToMoverCp(it.expectedScore).let { cp ->
-                if (board.sideToMove == Color.WHITE) cp else -cp
-            }
+        val winMap = evaluatedByMove.mapValues { it.value.expectedScore }
+        val whiteCpMap = evaluatedByMove.mapValues {
+            val cp = expectedScoreToMoverCp(it.value.expectedScore)
+            if (board.sideToMove == Color.WHITE) cp else -cp
         }
-        val repliesMap = candidateEvals.mapNotNull { ev ->
+        val repliesMap = evaluatedByMove.values.mapNotNull { ev ->
             ev.opponentReply?.let { ev.move to it }
         }.toMap()
+        val twoPlyMap = lookaheadOutcome?.twoPlyValues.orEmpty()
+        val lookaheadScoresMap = lookaheadOutcome?.combinedScores.orEmpty()
 
         refinedTop = refinedTop.map { rec ->
             val moverCp = winMap[rec.move]?.let(::expectedScoreToMoverCp)
@@ -286,6 +323,8 @@ class EngineCoordinator(
             maiaMoveWinProbs = winMap,
             maiaMoveEvalWhiteCp = whiteCpMap,
             maiaOpponentReplies = repliesMap,
+            maiaLookaheadScores = lookaheadScoresMap,
+            maiaLookaheadTwoPly = twoPlyMap,
             isAnalyzing = false,
             stageOneReady = true,
             timestampMs = System.currentTimeMillis()
@@ -330,7 +369,8 @@ class EngineCoordinator(
      */
     private fun applyMaiaBlunderShield(board: ChessBoard, res: AnalysisResult): AnalysisResult {
         if (res.maiaTopMoves.isEmpty()) return res
-        val bestWin = res.maiaMoveWinProbs.values.maxOrNull()
+        val evalForDrop = if (res.maiaLookaheadTwoPly.isNotEmpty()) res.maiaLookaheadTwoPly else res.maiaMoveWinProbs
+        val bestWin = evalForDrop.values.maxOrNull()
         val totalPieces = (0..63).count { board.pieceAtIndex(it) != null }
         val dropThreshold = if (totalPieces <= 10) 0.09f else 0.14f
 
@@ -338,7 +378,7 @@ class EngineCoordinator(
         val blunderMap = LinkedHashMap<Move, String>(3)
 
         res.maiaTopMoves.forEach { rec ->
-            val reason = evaluateMaiaMoveRisk(board, rec.move, res.maiaMoveWinProbs[rec.move], bestWin, dropThreshold)
+            val reason = evaluateMaiaMoveRisk(board, rec.move, evalForDrop[rec.move] ?: res.maiaMoveWinProbs[rec.move], bestWin, dropThreshold)
             if (reason != null) blunderMap[rec.move] = reason
         }
         if (blunderMap.isEmpty()) return res
@@ -500,7 +540,8 @@ class EngineCoordinator(
 
         val ourElo = prefs.maiaElo1.coerceIn(600, 2600)
         val opponentElo = (opponentRating ?: prefs.maiaElo2).coerceIn(600, 2600)
-        val limit = maxPredictions.coerceIn(1, 3)
+        val bulletLike = prefs.bulletTurboMode || prefs.bulletBotFastPath || prefs.speedPreset.name == "BULLET"
+        val limit = (if (bulletLike) minOf(maxPredictions, 2) else maxPredictions).coerceIn(1, 3)
         val predicted = maiaEngine.predictTopMovesForBoard(
             board = board,
             history = history,
@@ -517,7 +558,8 @@ class EngineCoordinator(
         val premovePrefs = prefs.copy(
             botActiveForEngine = true,
             bulletBotFastPath = false,
-            maiaValueScoring = true
+            maiaValueScoring = true,
+            maiaLookaheadCandidates = if (bulletLike) 2 else 3
         )
         selectedTriggers.mapNotNull { oppRec ->
             val afterOpp = runCatching { board.applyMove(oppRec.move) }.getOrNull() ?: return@mapNotNull null
@@ -528,7 +570,8 @@ class EngineCoordinator(
                 prefs = premovePrefs,
                 opponentRating = opponentRating,
                 isTimeScramble = false,
-                includeContinuation = false
+                includeContinuation = false,
+                lightweight = bulletLike
             )
             val response = BotMoveSelector.selectMove(
                 board = afterOpp,

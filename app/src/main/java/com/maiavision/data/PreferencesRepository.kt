@@ -102,7 +102,6 @@ data class OverlayPreferences(
     val blunderVibrationEnabled: Boolean = true,
     val blunderShieldEnabled: Boolean = true,
     val maiaHumanLookahead: Boolean = true,
-    val maiaProOpponentLock: Boolean = true,
     val maiaLookaheadCandidates: Int = 5,
     val maiaLookaheadPolicyPct: Int = 72,
     val maiaValueScoring: Boolean = true,
@@ -118,6 +117,7 @@ data class OverlayPreferences(
     val botHumanEnhance: Boolean = true,
     val botInstantMoveAnim: Boolean = false,
     val botOpeningBookEnabled: Boolean = true,
+    val botOpeningVariety: Boolean = true,
     val botHumanTimeManagement: Boolean = true,
     val premoveMode: PremoveMode = PremoveMode.OFF,
     val premoveMaxPredictions: Int = 2,
@@ -155,7 +155,6 @@ class PreferencesRepository(private val context: Context) {
         val BLUNDER_VIBRATION = booleanPreferencesKey("blunder_vibration")
         val BLUNDER_SHIELD = booleanPreferencesKey("blunder_shield")
         val MAIA_HUMAN_LOOKAHEAD = booleanPreferencesKey("maia_human_lookahead")
-        val MAIA_PRO_OPPONENT_LOCK = booleanPreferencesKey("maia_pro_opponent_lock")
         val MAIA_LOOKAHEAD_CANDIDATES = intPreferencesKey("maia_lookahead_candidates")
         val MAIA_LOOKAHEAD_POLICY_PCT = intPreferencesKey("maia_lookahead_policy_pct")
         val MAIA_VALUE_SCORING = booleanPreferencesKey("maia_value_scoring")
@@ -171,6 +170,7 @@ class PreferencesRepository(private val context: Context) {
         val BOT_HUMAN_ENHANCE = booleanPreferencesKey("bot_human_enhance")
         val BOT_INSTANT_MOVE_ANIM = booleanPreferencesKey("bot_instant_move_anim")
         val BOT_OPENING_BOOK = booleanPreferencesKey("bot_opening_book")
+        val BOT_OPENING_VARIETY = booleanPreferencesKey("bot_opening_variety")
         val BOT_HUMAN_TIME_MANAGEMENT = booleanPreferencesKey("bot_human_time_management")
         val PREMOVE_MODE = stringPreferencesKey("premove_mode")
         val PREMOVE_MAX_PREDICTIONS = intPreferencesKey("premove_max_predictions")
@@ -202,9 +202,8 @@ class PreferencesRepository(private val context: Context) {
             blunderVibrationEnabled = prefs[Keys.BLUNDER_VIBRATION] ?: true,
             blunderShieldEnabled = prefs[Keys.BLUNDER_SHIELD] ?: true,
             maiaHumanLookahead = prefs[Keys.MAIA_HUMAN_LOOKAHEAD] ?: true,
-            maiaProOpponentLock = prefs[Keys.MAIA_PRO_OPPONENT_LOCK] ?: true,
             maiaLookaheadCandidates = (prefs[Keys.MAIA_LOOKAHEAD_CANDIDATES] ?: 5).coerceIn(2, 5),
-            maiaLookaheadPolicyPct = (prefs[Keys.MAIA_LOOKAHEAD_POLICY_PCT] ?: 72).coerceIn(55, 85),
+            maiaLookaheadPolicyPct = (prefs[Keys.MAIA_LOOKAHEAD_POLICY_PCT] ?: 72).coerceIn(40, 90),
             maiaValueScoring = prefs[Keys.MAIA_VALUE_SCORING] ?: true,
             maiaModelDownloadUrl = prefs[Keys.MAIA_DOWNLOAD_URL] ?: "",
             classifierModelDownloadUrl = prefs[Keys.CLASSIFIER_DOWNLOAD_URL] ?: "",
@@ -218,6 +217,7 @@ class PreferencesRepository(private val context: Context) {
             botHumanEnhance = prefs[Keys.BOT_HUMAN_ENHANCE] ?: true,
             botInstantMoveAnim = prefs[Keys.BOT_INSTANT_MOVE_ANIM] ?: false,
             botOpeningBookEnabled = prefs[Keys.BOT_OPENING_BOOK] ?: true,
+            botOpeningVariety = prefs[Keys.BOT_OPENING_VARIETY] ?: true,
             botHumanTimeManagement = prefs[Keys.BOT_HUMAN_TIME_MANAGEMENT] ?: true,
             premoveMode = PremoveMode.fromString(prefs[Keys.PREMOVE_MODE]),
             premoveMaxPredictions = (prefs[Keys.PREMOVE_MAX_PREDICTIONS] ?: 2).coerceIn(1, 3),
@@ -277,7 +277,6 @@ class PreferencesRepository(private val context: Context) {
         blunderVibrationEnabled: Boolean? = null,
         blunderShieldEnabled: Boolean? = null,
         maiaHumanLookahead: Boolean? = null,
-        maiaProOpponentLock: Boolean? = null,
         maiaLookaheadCandidates: Int? = null,
         maiaLookaheadPolicyPct: Int? = null,
         maiaValueScoring: Boolean? = null
@@ -293,9 +292,8 @@ class PreferencesRepository(private val context: Context) {
             blunderVibrationEnabled?.let { prefs[Keys.BLUNDER_VIBRATION] = it }
             blunderShieldEnabled?.let { prefs[Keys.BLUNDER_SHIELD] = it }
             maiaHumanLookahead?.let { prefs[Keys.MAIA_HUMAN_LOOKAHEAD] = it }
-            maiaProOpponentLock?.let { prefs[Keys.MAIA_PRO_OPPONENT_LOCK] = it }
             maiaLookaheadCandidates?.let { prefs[Keys.MAIA_LOOKAHEAD_CANDIDATES] = it.coerceIn(2, 5) }
-            maiaLookaheadPolicyPct?.let { prefs[Keys.MAIA_LOOKAHEAD_POLICY_PCT] = it.coerceIn(55, 85) }
+            maiaLookaheadPolicyPct?.let { prefs[Keys.MAIA_LOOKAHEAD_POLICY_PCT] = it.coerceIn(40, 90) }
             maiaValueScoring?.let { prefs[Keys.MAIA_VALUE_SCORING] = it }
         }
     }
@@ -311,6 +309,7 @@ class PreferencesRepository(private val context: Context) {
         botHumanEnhance: Boolean? = null,
         botInstantMoveAnim: Boolean? = null,
         botOpeningBookEnabled: Boolean? = null,
+        botOpeningVariety: Boolean? = null,
         botHumanTimeManagement: Boolean? = null
     ) {
         context.dataStore.edit { prefs ->
@@ -324,6 +323,7 @@ class PreferencesRepository(private val context: Context) {
             botHumanEnhance?.let { prefs[Keys.BOT_HUMAN_ENHANCE] = it }
             botInstantMoveAnim?.let { prefs[Keys.BOT_INSTANT_MOVE_ANIM] = it }
             botOpeningBookEnabled?.let { prefs[Keys.BOT_OPENING_BOOK] = it }
+            botOpeningVariety?.let { prefs[Keys.BOT_OPENING_VARIETY] = it }
             botHumanTimeManagement?.let { prefs[Keys.BOT_HUMAN_TIME_MANAGEMENT] = it }
         }
     }
@@ -340,6 +340,7 @@ class PreferencesRepository(private val context: Context) {
             botHumanEnhance = config.botHumanEnhance,
             botInstantMoveAnim = config.botInstantMoveAnim,
             botOpeningBookEnabled = config.botOpeningBookEnabled,
+            botOpeningVariety = config.botOpeningVariety,
             botHumanTimeManagement = config.botHumanTimeManagement
         )
     }

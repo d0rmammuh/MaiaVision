@@ -137,6 +137,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -505,6 +506,12 @@ class WebChessActivity : ComponentActivity() {
     @Volatile private var lastActualPlayerIsWhite: Boolean = true
     private var botJob: Job? = null
     private var playNowJob: Job? = null
+    private var cooldownRetryJob: Job? = null
+    private var engineReanalyzeDebounceJob: Job? = null
+    private val openingVarietyMemory = OpeningVarietyMemory()
+    private val appSessionStartUptimeMs = SystemClock.uptimeMillis()
+    private var unconfirmedRecoveryFen: String? = null
+    private var unconfirmedRecoveryCount: Int = 0
     private val botSession = BotGameSession()
     private val premoveSession = PremoveSession()
     private var smartPremoveJob: Job? = null
@@ -860,12 +867,17 @@ class WebChessActivity : ComponentActivity() {
                                 onPremovePreferencesChanged(before, updated)
                             }
                             val engineChanged = before.maiaHumanLookahead != updated.maiaHumanLookahead ||
-                                before.maiaProOpponentLock != updated.maiaProOpponentLock ||
                                 before.maiaLookaheadCandidates != updated.maiaLookaheadCandidates ||
                                 before.maiaLookaheadPolicyPct != updated.maiaLookaheadPolicyPct ||
                                 before.maiaValueScoring != updated.maiaValueScoring ||
                                 before.blunderShieldEnabled != updated.blunderShieldEnabled
-                            if (engineChanged) restartBotTurnWithCurrentSettings(reanalyze = true)
+                            if (engineChanged) {
+                                engineReanalyzeDebounceJob?.cancel()
+                                engineReanalyzeDebounceJob = lifecycleScope.launch {
+                                    kotlinx.coroutines.delay(260L)
+                                    if (!isDestroyed) restartBotTurnWithCurrentSettings(reanalyze = true)
+                                }
+                            }
                         },
                         onToggleMultiPv = {
                             hudState = hudState.copy(showMultiPv = !hudState.showMultiPv)
@@ -880,7 +892,7 @@ class WebChessActivity : ComponentActivity() {
                             pushCanvasState()
                         },
                         onOpenReview = {
-                            if (hudState.botEnabled) pauseBot("Paused: Game Review open")
+                            if (hudState.botEnabled) pauseBot(botUiText("Paused: Game Review open", "গেম রিভিউ খোলা — বট বিরতি"))
                             hudState = hudState.copy(
                                 isReviewOpen = true,
                                 isPanelOpen = false,
@@ -972,6 +984,10 @@ class WebChessActivity : ComponentActivity() {
                             updateBotPrefs { it.copy(botOpeningBookEnabled = !it.botOpeningBookEnabled) }
                             restartBotTurnWithCurrentSettings(reanalyze = false)
                         },
+                        onToggleBotOpeningVariety = {
+                            updateBotPrefs { it.copy(botOpeningVariety = !it.botOpeningVariety) }
+                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                        },
                         onToggleBotHumanTimeManagement = {
                             updateBotPrefs { it.copy(botHumanTimeManagement = !it.botHumanTimeManagement) }
                             restartBotTurnWithCurrentSettings(reanalyze = false)
@@ -1005,7 +1021,7 @@ class WebChessActivity : ComponentActivity() {
                     val now = System.currentTimeMillis()
                     if (now - lastBackPressMs > 2000L) {
                         lastBackPressMs = now
-                        Toast.makeText(this@WebChessActivity, "Press back again to leave live game", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@WebChessActivity, botUiText("Press back again to leave live game", "লাইভ খেলা ছাড়তে আবার ব্যাক চাপুন"), Toast.LENGTH_SHORT).show()
                         return
                     }
                 }
@@ -1350,6 +1366,7 @@ class WebChessActivity : ComponentActivity() {
             else -> null to 0
         }
         arrowCanvas.isTimeScramble = isTimeScrambleMode
+        arrowCanvas.uiLanguageBn = hudState.uiLanguageBn
         arrowCanvas.updateVisualState(
             res = lastAnalysis,
             p = currentPrefs,
@@ -1384,7 +1401,7 @@ class WebChessActivity : ComponentActivity() {
         botSession.cancelPendingTurn()
         botDelayProgressFlow.value = 0f
         if (hudState.botEnabled && !currentPrefs.botAutoStartNewGame) {
-            pauseBot("Paused: New game detected")
+            pauseBot(botUiText("Paused: New game detected", "নতুন খেলা শুরু হয়েছে — বট বিরতি"))
         }
         lastOpeningName = null
         lastMoveToSquare = null
@@ -1397,7 +1414,10 @@ class WebChessActivity : ComponentActivity() {
         activeOpeningTrap = null
         tacticalMotifs = emptyList()
         historyBuffer.clear()
+        if (currentPrefs.botOpeningVariety) openingVarietyMemory.commitFinishedGame(gameReview.getUciMoves())
         gameReview.reset()
+        cooldownRetryJob?.cancel()
+        cooldownRetryJob = null
         lastDangerAlertFen = ""
         gameInitialClockSec = 0
         manualSlotPinnedThisGame = false
@@ -1437,7 +1457,10 @@ class WebChessActivity : ComponentActivity() {
         activeOpeningTrap = null
         tacticalMotifs = emptyList()
         historyBuffer.clear()
+        if (currentPrefs.botOpeningVariety) openingVarietyMemory.commitFinishedGame(gameReview.getUciMoves())
         gameReview.reset()
+        cooldownRetryJob?.cancel()
+        cooldownRetryJob = null
         hudState = hudState.copy(
             manualTurnOverride = null,
             manualFlipOverride = null,
@@ -1567,7 +1590,6 @@ class WebChessActivity : ComponentActivity() {
                 blunderVibrationEnabled = snapshot.blunderVibrationEnabled,
                 blunderShieldEnabled = snapshot.blunderShieldEnabled,
                 maiaHumanLookahead = snapshot.maiaHumanLookahead,
-                maiaProOpponentLock = snapshot.maiaProOpponentLock,
                 maiaLookaheadCandidates = snapshot.maiaLookaheadCandidates,
                 maiaLookaheadPolicyPct = snapshot.maiaLookaheadPolicyPct,
                 maiaValueScoring = snapshot.maiaValueScoring
@@ -1579,17 +1601,17 @@ class WebChessActivity : ComponentActivity() {
         val pgn = gameReview.exportPgn()
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("Maia Vision PGN", pgn))
-        Toast.makeText(this, "PGN copied (${gameReview.getUciMoves().size} moves)", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, botUiText("PGN copied (${gameReview.getUciMoves().size} moves)", "PGN কপি হয়েছে (${gameReview.getUciMoves().size}টি চাল)"), Toast.LENGTH_SHORT).show()
     }
 
     private fun jumpToMoveOnWebSite(plyIndex: Int) {
-        if (hudState.botEnabled) pauseBot("Paused: Browsing move history")
+        if (hudState.botEnabled) pauseBot(botUiText("Paused: Browsing move history", "মুভ হিস্ট্রি দেখা হচ্ছে — বট বিরতি"))
         val ply1 = plyIndex + 1
         val js = "(function(){ var el = document.querySelector('[data-ply=\"$ply1\"]'); if (el) { el.click(); return 'ok'; } var moves = document.querySelectorAll('l4x kwdb, .tview2 move, rm6 u8t, wc-simple-move-list .node, .move-list .node'); if (moves && moves[$plyIndex]) { moves[$plyIndex].click(); return 'ok'; } return 'none'; })();"
         webView.evaluateJavascript(js) { res ->
             if (res?.contains("ok") == true) {
                 hudState = hudState.copy(isReviewOpen = false)
-                Toast.makeText(this, "Jumped to move ${(plyIndex / 2) + 1}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, botUiText("Jumped to move ${(plyIndex / 2) + 1}", "চাল ${(plyIndex / 2) + 1}-এ গেছে"), Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, "Move list not clickable during live play (use Mini Board preview)", Toast.LENGTH_SHORT).show()
             }
@@ -1607,7 +1629,7 @@ class WebChessActivity : ComponentActivity() {
         val positionFen = board.toFen()
         val now = SystemClock.uptimeMillis()
         if (origin == BotMoveOrigin.ARROW_TAP && now - lastArrowTapAtMs < 450L) return false
-        if (!botSession.canDispatch(positionFen, now, 350L)) return false
+        if (!forceNative && !botSession.canDispatch(positionFen, now, 350L)) return false
 
         val matchingLegalMoves = MoveGenerator.generateLegalMoves(board).filter {
             it.from == move.from && it.to == move.to
@@ -1674,10 +1696,11 @@ class WebChessActivity : ComponentActivity() {
             if (result?.trim('"') != "api-ok") {
                 performNativeBoardDrag(resolvedMove, promotionChar)
             } else {
+                val postTickMs = if (isBotBulletFastMode() || currentPrefs.botInstantMoveAnim) 95L else 180L
                 webMoveHandler.postAtTime(
                     Runnable { if (!isDestroyed) afterWebMoveDispatched(promotionChar) },
                     webMoveCallbackToken,
-                    SystemClock.uptimeMillis() + 180L
+                    SystemClock.uptimeMillis() + postTickMs
                 )
             }
         }
@@ -1697,9 +1720,15 @@ class WebChessActivity : ComponentActivity() {
         val ey = rect.top + (toRow + 0.5f) * sqH
         val downTime = SystemClock.uptimeMillis()
 
+        val fastTouch = isBotBulletFastMode() || currentPrefs.botInstantMoveAnim
+        val moveSteps = if (fastTouch) 3 else 5
+        val stepIntervalMs = if (fastTouch) 12L else 20L
+        val upAfterMs = if (fastTouch) 46L else 130L
+        val afterTickMs = if (fastTouch) 70L else 180L
+
         dispatchWebTouch(MotionEvent.ACTION_DOWN, sx, sy, downTime)
-        for (step in 1..5) {
-            val fraction = step / 6f
+        for (step in 1..moveSteps) {
+            val fraction = step / (moveSteps + 1f)
             webMoveHandler.postAtTime(
                 Runnable {
                     if (!isDestroyed) {
@@ -1712,7 +1741,7 @@ class WebChessActivity : ComponentActivity() {
                     }
                 },
                 webMoveCallbackToken,
-                downTime + step * 20L
+                downTime + step * stepIntervalMs
             )
         }
         webMoveHandler.postAtTime(
@@ -1722,11 +1751,11 @@ class WebChessActivity : ComponentActivity() {
                 webMoveHandler.postAtTime(
                     Runnable { if (!isDestroyed) afterWebMoveDispatched(promotionChar) },
                     webMoveCallbackToken,
-                    SystemClock.uptimeMillis() + 180L
+                    SystemClock.uptimeMillis() + afterTickMs
                 )
             },
             webMoveCallbackToken,
-            downTime + 130L
+            downTime + upAfterMs
         )
         return true
     }
@@ -1826,16 +1855,15 @@ class WebChessActivity : ComponentActivity() {
     private fun toggleBulletTurbo() {
         val enabling = !currentPrefs.bulletTurboMode
         if (enabling) {
-            updateBotPrefs(markCustom = false) {
+            updateBotPrefs {
                 it.copy(
                     bulletTurboMode = true,
                     speedPreset = SpeedPreset.BULLET,
                     pollingIntervalMs = SpeedPreset.BULLET.pollingMs,
-                    botMoveDelayMs = minOf(it.botMoveDelayMs, 100),
                     botInstantMoveAnim = true
                 )
             }
-            hudState = hudState.copy(activeBotPresetId = "bullet_turbo")
+            hudState = hudState.copy(activeBotPresetId = "")
             lifecycleScope.launch { prefsRepo.setSpeedPreset(SpeedPreset.BULLET) }
         } else {
             updateBotPrefs { it.copy(bulletTurboMode = false) }
@@ -1879,6 +1907,8 @@ class WebChessActivity : ComponentActivity() {
     private fun cancelBotTimerOnly() {
         botJob?.cancel()
         botJob = null
+        cooldownRetryJob?.cancel()
+        cooldownRetryJob = null
         botSession.invalidateTurn(clearPendingMove = false)
         botDelayProgressFlow.value = 0f
     }
@@ -1886,6 +1916,8 @@ class WebChessActivity : ComponentActivity() {
     private fun pauseBot(reason: String) {
         botJob?.cancel()
         botJob = null
+        cooldownRetryJob?.cancel()
+        cooldownRetryJob = null
         smartPremoveJob?.cancel()
         premoveSession.forceReset()
         lastPremovePlanSummary = ""
@@ -2048,16 +2080,26 @@ class WebChessActivity : ComponentActivity() {
         }
 
         val fastBullet = isBotBulletFastMode()
-        val cooldownMs = if (fastBullet) 1100L else 2500L
-        if (!botSession.canDispatch(positionKey, SystemClock.uptimeMillis(), cooldownMs)) return
+        val cooldownMs = if (fastBullet) 420L else 1200L
+        val remainingCooldown = botSession.remainingCooldownMs(positionKey, SystemClock.uptimeMillis(), cooldownMs)
+        if (remainingCooldown > 0L) {
+            scheduleCooldownRetry(positionKey, remainingCooldown + 30L)
+            return
+        }
+        cooldownRetryJob?.cancel()
+        cooldownRetryJob = null
+
+        val sessionUcis = gameReview.getUciMoves()
+        if (currentPrefs.botOpeningVariety) openingVarietyMemory.onPosition(sessionUcis)
 
         // Preloaded ECO Opening Book fast path: first 12 plies, <5ms lookup, no engine wait.
         val bookChoice = if (currentPrefs.botOpeningBookEnabled) {
             OpeningBook.selectBookMove(
-                uciMoves = gameReview.getUciMoves(),
+                uciMoves = sessionUcis,
                 board = board,
                 legalMoves = legalMoves,
-                humanVariation = currentPrefs.botHumanVariation
+                humanVariation = currentPrefs.botHumanVariation,
+                avoidUcis = if (currentPrefs.botOpeningVariety) openingVarietyMemory.recentBookChoices(sessionUcis) else emptySet()
             )
         } else {
             null
@@ -2065,7 +2107,7 @@ class WebChessActivity : ComponentActivity() {
 
         if (bookChoice != null) {
             val timing = BotHumanTiming.compute(
-                baseDelayMs = currentPrefs.botMoveDelayMs,
+                baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
                 clockMs = myClockMs,
                 fastBullet = fastBullet,
                 humanVariation = currentPrefs.botHumanVariation,
@@ -2074,7 +2116,8 @@ class WebChessActivity : ComponentActivity() {
                 move = bookChoice.move,
                 analysis = AnalysisResult(fen = positionKey),
                 legalMoveCount = legalMoves.size,
-                opponentLastTo = lastMoveToSquare
+                opponentLastTo = lastMoveToSquare,
+                sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs
             )
             startBotMoveJob(
                 board = board,
@@ -2105,7 +2148,10 @@ class WebChessActivity : ComponentActivity() {
             style = currentPrefs.botEngineStyle,
             blunderGuard = currentPrefs.botBlunderGuard,
             humanVariation = currentPrefs.botHumanVariation,
-            humanEnhance = currentPrefs.botHumanEnhance
+            humanEnhance = currentPrefs.botHumanEnhance,
+            varietyPenaltyByUci = if (currentPrefs.botOpeningVariety) {
+                openingVarietyMemory.varietyPenalties(sessionUcis)
+            } else emptyMap()
         )
         if (move == null) {
             botSession.markAnalyzing()
@@ -2122,7 +2168,7 @@ class WebChessActivity : ComponentActivity() {
             BotEngineStyle.MAIA_BALANCED -> if (currentPrefs.botHumanEnhance) "Maia Balanced" else "Maia Policy"
         }
         val timing = BotHumanTiming.compute(
-            baseDelayMs = currentPrefs.botMoveDelayMs,
+            baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
             clockMs = myClockMs,
             fastBullet = fastBullet,
             humanVariation = currentPrefs.botHumanVariation,
@@ -2131,7 +2177,8 @@ class WebChessActivity : ComponentActivity() {
             move = move,
             analysis = res,
             legalMoveCount = legalMoves.size,
-            opponentLastTo = lastMoveToSquare
+            opponentLastTo = lastMoveToSquare,
+            sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs
         )
         startBotMoveJob(
             board = board,
@@ -2183,10 +2230,10 @@ class WebChessActivity : ComponentActivity() {
             if (!isBotSessionValid(generation, positionKey) || !botSession.beginDispatch(generation, move.toUci())) return@launch
 
             var dispatchedAny = false
-            for (attempt in 0 until 2) {
+            for (attempt in 0 until 3) {
                 if (!isBotSessionValid(generation, positionKey)) return@launch
-                val nativeFirst = attempt == 1
-                val dispatched = executeMoveOnWebBoard(move, BotMoveOrigin.BOT, forceNative = nativeFirst)
+                val nativeTouch = attempt >= 1
+                val dispatched = executeMoveOnWebBoard(move, BotMoveOrigin.BOT, forceNative = nativeTouch)
                 if (dispatched) dispatchedAny = true
                 botSession.beginConfirm(generation)
                 hudState = hudState.copy(
@@ -2201,8 +2248,9 @@ class WebChessActivity : ComponentActivity() {
                 botDelayProgressFlow.value = 1f
 
                 val budgetMs = when {
-                    attempt == 1 -> 700L
-                    fastBullet -> 380L
+                    attempt >= 2 -> 520L
+                    attempt == 1 -> if (fastBullet) 480L else 700L
+                    fastBullet -> 260L
                     else -> 800L
                 }
                 var waited = 0L
@@ -2215,6 +2263,21 @@ class WebChessActivity : ComponentActivity() {
             }
 
             if (isBotSessionValid(generation, positionKey)) {
+                if (unconfirmedRecoveryFen != positionKey) {
+                    unconfirmedRecoveryFen = positionKey
+                    unconfirmedRecoveryCount = 0
+                }
+                if (unconfirmedRecoveryCount < 1) {
+                    unconfirmedRecoveryCount++
+                    delay(if (fastBullet) 320L else 600L)
+                    if (isBotSessionValid(generation, positionKey)) {
+                        executeMoveOnWebBoard(move, BotMoveOrigin.BOT, forceNative = true)
+                        delay(550L)
+                    }
+                }
+            }
+
+            if (isBotSessionValid(generation, positionKey)) {
                 val label = if (dispatchedAny) "site sync" else "touch unavailable"
                 botDelayProgressFlow.value = 0f
                 hudState = hudState.copy(
@@ -2222,6 +2285,24 @@ class WebChessActivity : ComponentActivity() {
                 )
                 pauseBot(botUiText("Move not confirmed — tap Resume", "চালটি নিশ্চিত হয়নি — আবার শুরু চাপুন"))
             }
+        }
+    }
+
+    private fun effectiveBotBaseDelayMs(fastBullet: Boolean): Int {
+        val base = currentPrefs.botMoveDelayMs
+        return if (currentPrefs.bulletTurboMode) (base * 0.65f).toInt().coerceIn(40, 5000)
+        else if (fastBullet && base > 900) (base * 0.75f).toInt().coerceAtLeast(50)
+        else base
+    }
+
+    private fun scheduleCooldownRetry(expectedFen: String, delayMs: Long) {
+        if (cooldownRetryJob?.isActive == true) return
+        cooldownRetryJob = lifecycleScope.launch {
+            delay(delayMs.coerceIn(20L, 3000L))
+            cooldownRetryJob = null
+            if (isDestroyed || !hudState.botEnabled || hudState.botPaused || botJob?.isActive == true) return@launch
+            val current = lastBoard ?: return@launch
+            if (current.toFen() == expectedFen) maybeAutoPlay(lastAnalysis)
         }
     }
 
@@ -2243,6 +2324,10 @@ class WebChessActivity : ComponentActivity() {
         val change = botSession.onPositionChanged(transitionUci, now, active)
         botJob?.cancel()
         botJob = null
+        cooldownRetryJob?.cancel()
+        cooldownRetryJob = null
+        unconfirmedRecoveryFen = null
+        unconfirmedRecoveryCount = 0
         botDelayProgressFlow.value = 0f
 
         val pEvent = lastBoard?.let { premoveSession.onPositionChanged(it, transitionUci, now, active) } ?: PremoveEvent.NONE
@@ -2810,7 +2895,7 @@ class WebChessActivity : ComponentActivity() {
         getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit().putBoolean("ad_block", adBlockEnabled).apply()
         hudState = hudState.copy(adBlockEnabled = adBlockEnabled)
         injectCleanCssJs()
-        Toast.makeText(this, if (adBlockEnabled) "Ad Blocker ON" else "Ad Blocker OFF", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (adBlockEnabled) botUiText("Ad Blocker ON", "বিজ্ঞাপন ব্লকার চালু") else botUiText("Ad Blocker OFF", "বিজ্ঞাপন ব্লকার বন্ধ"), Toast.LENGTH_SHORT).show()
     }
 
     private fun toggleZenMode() {
@@ -2844,12 +2929,25 @@ class WebChessActivity : ComponentActivity() {
         val next = !hudState.uiLanguageBn
         getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
             .putBoolean("ui_language_bn", next).apply()
-        hudState = hudState.copy(uiLanguageBn = next)
-        if (hudState.botEnabled && !hudState.botPaused) {
-            hudState = hudState.copy(
-                botStatusDetail = botUiText("Controls updated", "নিয়ন্ত্রণ হালনাগাদ হয়েছে")
-            )
-        }
+        arrowCanvas.uiLanguageBn = next
+        val translatedDetail = AppStrings.t(next, hudState.botStatusDetail)
+        hudState = hudState.copy(
+            uiLanguageBn = next,
+            botStatusDetail = when {
+                translatedDetail != hudState.botStatusDetail -> translatedDetail
+                hudState.botStatus == "OFF" -> if (next) "বট বন্ধ আছে" else "Bot stopped"
+                hudState.botStatus == "WAITING" -> if (next) "প্রতিপক্ষের চালের অপেক্ষা" else "Waiting for opponent's move"
+                hudState.botStatus == "ANALYZING" -> if (next) "পজিশন বিশ্লেষণ হচ্ছে..." else "Analyzing position..."
+                else -> hudState.botStatusDetail
+            }
+        )
+        pushCanvasState()
+        webView.evaluateJavascript("window.__maiaForceTick && window.__maiaForceTick();", null)
+        Toast.makeText(
+            this,
+            if (next) "ভাষা বাংলায় পরিবর্তন হয়েছে" else "Language switched to English",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun applyBotPreset(presetId: String) {
@@ -2916,7 +3014,7 @@ class WebChessActivity : ComponentActivity() {
         val sp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
         BotProfiles.saveCustom(sp, updatedList)
         hudState = hudState.copy(customBotProfiles = updatedList, activeBotPresetId = spec.id)
-        Toast.makeText(this, "Saved preset: $clean", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, botUiText("Saved preset: $clean", "প্রিসেট সেভ হয়েছে: $clean"), Toast.LENGTH_SHORT).show()
     }
 
     private fun deleteCustomBotPreset(presetId: String) {
@@ -2944,7 +3042,6 @@ class WebChessActivity : ComponentActivity() {
             botOpeningBookEnabled = d.botOpeningBookEnabled,
             botHumanTimeManagement = d.botHumanTimeManagement,
             maiaHumanLookahead = d.maiaHumanLookahead,
-            maiaProOpponentLock = d.maiaProOpponentLock,
             maiaLookaheadCandidates = d.maiaLookaheadCandidates,
             maiaLookaheadPolicyPct = d.maiaLookaheadPolicyPct,
             maiaValueScoring = d.maiaValueScoring,
@@ -2972,7 +3069,6 @@ class WebChessActivity : ComponentActivity() {
             prefsRepo.setArrowVisibility(
                 blunderShieldEnabled = reset.blunderShieldEnabled,
                 maiaHumanLookahead = reset.maiaHumanLookahead,
-                maiaProOpponentLock = reset.maiaProOpponentLock,
                 maiaLookaheadCandidates = reset.maiaLookaheadCandidates,
                 maiaLookaheadPolicyPct = reset.maiaLookaheadPolicyPct,
                 maiaValueScoring = reset.maiaValueScoring
@@ -4435,6 +4531,7 @@ private fun WebStudioHudOverlay(
     onToggleBotHumanEnhance: () -> Unit,
     onToggleBotInstantAnim: () -> Unit,
     onToggleBotOpeningBook: () -> Unit,
+    onToggleBotOpeningVariety: () -> Unit,
     onToggleBotHumanTimeManagement: () -> Unit,
     onApplyBotPreset: (String) -> Unit,
     onSaveCustomBotPreset: (String) -> Unit,
@@ -4477,6 +4574,7 @@ private fun WebStudioHudOverlay(
         isDimmed = false
     }
 
+    CompositionLocalProvider(LocalAppBn provides state.uiLanguageBn) {
     Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlaySize = it }) {
         // v20.3: Double-Width Jetpack Compose Glass Eval Bar anchored 1:1 to chessboard left edge
         val boardW = state.boardRightPx - state.boardLeftPx
@@ -4698,6 +4796,7 @@ private fun WebStudioHudOverlay(
                 onToggleBotHumanEnhance = onToggleBotHumanEnhance,
                 onToggleBotInstantAnim = onToggleBotInstantAnim,
                 onToggleBotOpeningBook = onToggleBotOpeningBook,
+                onToggleBotOpeningVariety = onToggleBotOpeningVariety,
                 onToggleBotHumanTimeManagement = onToggleBotHumanTimeManagement,
                 onApplyBotPreset = onApplyBotPreset,
                 onSaveCustomBotPreset = onSaveCustomBotPreset,
@@ -4718,6 +4817,7 @@ private fun WebStudioHudOverlay(
                 openingName = state.openingName,
                 theme = state.neonTheme,
                 isFlipped = state.isFlipped,
+                uiLanguageBn = state.uiLanguageBn,
                 onCopyPgn = onCopyPgn,
                 onJumpToPly = onJumpToPly,
                 onClose = onCloseReview
@@ -4733,8 +4833,10 @@ private fun WebStudioHudOverlay(
         ) {
             ChangelogModal(
                 theme = state.neonTheme,
+                uiLanguageBn = state.uiLanguageBn,
                 onClose = onCloseChangelog
             )
+        }
         }
         }
     }
@@ -4899,6 +5001,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
     private var prefs = OverlayPreferences()
     private var showMultiPv = true
     var isTimeScramble = false
+    var uiLanguageBn: Boolean = false
     private var liveBadge: LiveMoveBadge? = null
     private var hangingPieces: List<HangingPieceInfo> = emptyList()
     private var dangerPieces: List<HangingPieceInfo> = emptyList()
@@ -5008,6 +5111,15 @@ private class WebBoardArrowView(context: Context) : View(context) {
     private val headPath = Path()
     private val evalRect = RectF()
     private val squareRect = RectF()
+    private val markerPath = Path()
+    private val markerSolidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val markerSoftStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val placedTagRects = ArrayList<RectF>(8)
 
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -5475,12 +5587,12 @@ private class WebBoardArrowView(context: Context) : View(context) {
                     val ratingTag = when {
                         originalRank == 0 -> "${rec.elo ?: prefs.maiaElo1}"
                         originalRank == 1 && rec.elo != null -> "${rec.elo}"
-                        else -> "Alt"
+                        else -> if (uiLanguageBn) "বিকল্প" else "Alt"
                     }
                     val tagBody = when {
-                        isUnsafeMaia -> "⛔ Don't Play"
-                        rec.mateIn == 1 -> "★ Mate 1"
-                        isPromotedSafe && hasAnyBlunder -> "✓ Safe · ${rec.tagText}"
+                        isUnsafeMaia -> if (uiLanguageBn) "✕ খেলবেন না" else "✕ Avoid"
+                        rec.mateIn == 1 -> if (uiLanguageBn) "★ মেট ১" else "★ Mate 1"
+                        isPromotedSafe && hasAnyBlunder -> "${if (uiLanguageBn) "✓ নিরাপদ" else "✓ Safe"} · ${rec.tagText}"
                         originalRank == 0 && analysis.dualEloAgreedOnTop -> "★ $ratingTag"
                         else -> "$ratingTag · ${rec.tagText}"
                     }
@@ -5523,14 +5635,17 @@ private class WebBoardArrowView(context: Context) : View(context) {
         val (row, col) = ChessBoard.squareToVisualRowCol(motif.square, isFlipped)
         val sqLeft = boardRect.left + col * sqW
         val sqTop = boardRect.top + row * sqH
-        val r = (minOf(sqW, sqH) * 0.17f).coerceIn(9f, 17f)
-        val cx = sqLeft + r * 0.85f
-        val cy = sqTop + r * 0.85f
-        moveBadgeFillPaint.color = Color.parseColor("#F59E0B")
+        val r = (minOf(sqW, sqH) * 0.15f).coerceIn(9f, 15f)
+        val badgeRect = reserveSquareBadgeRect(sqLeft, sqTop, sqW, sqH, r * 2f, r * 2f, preferBottom = true)
+        val cx = badgeRect.centerX()
+        val cy = badgeRect.centerY()
+        moveBadgeFillPaint.color = Color.argb(240, 245, 158, 11)
         canvas.drawCircle(cx, cy, r, moveBadgeFillPaint)
+        moveBadgeRingPaint.strokeWidth = (minOf(sqW, sqH) * 0.02f).coerceIn(1.2f, 2.2f)
         canvas.drawCircle(cx, cy, r, moveBadgeRingPaint)
-        moveBadgeSymbolPaint.textSize = r * 1.15f
-        canvas.drawText(motif.type.symbol, cx, cy + moveBadgeSymbolPaint.textSize * 0.36f, moveBadgeSymbolPaint)
+        moveBadgeSymbolPaint.color = Color.WHITE
+        moveBadgeSymbolPaint.textSize = r * 1.1f
+        canvas.drawText(if (motif.type == TacticalMotifType.FORK) "F" else "P", cx, cy - (moveBadgeSymbolPaint.fontMetrics.ascent + moveBadgeSymbolPaint.fontMetrics.descent) / 2f, moveBadgeSymbolPaint)
     }
 
 
@@ -5873,7 +5988,11 @@ private class WebBoardArrowView(context: Context) : View(context) {
                         sqSize * 0.12f, sqSize * 0.12f, kingBadgeBorderPaint
                     )
                 }
-                val label = if (isDanger) "🔥 Risk" else "⚠ Open"
+                val label = if (isDanger) {
+                    if (uiLanguageBn) "ঝুঁকি" else "Risk"
+                } else {
+                    if (uiLanguageBn) "খোলা" else "Open"
+                }
                 kingBadgeTextPaint.textSize = (sqSize * 0.21f).coerceIn(14f, 24f)
                 val tw = kingBadgeTextPaint.measureText(label)
                 val pillW = tw + 16f
@@ -5910,65 +6029,107 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
     private fun drawPassedPawnHighlights(canvas: Canvas, sqW: Float, sqH: Float) {
         val sqSize = minOf(sqW, sqH)
-        passedPawnBorderPaint.strokeWidth = (sqSize * 0.045f).coerceIn(2f, 4f)
-        passedPawnChevronPaint.textSize = (sqSize * 0.22f).coerceIn(10f, 16f)
+        passedPawnBorderPaint.strokeWidth = (sqSize * 0.028f).coerceIn(1.6f, 3.4f)
         for (pp in passedPawns) {
             val (row, col) = ChessBoard.squareToVisualRowCol(pp.square, isFlipped)
             val left = boardRect.left + col * sqW
             val top = boardRect.top + row * sqH
             val accent = if (pp.isWhite) Color.parseColor("#34D399") else Color.parseColor("#38BDF8")
-            passedPawnFillPaint.color = Color.argb(38, Color.red(accent), Color.green(accent), Color.blue(accent))
-            passedPawnBorderPaint.color = Color.argb(175, Color.red(accent), Color.green(accent), Color.blue(accent))
-            val pad = sqSize * 0.08f
+            passedPawnFillPaint.color = Color.argb(24, Color.red(accent), Color.green(accent), Color.blue(accent))
+            passedPawnBorderPaint.color = Color.argb(168, Color.red(accent), Color.green(accent), Color.blue(accent))
+            val pad = sqSize * 0.075f
             squareRect.set(left + pad, top + pad, left + sqW - pad, top + sqH - pad)
-            canvas.drawRoundRect(squareRect, sqSize * 0.16f, sqSize * 0.16f, passedPawnFillPaint)
-            canvas.drawRoundRect(squareRect, sqSize * 0.16f, sqSize * 0.16f, passedPawnBorderPaint)
+            val cornerR = sqSize * 0.16f
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, passedPawnFillPaint)
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, passedPawnBorderPaint)
 
-            // Crisp promotion-direction chevron in top-right corner
+            // Vector-drawn promotion direction chevron inside a frosted corner chip (collision-free).
             val movingUp = (pp.isWhite && !isFlipped) || (!pp.isWhite && isFlipped)
-            passedPawnChevronPaint.color = accent
-            canvas.drawText(
-                if (movingUp) "▲" else "▼",
-                left + sqW * 0.80f,
-                top + sqH * 0.28f,
-                passedPawnChevronPaint
-            )
+            val chipW = (sqSize * 0.30f).coerceIn(16f, 30f)
+            val chipH = (sqSize * 0.27f).coerceIn(15f, 28f)
+            val chipRect = reserveSquareBadgeRect(left, top, sqW, sqH, chipW, chipH, preferBottom = !movingUp)
+            badgeBgPaint.color = Color.argb(225, 12, 22, 38)
+            canvas.drawRoundRect(chipRect, chipH / 2f, chipH / 2f, badgeBgPaint)
+            badgeBorderPaint.color = Color.argb(210, Color.red(accent), Color.green(accent), Color.blue(accent))
+            badgeBorderPaint.strokeWidth = (sqSize * 0.016f).coerceIn(1.1f, 1.8f)
+            canvas.drawRoundRect(chipRect, chipH / 2f, chipH / 2f, badgeBorderPaint)
+
+            val cx = chipRect.centerX()
+            val cy = chipRect.centerY()
+            val aw = chipW * 0.27f
+            val ah = chipH * 0.24f
+            markerSolidPaint.color = accent
+            markerPath.reset()
+            if (movingUp) {
+                markerPath.moveTo(cx, cy - ah * 1.25f)
+                markerPath.lineTo(cx + aw, cy + ah * 0.15f)
+                markerPath.lineTo(cx + aw * 0.42f, cy + ah * 0.15f)
+                markerPath.lineTo(cx + aw * 0.42f, cy + ah * 1.2f)
+                markerPath.lineTo(cx - aw * 0.42f, cy + ah * 1.2f)
+                markerPath.lineTo(cx - aw * 0.42f, cy + ah * 0.15f)
+                markerPath.lineTo(cx - aw, cy + ah * 0.15f)
+            } else {
+                markerPath.moveTo(cx, cy + ah * 1.25f)
+                markerPath.lineTo(cx + aw, cy - ah * 0.15f)
+                markerPath.lineTo(cx + aw * 0.42f, cy - ah * 0.15f)
+                markerPath.lineTo(cx + aw * 0.42f, cy - ah * 1.2f)
+                markerPath.lineTo(cx - aw * 0.42f, cy - ah * 1.2f)
+                markerPath.lineTo(cx - aw * 0.42f, cy - ah * 0.15f)
+                markerPath.lineTo(cx - aw, cy - ah * 0.15f)
+            }
+            markerPath.close()
+            canvas.drawPath(markerPath, markerSolidPaint)
         }
     }
 
     private fun drawHangingHighlights(canvas: Canvas, sqW: Float, sqH: Float) {
         val sqSize = minOf(sqW, sqH)
-        hangingBorderPaint.color = Color.argb(230, 245, 158, 11)
-        hangingBorderPaint.strokeWidth = (sqSize * 0.065f).coerceIn(3.5f, 7f)
-        hangingFillPaint.color = Color.argb(38, 245, 158, 11)
+        hangingBorderPaint.color = Color.argb(218, 245, 158, 11)
+        hangingBorderPaint.strokeWidth = (sqSize * 0.032f).coerceIn(1.8f, 4f)
+        hangingFillPaint.color = Color.argb(26, 245, 158, 11)
         for (item in hangingPieces) {
             val (row, col) = ChessBoard.squareToVisualRowCol(Square(item.squareIdx), isFlipped)
-            val cx = boardRect.left + (col + 0.5f) * sqW
-            val cy = boardRect.top + (row + 0.5f) * sqH
-            val radius = sqSize * 0.43f
-            canvas.drawCircle(cx, cy, radius, hangingFillPaint)
-            canvas.drawCircle(cx, cy, radius, hangingBorderPaint)
+            val left = boardRect.left + col * sqW
+            val top = boardRect.top + row * sqH
+            val pad = sqSize * 0.075f
+            val sqLeft = left + pad
+            val sqTop = top + pad
+            val sqRight = left + sqW - pad
+            val sqBottom = top + sqH - pad
+            val cornerR = sqSize * 0.17f
+            squareRect.set(sqLeft, sqTop, sqRight, sqBottom)
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, hangingFillPaint)
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, hangingBorderPaint)
 
-            // Material gain pill (+3, +5, +9) at top-left of free opponent piece
+            // Compact frosted material-gain pill placed without covering other badges or pieces.
             val gainLabel = "+${item.netGainPawns}"
-            val badgeR = (sqSize * 0.165f).coerceIn(9f, 16f)
-            val bx = boardRect.left + col * sqW + badgeR * 0.95f
-            val by = boardRect.top + row * sqH + badgeR * 0.95f
-            moveBadgeFillPaint.color = Color.parseColor("#D97706")
-            canvas.drawCircle(bx, by, badgeR, moveBadgeFillPaint)
-            canvas.drawCircle(bx, by, badgeR, moveBadgeRingPaint)
-            moveBadgeSymbolPaint.textSize = badgeR * 1.05f
-            canvas.drawText(gainLabel, bx, by + moveBadgeSymbolPaint.textSize * 0.35f, moveBadgeSymbolPaint)
+            val textSize = (sqSize * 0.20f).coerceIn(13f, 21f)
+            moveBadgeSymbolPaint.textSize = textSize
+            val pillH = (sqSize * 0.27f).coerceIn(19f, 28f)
+            val pillW = moveBadgeSymbolPaint.measureText(gainLabel) + pillH * 0.68f
+            val rect = reserveSquareBadgeRect(left, top, sqW, sqH, pillW, pillH, preferBottom = false)
+            val prevBg = badgeBgPaint.color
+            badgeBgPaint.color = Color.argb(238, 120, 53, 15)
+            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBgPaint)
+            badgeBgPaint.color = prevBg
+            badgeBorderPaint.color = Color.parseColor("#FBBF24")
+            badgeBorderPaint.strokeWidth = (sqSize * 0.016f).coerceIn(1.2f, 1.8f)
+            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBorderPaint)
+            moveBadgeSymbolPaint.color = Color.WHITE
+            val fm = moveBadgeSymbolPaint.fontMetrics
+            canvas.drawText(gainLabel, rect.centerX(), rect.centerY() - (fm.ascent + fm.descent) / 2f, moveBadgeSymbolPaint)
         }
     }
 
     private fun drawDangerSquarePulses(canvas: Canvas, sqW: Float, sqH: Float) {
         val sqSize = minOf(sqW, sqH)
-        val pad = (sqSize * 0.06f).coerceIn(3.5f, 7f)
-        val arm = sqSize * 0.25f
-        dangerFillPaint.alpha = (30 + 38 * dangerPulsePhase).toInt().coerceIn(22, 75)
-        dangerBorderPaint.alpha = (165 + 90 * dangerPulsePhase).toInt().coerceIn(150, 255)
-        dangerBorderPaint.strokeWidth = (sqSize * 0.075f).coerceIn(4.5f, 8.5f)
+        val pad = (sqSize * 0.065f).coerceIn(3f, 6f)
+        val arm = sqSize * 0.21f
+        dangerFillPaint.alpha = (20 + 26 * dangerPulsePhase).toInt().coerceIn(16, 52)
+        dangerBorderPaint.alpha = (165 + 85 * dangerPulsePhase).toInt().coerceIn(150, 250)
+        dangerBorderPaint.strokeWidth = (sqSize * 0.048f).coerceIn(3f, 6f)
+        dangerBorderPaint.strokeCap = Paint.Cap.ROUND
+        dangerBorderPaint.strokeJoin = Paint.Join.ROUND
         for (item in dangerPieces) {
             val (row, col) = ChessBoard.squareToVisualRowCol(Square(item.squareIdx), isFlipped)
             val l = boardRect.left + col * sqW + pad
@@ -5976,9 +6137,9 @@ private class WebBoardArrowView(context: Context) : View(context) {
             val r = boardRect.left + (col + 1) * sqW - pad
             val b = boardRect.top + (row + 1) * sqH - pad
             squareRect.set(l, t, r, b)
-            canvas.drawRoundRect(squareRect, 10f, 10f, dangerFillPaint)
+            canvas.drawRoundRect(squareRect, sqSize * 0.15f, sqSize * 0.15f, dangerFillPaint)
 
-            // Crisp pulsing crimson corner brackets so the endangered piece stays 100% visible
+            // Sleek rounded crimson corner brackets keep the piece completely unobstructed.
             canvas.drawLine(l, t, l + arm, t, dangerBorderPaint)
             canvas.drawLine(l, t, l, t + arm, dangerBorderPaint)
             canvas.drawLine(r, t, r - arm, t, dangerBorderPaint)
@@ -5988,14 +6149,59 @@ private class WebBoardArrowView(context: Context) : View(context) {
             canvas.drawLine(r, b, r - arm, b, dangerBorderPaint)
             canvas.drawLine(r, b, r, b - arm, dangerBorderPaint)
 
-            val badgeR = (sqSize * 0.145f).coerceIn(8f, 14f)
-            val bx = l + badgeR * 0.72f
-            val by = t + badgeR * 0.72f
-            moveBadgeFillPaint.color = Color.parseColor("#DC2626")
+            // Compact glass-ring alert dot placed via collision-free corners.
+            val badgeR = (sqSize * 0.135f).coerceIn(9f, 14f)
+            val dotRect = reserveSquareBadgeRect(
+                boardRect.left + col * sqW, boardRect.top + row * sqH, sqW, sqH,
+                badgeR * 2f, badgeR * 2f, preferBottom = false
+            )
+            val bx = dotRect.centerX()
+            val by = dotRect.centerY()
+            moveBadgeFillPaint.color = Color.argb(242, 220, 38, 38)
             canvas.drawCircle(bx, by, badgeR, moveBadgeFillPaint)
-            moveBadgeSymbolPaint.textSize = badgeR * 1.15f
-            canvas.drawText("!", bx, by + moveBadgeSymbolPaint.textSize * 0.36f, moveBadgeSymbolPaint)
+            moveBadgeRingPaint.strokeWidth = (sqSize * 0.018f).coerceIn(1.2f, 2f)
+            canvas.drawCircle(bx, by, badgeR, moveBadgeRingPaint)
+            moveBadgeSymbolPaint.color = Color.WHITE
+            moveBadgeSymbolPaint.textSize = badgeR * 1.2f
+            val fm = moveBadgeSymbolPaint.fontMetrics
+            canvas.drawText("!", bx, by - (fm.ascent + fm.descent) / 2f, moveBadgeSymbolPaint)
         }
+    }
+
+    private fun reserveSquareBadgeRect(
+        sqLeft: Float,
+        sqTop: Float,
+        sqW: Float,
+        sqH: Float,
+        pillW: Float,
+        pillH: Float,
+        preferBottom: Boolean
+    ): RectF {
+        val pad = (minOf(sqW, sqH) * 0.045f).coerceIn(2f, 5f)
+        val topLeft = floatArrayOf(sqLeft + pad, sqTop + pad)
+        val topRight = floatArrayOf(sqLeft + sqW - pillW - pad, sqTop + pad)
+        val botLeft = floatArrayOf(sqLeft + pad, sqTop + sqH - pillH - pad)
+        val botRight = floatArrayOf(sqLeft + sqW - pillW - pad, sqTop + sqH - pillH - pad)
+        val corners = if (preferBottom) arrayOf(botLeft, botRight, topLeft, topRight)
+        else arrayOf(topLeft, topRight, botLeft, botRight)
+
+        val minL = boardRect.left + 2f
+        val maxL = (boardRect.right - pillW - 2f).coerceAtLeast(minL)
+        val minT = boardRect.top + 2f
+        val maxT = (boardRect.bottom - pillH - 2f).coerceAtLeast(minT)
+        var fallback = RectF()
+        for (i in corners.indices) {
+            val l = corners[i][0].coerceIn(minL, maxL)
+            val t = corners[i][1].coerceIn(minT, maxT)
+            val r = RectF(l, t, l + pillW, t + pillH)
+            if (i == 0) fallback = r
+            if (placedTagRects.none { RectF.intersects(it, r) }) {
+                placedTagRects.add(RectF(r))
+                return r
+            }
+        }
+        placedTagRects.add(RectF(fallback))
+        return fallback
     }
 
     private fun drawBoardAlertPill(canvas: Canvas, text: String, kind: Int, sqSize: Float) {
@@ -6158,7 +6364,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
                     ax,
                     ay - sqSize * 0.28f,
                     sqSize,
-                    "✕ Avoid $uci",
+                    if (uiLanguageBn) "✕ এড়ান $uci" else "✕ Avoid $uci",
                     Color.parseColor("#EF4444"),
                     highlightBorder = true,
                     isDangerFill = true
@@ -6170,7 +6376,11 @@ private class WebBoardArrowView(context: Context) : View(context) {
             val counterMove = Move.fromUci(uci)
             if (counterMove != null) {
                 val (cx, cy) = squareCenter(counterMove.to)
-                val label = if (trap.isDefense) "✓ Counter $uci" else "🎯 Trap $uci"
+                val label = if (trap.isDefense) {
+                    if (uiLanguageBn) "✓ পাল্টা চাল $uci" else "✓ Counter $uci"
+                } else {
+                    if (uiLanguageBn) "★ ফাঁদ $uci" else "★ Trap $uci"
+                }
                 val accent = if (trap.isDefense) Color.parseColor("#22D3EE") else Color.parseColor("#10B981")
                 drawSingleTagPill(
                     canvas,
@@ -6214,6 +6424,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
             highlightBorder -> Color.parseColor("#81B64C")
             else -> dotColor
         }
+        badgeBorderPaint.strokeWidth = (sqSize * 0.018f).coerceIn(1.4f, 2.4f)
         canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBorderPaint)
         badgeTextPaint.color = Color.WHITE
         canvas.drawText(text, rect.left + padH, cy + badgeTextPaint.textSize * 0.34f, badgeTextPaint)
@@ -6268,7 +6479,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
             dashed = false, solidBlack = true, opaque = true, registerForTap = false
         )
 
-        val text = "PREMOVE ${move.toUci()}"
+        val text = "${if (uiLanguageBn) "প্রিমুভ" else "PREMOVE"} ${move.toUci()}"
         badgeTextPaint.textSize = (sqSize * 0.21f).coerceIn(15f, 26f)
         val tw = badgeTextPaint.measureText(text)
         val padH = sqSize * 0.12f

@@ -120,16 +120,18 @@ object OpeningBook {
         legalMoves: List<Move>,
         humanVariation: Boolean,
         random: kotlin.random.Random = kotlin.random.Random.Default,
-        maxPlies: Int = 12
+        maxPlies: Int = 12,
+        avoidUcis: Set<String> = emptySet()
     ): BookChoice? {
         if (uciMoves.size >= maxPlies) return null
         if (!historyMatchesBoard(uciMoves, board)) return null
         val prefix = uciMoves.joinToString(" ")
         val options = weightedNextMoves[prefix] ?: return null
         val legalByUci = legalMoves.associateBy { it.toUci() }
-        val pool = options.mapNotNull { option ->
+        val fullPool = options.mapNotNull { option ->
             legalByUci[option.uci]?.let { move -> Triple(move, option.weight, option.name) }
         }
+        val pool = fullPool.filter { it.first.toUci() !in avoidUcis }.ifEmpty { fullPool }
         if (pool.isEmpty()) return null
         val chosen = if (!humanVariation || pool.size == 1) {
             pool.maxByOrNull { it.second }!!

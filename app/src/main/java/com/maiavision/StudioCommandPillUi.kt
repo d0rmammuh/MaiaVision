@@ -301,7 +301,7 @@ internal fun MaiaCommandPillV2(
                                 ) {
                                     Box(Modifier.size(5.dp).clip(CircleShape).background(engineStatusColor))
                                     Text(
-                                        text = "$gameModeLabel · $engineStatusText",
+                                        text = "${AppStrings.t(LocalAppBn.current, gameModeLabel)} · ${AppStrings.t(LocalAppBn.current, engineStatusText)}",
                                         color = engineStatusColor,
                                         fontSize = 10.sp,
                                         lineHeight = 13.sp,
@@ -359,7 +359,7 @@ internal fun MaiaCommandPillV2(
                             Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color(0xFF67E8F9), modifier = Modifier.size(12.dp))
                         }
                         Text(
-                            text = activeOnnxFileName,
+                            text = AppStrings.t(LocalAppBn.current, activeOnnxFileName),
                             color = Color(0xFFE6EDF7),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -637,7 +637,7 @@ internal fun BotQuickBar(
                 }
 
                 Text(
-                    text = detail,
+                    text = AppStrings.t(uiLanguageBn, detail),
                     color = Color(0xFFAFC0D8),
                     fontSize = 11.5.sp,
                     lineHeight = 15.sp,
@@ -651,7 +651,7 @@ internal fun BotQuickBar(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = configLabel,
+                        text = AppStrings.localizeConfig(uiLanguageBn, configLabel),
                         color = MvColors.TextSecondary,
                         fontSize = 10.5.sp,
                         maxLines = 1,
@@ -717,7 +717,7 @@ private fun CompactMetricCell(
         verticalArrangement = Arrangement.Center
     ) {
         Text(value, color = valueColor, fontSize = 12.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-        Text(label, color = MvColors.TextSecondary, fontSize = 9.5.sp, lineHeight = 11.sp, maxLines = 1)
+        Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextSecondary, fontSize = 9.5.sp, lineHeight = 11.sp, maxLines = 1)
     }
 }
 
@@ -757,7 +757,7 @@ private fun CommandActionPill(
             )
         }
         Text(
-            text = label,
+            text = AppStrings.t(LocalAppBn.current, label),
             color = if (active) Color.White else Color(0xFFD6E0EE),
             fontSize = 10.5.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
@@ -1238,7 +1238,7 @@ internal fun VerticalProMoveCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF67E8F9), modifier = Modifier.size(11.dp))
                     Text(
-                        text = "Maia Candidates",
+                        text = AppStrings.t(LocalAppBn.current, "Maia Candidates"),
                         color = Color(0xFFCBD5E1),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1246,7 +1246,7 @@ internal fun VerticalProMoveCard(
                     )
                 }
                 Text(
-                    text = "Top ${visibleRows.size}",
+                    text = AppStrings.t(LocalAppBn.current, "Top ${visibleRows.size}"),
                     color = MvColors.TextMuted,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Medium,
@@ -1323,7 +1323,7 @@ internal fun VerticalProMoveCard(
 
                     if (row.isBlunder) {
                         Text(
-                            text = row.blunderReason ?: "Tactical risk",
+                            text = AppStrings.t(LocalAppBn.current, row.blunderReason ?: "Tactical risk"),
                             color = Color(0xFFFDA4AF),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
@@ -1362,7 +1362,7 @@ internal fun VerticalProMoveCard(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(11.dp))
-                                Text("Avoid", color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(AppStrings.t(LocalAppBn.current, "Avoid"), color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         } else {
                             Row(
@@ -1389,7 +1389,7 @@ internal fun VerticalProMoveCard(
                                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(10.dp))
-                                            Text("Safe", color = Color(0xFF34D399), fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            Text(AppStrings.t(LocalAppBn.current, "Safe"), color = Color(0xFF34D399), fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                         }
                                     }
                                     row.isTopChoice || row.isConsensus -> {

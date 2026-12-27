@@ -11,7 +11,11 @@ import com.maiavision.engine.AnalysisResult
 import kotlin.math.exp
 import kotlin.random.Random
 
-/** Maia-only bot move selector. Never invents a non-Maia fallback move. */
+/**
+ * Maia-only bot move selector. Never invents a non-Maia fallback move.
+ * When Human Lookahead has produced combined scores, that ordering is authoritative and is NOT
+ * overwritten by a second hardcoded policy/value re-score here.
+ */
 internal object BotMoveSelector {
     fun isBotTurn(board: ChessBoard, mode: BotPlayMode, playerIsWhite: Boolean): Boolean {
         return when (mode) {
@@ -33,7 +37,8 @@ internal object BotMoveSelector {
         blunderGuard: Boolean,
         humanVariation: Boolean,
         random: Random = Random.Default,
-        humanEnhance: Boolean = true
+        humanEnhance: Boolean = true,
+        varietyPenaltyByUci: Map<String, Float> = emptyMap()
     ): Move? {
         val legalMoves = MoveGenerator.generateLegalMoves(board)
         if (legalMoves.isEmpty()) return null
@@ -44,7 +49,7 @@ internal object BotMoveSelector {
                 ?: legalMoves.firstOrNull { it.from == candidate.from && it.to == candidate.to }
         }
 
-        // Maia candidates only. If Maia has not emitted a candidate yet, return null and let caller wait.
+        // Preserve authoritative maiaTopMoves order first, then fill from maia1/maia2.
         val pool = buildList {
             analysis.maiaTopMoves.forEach { add(it) }
             analysis.maia1?.let { add(it) }
@@ -56,24 +61,30 @@ internal object BotMoveSelector {
 
         if (pool.isEmpty()) return null
 
-        val maxPol = pool.maxOf { (it.probability ?: 0.01f).coerceAtLeast(0.01f) }.coerceAtLeast(0.01f)
-        val policyWeight = when {
+        val maxPol = pool.maxOf { (it.probability ?: 0.01f).coerceAtLeast(0.005f) }.coerceAtLeast(0.005f)
+        val hasLookahead = humanEnhance && analysis.maiaLookaheadScores.isNotEmpty()
+        val fallbackPolicyWeight = when {
             !humanEnhance -> 1.0f
             style == BotEngineStyle.MAIA_HUMAN -> 0.68f
             style == BotEngineStyle.MAIA_VALUE -> 0.30f
             else -> 0.50f
         }
-        val valueWeight = 1f - policyWeight
+        val bestLookahead = analysis.maiaLookaheadScores.values.maxOrNull() ?: 0.75f
 
         val scored = pool.mapIndexed { idx, rec ->
-            val polNorm = ((rec.probability ?: 0.01f).coerceAtLeast(0.01f) / maxPol).coerceIn(0f, 1f)
+            val polNorm = ((rec.probability ?: 0.01f).coerceAtLeast(0.005f) / maxPol).coerceIn(0f, 1f)
             val vWin = analysis.maiaMoveWinProbs[rec.move]
-            val score = if (humanEnhance && vWin != null) {
-                policyWeight * polNorm + valueWeight * vWin.coerceIn(0f, 1f)
-            } else {
-                polNorm
+            val baseScore = when {
+                hasLookahead -> analysis.maiaLookaheadScores[rec.move] ?: (bestLookahead - 0.10f)
+                humanEnhance && vWin != null -> {
+                    val valueWeight = 1f - fallbackPolicyWeight
+                    val valSignal = (0.5f + (vWin.coerceIn(0f, 1f) - 0.5f) * 3.0f).coerceIn(0f, 1f)
+                    fallbackPolicyWeight * polNorm + valueWeight * valSignal
+                }
+                else -> polNorm
             }
-            // Tiny deterministic tie-break preserves lookahead ordering on exact score ties.
+            val score = (baseScore - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
+            // Deterministic tie-break keeps stable lookahead order on exact ties.
             (score - idx * 0.00001f) to rec.move
         }.sortedByDescending { it.first }
 
@@ -108,7 +119,7 @@ internal object BotMoveSelector {
         }
 
         val guardPool = if (blunderGuard) {
-            val safe = scored.filter { (score, mv) ->
+            val safe = scored.filter { (_, mv) ->
                 mv !in analysis.blunderMoves && !isHardUnsafe(mv)
             }
             if (safe.isNotEmpty()) safe else scored
@@ -119,12 +130,14 @@ internal object BotMoveSelector {
         val pickPool = guardPool.take(3)
         if (!humanVariation || pickPool.size == 1) return pickPool.first().second
 
-        // Softmax-like closeness weights keep variation within plausible Maia moves.
+        // Human-like plausibility softmax: top intuition dominates, close seconds/thirds occur naturally.
         val bestScore = pickPool.first().first
+        val temp = if (hasLookahead) 0.075 else 0.09
         val weights = pickPool.mapIndexed { idx, (score, _) ->
-            val prior = (pool.firstOrNull { it.move == pickPool[idx].second }?.probability ?: 0.1f)
-                .coerceAtLeast(0.03f)
-            (exp(((score - bestScore) * 10.0)).toFloat() * prior).coerceAtLeast(0.001f)
+            val priorProb = pool.firstOrNull { it.move == pickPool[idx].second }?.probability ?: 0.1f
+            val priorRatio = (priorProb / maxPol).coerceIn(0.15f, 1f)
+            val prior = (0.35f + 0.65f * priorRatio)
+            (exp(((score - bestScore) / temp).coerceIn(-6.0, 0.0)).toFloat() * prior).coerceAtLeast(0.001f)
         }
         val total = weights.sum().coerceAtLeast(0.0001f)
         var ticket = random.nextFloat() * total

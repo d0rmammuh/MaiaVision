@@ -115,6 +115,12 @@ internal class BotGameSession {
     }
 
     @Synchronized
+    fun remainingCooldownMs(fen: String, nowMs: Long, cooldownMs: Long): Long {
+        if (lastMoveDispatchFen != fen) return 0L
+        return (cooldownMs - (nowMs - lastMoveDispatchAtMs)).coerceAtLeast(0L)
+    }
+
+    @Synchronized
     fun recordDispatch(fen: String, nowMs: Long, botMoveUci: String?) {
         lastMoveDispatchFen = fen
         lastMoveDispatchAtMs = nowMs

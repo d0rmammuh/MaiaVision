@@ -170,6 +170,7 @@ internal fun GameReviewModal(
     openingName: String,
     theme: StudioNeonTheme,
     isFlipped: Boolean,
+    uiLanguageBn: Boolean = false,
     onCopyPgn: () -> Unit,
     onJumpToPly: (Int) -> Unit,
     onClose: () -> Unit
@@ -282,7 +283,7 @@ internal fun GameReviewModal(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Game Review",
+                                    text = AppStrings.t(LocalAppBn.current, "Game Review"),
                                     color = Color.White,
                                     fontSize = 19.sp,
                                     fontWeight = FontWeight.ExtraBold
@@ -293,7 +294,7 @@ internal fun GameReviewModal(
                                     border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.55f))
                                 ) {
                                     Text(
-                                        text = "${summary.moveCount} moves",
+                                        text = AppStrings.t(LocalAppBn.current, "${summary.moveCount} moves"),
                                         color = Color(0xFFBAE6FD),
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -371,7 +372,7 @@ internal fun GameReviewModal(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = label,
+                                    text = AppStrings.t(LocalAppBn.current, label),
                                     color = if (selected) Color.White else Color(0xFF94A3B8),
                                     fontSize = 11.5.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
@@ -465,7 +466,7 @@ internal fun GameReviewModal(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             SideAccuracyGlassCard(
-                                                label = "WHITE",
+                                                label = AppStrings.t(LocalAppBn.current, "WHITE"),
                                                 knightGlyph = "♘",
                                                 glyphOnLeft = true,
                                                 accuracyPct = summary.whiteAccuracyPct,
@@ -476,7 +477,7 @@ internal fun GameReviewModal(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             SideAccuracyGlassCard(
-                                                label = "BLACK",
+                                                label = AppStrings.t(LocalAppBn.current, "BLACK"),
                                                 knightGlyph = "♞",
                                                 glyphOnLeft = false,
                                                 accuracyPct = summary.blackAccuracyPct,
@@ -555,14 +556,14 @@ internal fun GameReviewModal(
                                                                 modifier = Modifier.size(16.dp)
                                                             )
                                                             Text(
-                                                                text = "Key Moments",
+                                                                text = AppStrings.t(LocalAppBn.current, "Key Moments"),
                                                                 color = Color.White,
                                                                 fontSize = 12.5.sp,
                                                                 fontWeight = FontWeight.Bold
                                                             )
                                                         }
                                                         Text(
-                                                            text = "View All →",
+                                                            text = AppStrings.t(LocalAppBn.current, "View All →"),
                                                             color = theme.primary,
                                                             fontSize = 11.5.sp,
                                                             fontWeight = FontWeight.SemiBold,
@@ -614,7 +615,7 @@ internal fun GameReviewModal(
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Text(
-                                                        text = "No critical Blunders, Mistakes, Misses, or Brilliant moves yet!",
+                                                        text = AppStrings.t(LocalAppBn.current, "No critical Blunders, Mistakes, Misses, or Brilliant moves yet!"),
                                                         color = Color(0xFF94A3B8),
                                                         fontSize = 12.sp
                                                     )
@@ -694,7 +695,7 @@ internal fun GameReviewModal(
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Text(
-                                    text = "Copy Full PGN (${summary.moveCount} moves)",
+                                    text = AppStrings.t(LocalAppBn.current, "Copy Full PGN (${summary.moveCount} moves)"),
                                     color = Color.White,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
@@ -749,7 +750,7 @@ private fun InteractiveEvalGraphCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Play 2+ moves to render Advantage Graph",
+                        text = AppStrings.t(LocalAppBn.current, "Play 2+ moves to render Advantage Graph"),
                         color = Color(0xFF94A3B8),
                         fontSize = 11.5.sp
                     )
@@ -770,9 +771,9 @@ private fun InteractiveEvalGraphCard(
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.End
                     ) {
-                        Text("+1", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
-                        Text("0", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
-                        Text("-1", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                        Text(AppStrings.t(LocalAppBn.current, "+1"), color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                        Text(AppStrings.t(LocalAppBn.current, "0"), color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                        Text(AppStrings.t(LocalAppBn.current, "-1"), color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
                     }
                     Spacer(Modifier.width(6.dp))
 
@@ -893,7 +894,7 @@ private fun InteractiveEvalGraphCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = label,
+                            text = AppStrings.t(LocalAppBn.current, label),
                             color = Color(0xFFE2E8F0),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -903,7 +904,7 @@ private fun InteractiveEvalGraphCard(
                         )
                         if (rm != null) {
                             Text(
-                                text = "Inspect ▶",
+                                text = AppStrings.t(LocalAppBn.current, "Inspect ▶"),
                                 color = theme.primary,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -944,7 +945,7 @@ private fun SideAccuracyGlassCard(
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Text(
-                text = label,
+                text = AppStrings.t(LocalAppBn.current, label),
                 color = Color(0xFFCBD5E1),
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -988,7 +989,7 @@ private fun SideAccuracyGlassCard(
                         )
                     }
                     Text(
-                        text = "${accuracyPct}%",
+                        text = AppStrings.t(LocalAppBn.current, "${accuracyPct}%"),
                         color = Color.White,
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -1003,7 +1004,7 @@ private fun SideAccuracyGlassCard(
                 }
             }
             Text(
-                text = "Est. $estElo",
+                text = AppStrings.t(LocalAppBn.current, "Est. $estElo"),
                 color = Color(0xFFCBD5E1),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
@@ -1137,7 +1138,7 @@ private fun MoveQualityBreakdownCard(
                     ) {
                         Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.CenterStart) {
                             Text(
-                                text = "$whiteCount",
+                                text = AppStrings.t(LocalAppBn.current, "$whiteCount"),
                                 color = if (whiteCount > 0) accent else Color(0xFF475569),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -1157,7 +1158,7 @@ private fun MoveQualityBreakdownCard(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = cls.label,
+                                text = AppStrings.t(LocalAppBn.current, cls.label),
                                 color = Color(0xFFE2E8F0),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
@@ -1174,7 +1175,7 @@ private fun MoveQualityBreakdownCard(
                         }
                         Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.CenterEnd) {
                             Text(
-                                text = "$blackCount",
+                                text = AppStrings.t(LocalAppBn.current, "$blackCount"),
                                 color = if (blackCount > 0) accent else Color(0xFF475569),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -1197,7 +1198,7 @@ private fun MoveQualityBreakdownCard(
                         ) {
                             if (filtered.isEmpty()) {
                                 Text(
-                                    text = "Move details recorded for recent moves only.",
+                                    text = AppStrings.t(LocalAppBn.current, "Move details recorded for recent moves only."),
                                     color = Color(0xFF94A3B8),
                                     fontSize = 10.sp,
                                     modifier = Modifier.padding(horizontal = 4.dp)
@@ -1222,14 +1223,14 @@ private fun MoveQualityBreakdownCard(
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text(
-                                                text = "M${rm.moveNumber} ($sideTag) ${rm.playedUci}",
+                                                text = AppStrings.t(LocalAppBn.current, "M${rm.moveNumber} ($sideTag) ${rm.playedUci}"),
                                                 color = Color.White,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             if (!rm.bestUci.isNullOrBlank() && rm.bestUci != rm.playedUci) {
                                                 Text(
-                                                    text = "– Best ${rm.bestUci}",
+                                                    text = AppStrings.t(LocalAppBn.current, "– Best ${rm.bestUci}"),
                                                     color = Color(0xFF34D399),
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
@@ -1290,14 +1291,14 @@ private fun KeyMomentItemRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = "M${km.moveNumber} ($sideTag) ${km.playedUci}",
+                        text = AppStrings.t(LocalAppBn.current, "M${km.moveNumber} ($sideTag) ${km.playedUci}"),
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                     if (!km.bestUci.isNullOrBlank() && km.bestUci != km.playedUci) {
                         Text(
-                            text = "– Best ${km.bestUci}",
+                            text = AppStrings.t(LocalAppBn.current, "– Best ${km.bestUci}"),
                             color = Color(0xFF34D399),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1308,7 +1309,7 @@ private fun KeyMomentItemRow(
                 }
                 if (km.evalBeforeCp != 0 || km.evalAfterCp != 0) {
                     Text(
-                        text = "${km.classification.label} • ${formatCpScore(km.evalBeforeCp)} → ${formatCpScore(km.evalAfterCp)}",
+                        text = AppStrings.t(LocalAppBn.current, "${km.classification.label} • ${formatCpScore(km.evalBeforeCp)} → ${formatCpScore(km.evalAfterCp)}"),
                         color = Color(0xFF94A3B8),
                         fontSize = 10.sp
                     )
@@ -1382,13 +1383,13 @@ private fun MiniBoardReplayCard(
                     )
                     Column {
                         Text(
-                            text = "Move ${move.moveNumber} ($sideTag) • ${move.classification.label}",
+                            text = AppStrings.t(LocalAppBn.current, "Move ${move.moveNumber} ($sideTag) • ${move.classification.label}"),
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Eval: ${formatCpScore(move.evalBeforeCp)} → ${formatCpScore(move.evalAfterCp)}",
+                            text = AppStrings.t(LocalAppBn.current, "Eval: ${formatCpScore(move.evalBeforeCp)} → ${formatCpScore(move.evalAfterCp)}"),
                             color = badgeCol,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1412,7 +1413,7 @@ private fun MiniBoardReplayCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "Played: ${move.playedUci}",
+                        text = AppStrings.t(LocalAppBn.current, "Played: ${move.playedUci}"),
                         color = Color(0xFFFCA5A5),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -1427,7 +1428,7 @@ private fun MiniBoardReplayCard(
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = "Best: ${move.bestUci}",
+                            text = AppStrings.t(LocalAppBn.current, "Best: ${move.bestUci}"),
                             color = Color(0xFF6EE7B7),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -1549,7 +1550,7 @@ private fun MiniBoardReplayCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = if (hasPrev) Color.White else Color(0xFF475569), modifier = Modifier.size(16.dp))
-                        Text("Prev", color = if (hasPrev) Color.White else Color(0xFF475569), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(AppStrings.t(LocalAppBn.current, "Prev"), color = if (hasPrev) Color.White else Color(0xFF475569), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Surface(
@@ -1565,7 +1566,7 @@ private fun MiniBoardReplayCard(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Next", color = if (hasNext) Color.White else Color(0xFF475569), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(AppStrings.t(LocalAppBn.current, "Next"), color = if (hasNext) Color.White else Color(0xFF475569), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = if (hasNext) Color.White else Color(0xFF475569), modifier = Modifier.size(16.dp))
                     }
                 }
@@ -1585,7 +1586,7 @@ private fun MiniBoardReplayCard(
                     ) {
                         Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = theme.primary, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Jump Site", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text(AppStrings.t(LocalAppBn.current, "Jump Site"), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

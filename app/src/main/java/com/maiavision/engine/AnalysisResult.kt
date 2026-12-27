@@ -40,6 +40,10 @@ data class AnalysisResult(
     val maiaMoveWinProbs: Map<Move, Float> = emptyMap(),
     val maiaMoveEvalWhiteCp: Map<Move, Int> = emptyMap(),
     val maiaOpponentReplies: Map<Move, Move> = emptyMap(),
+    // Authoritative Human Lookahead combined score per candidate (single source of truth for bot & UI).
+    val maiaLookaheadScores: Map<Move, Float> = emptyMap(),
+    // 2-ply Maia Value-head expected score after opponent's predicted reply.
+    val maiaLookaheadTwoPly: Map<Move, Float> = emptyMap(),
     val stageOneReady: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis()
 ) {

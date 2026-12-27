@@ -265,6 +265,7 @@ internal fun MaiaInsightBanner(
 @Composable
 internal fun ChangelogModal(
     theme: StudioNeonTheme,
+    uiLanguageBn: Boolean = false,
     onClose: () -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -310,7 +311,7 @@ internal fun ChangelogModal(
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = theme.primary, modifier = Modifier.size(20.dp))
                         Column {
-                            Text("What's New in v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(if (uiLanguageBn) "v${BuildConfig.VERSION_NAME}-এ নতুন কী" else "What's New in v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             Text("Maia Vision • Made by @Dormammuh", color = Color(0xFF94A3B8), fontSize = 10.5.sp)
                         }
                     }
@@ -325,11 +326,12 @@ internal fun ChangelogModal(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    ChangelogEntry("v23.6", initiallyOpen = true, details = "Human Bullet & Full Bangla/English Optimization: Maia Lookahead Controls completely removed — opponent Maia ELO always follows real opponent rating. Human Lookahead and bot selection unified into one authoritative ranking (no third hardcoded re-score pass overriding Policy Intuition); Pass-1 ONNX evaluations reused without duplicate forward passes. Min-max value stretching replaced with natural policy intuition + bounded value sensitivity; endgame slider override removed. Bullet gets true Stage-1 intermediate bot-ready result, smarter continuous clock pacing, natural bell-shaped rhythm, cooldown auto-retry (no position stalls), faster native touch fallback and bounded confirmation recovery. New Opening Variety Memory avoids repeating identical opening lines. Duplicate UI controls removed. Prettier collision-free board markers with vector chevrons, and full live Bengali/English switching across tabs, guides, pills, candidate card, premove and review screens without reloading the board.")
                     ChangelogEntry("v23.5", initiallyOpen = true, details = "Keep Screen On & Smart/Manual Premove: New persistent Keep Screen On modes (Off, While Bot Active default, On Chess Page) prevent Android display timeout during bot play via FLAG_KEEP_SCREEN_ON while still pausing when the app goes to background. Smart Premove uses Maia opponent prediction and Value selection to precompute responses, verifies exact resulting FEN + legal moves and cancels on surprise moves. Manual Premove arms your chosen UCI/SAN or Maia-suggested move through native site touch-drag premove with a dedicated PremoveSession guard so normal auto-play never double-fires. Premove draws a solid BLACK arrow (#000000) with crisp white outline and PREMOVE label on opponent turns, even when My Turn Only is enabled. Added cancel guard and TTL safety tests.")
                     ChangelogEntry("v23.1", details = "Maia-Only Engine & Human Settings Fix: All engine roles now run on Maia Policy + Value — analysis, candidate evaluation, lookahead, threat/continuation line, eval bar and game review. Fixed Human Lookahead live refresh, Policy % balance, Human Enhance cache invalidation, live timer restart on Variation/Timing/Delay changes, fixed Base Delay when Smart Timing is OFF and non-stalling guard fallback. Cleaner Maia-only panels, larger touch targets, always-visible slider notes and taller safe-area bottom sheet.")
                     ChangelogEntry("v23.0", "Stability, Security & Human Bot: Best Move Now waits for complete matching-FEN analysis; exact en-passant/castling FEN reconciliation and main-thread bridge state; BotGameSession state machine; weighted ECO Opening Book fast-path and position-aware human timing; HTTPS-only + SHA-256 model downloads, domain-whitelisted bridge, backup disabled and R8 release builds; compact phone bottom sheet, collapsible groups, Bangla/English toggle and bot-move ring highlight.")
                     ChangelogEntry("v20.5", "Overlap-Free Badges, Instant Blunder Shield & Expandable Guides: Larger tablet-scaled King Safety & Arrow pills that avoid move badges; Mate-in-1 and hanging-piece Don't Play alerts; tap-to-expand guide cards with Best/Avoid tips.")
-                    ChangelogEntry("v20.4", "Maia Human Controls & Pro Opponent Lock: Added Maia Pro Opponent Lock, full manual Maia-3 Human Lookahead controls (ON/OFF, 2–5 Candidates, Policy vs Value balance) and clear explanations under every control.")
+                    ChangelogEntry("v20.4", "Maia Human Controls & Lookahead Controls: Added Maia Lookahead Controls, full manual Maia-3 Human Lookahead controls (ON/OFF, 2–5 Candidates, Policy vs Value balance) and clear explanations under every control.")
                     ChangelogEntry("v20.3", "Clean Board UX & Safe Human Promotion: Auto-promotes the #1 Safe Human move above blunders with bright emerald ✓ Safe badges & blunder-free 3-ply Maia Continuation Line; dashed red ⛔ Don't Play blunder arrows; Double-Width Jetpack Compose Glass Eval Bar (34dp) with larger bold score & Win%; removed cluttered bottom telemetry bar and moved Smart King Safety badges (✓ / ⚠ Open / 🔥 Risk) directly onto the King squares.")
                     ChangelogEntry("v20.2", "Maia Turbo & Root Performance: ONNX XNNPACK ARM64 acceleration, silent model pre-warmup, instant Maia Value-head WDL & Eval Bar updates, Maia 3-ply continuation line, Dual-ELO ponder cache and optional Root Turbo controls.")
                     ChangelogEntry("v20.1", "UI & Arrow Restoration Polish: Pixel-faithful Maia-3 Model Manager redesign (glowing icon tiles, active left cyan-emerald bar, dedicated size pill row with zero text squeezing, sleek neon glass Self-Test button); restored Full Board Arrows & Top-3 Candidate toggles in Display tab; fixed Command Pill Eval (+0.2) clipping; auto-hide Move Card when Side Panel is open for zero overlap.")
@@ -355,7 +357,7 @@ internal fun ChangelogModal(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Text("Got it", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(if (uiLanguageBn) "বুঝেছি" else "Got it", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

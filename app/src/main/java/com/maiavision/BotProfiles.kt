@@ -18,6 +18,7 @@ internal data class BotProfileSpec(
     val humanEnhance: Boolean = true,
     val instantAnim: Boolean = false,
     val openingBook: Boolean = true,
+    val openingVariety: Boolean = true,
     val humanTimeManagement: Boolean = true,
     val isCustom: Boolean = false
 )
@@ -28,7 +29,7 @@ internal object BotProfiles {
             id = "bullet_human",
             title = "Bullet Human",
             engineStyle = BotEngineStyle.MAIA_HUMAN,
-            moveDelayMs = 160,
+            moveDelayMs = 150,
             blunderGuard = true,
             humanVariation = true,
             bulletTurbo = false,
@@ -41,9 +42,9 @@ internal object BotProfiles {
             id = "bullet_turbo",
             title = "Bullet Turbo",
             engineStyle = BotEngineStyle.MAIA_BALANCED,
-            moveDelayMs = 75,
+            moveDelayMs = 90,
             blunderGuard = true,
-            humanVariation = false,
+            humanVariation = true,
             bulletTurbo = true,
             humanEnhance = true,
             instantAnim = true,
@@ -105,6 +106,7 @@ internal object BotProfiles {
                     .put("humanEnhance", p.humanEnhance)
                     .put("instantAnim", p.instantAnim)
                     .put("openingBook", p.openingBook)
+                    .put("openingVariety", p.openingVariety)
                     .put("humanTimeManagement", p.humanTimeManagement)
             )
         }
@@ -131,6 +133,7 @@ internal object BotProfiles {
                         humanEnhance = o.optBoolean("humanEnhance", true),
                         instantAnim = o.optBoolean("instantAnim", false),
                         openingBook = o.optBoolean("openingBook", true),
+                        openingVariety = o.optBoolean("openingVariety", true),
                         humanTimeManagement = o.optBoolean("humanTimeManagement", true),
                         isCustom = true
                     )
