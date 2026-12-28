@@ -73,4 +73,89 @@ class GameReviewAndTrapV238Test {
         assertTrue(AppStrings.t(true, "TURBO") != "TURBO")
         assertTrue(AppStrings.t(true, "Switch engine") != "Switch engine")
     }
+
+    @Test
+    fun outOfBookPauseAndOpeningRhythmApplyInNormalHumanMode() {
+        val board = ChessBoard.fromFen("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2")!!
+        val move = Move.fromUci("b8c6")!!
+        val clearAnalysis = AnalysisResult(
+            fen = board.toFen(),
+            maiaTopMoves = listOf(
+                rec("b8c6", 0.55f),
+                rec("d7d6", 0.25f)
+            )
+        )
+        val outOfBook = BotHumanTiming.compute(
+            baseDelayMs = 800,
+            clockMs = 60_000L,
+            fastBullet = false,
+            humanVariation = true,
+            smartTiming = true,
+            board = board,
+            move = move,
+            analysis = clearAnalysis,
+            legalMoveCount = 20,
+            opponentLastTo = null,
+            random = kotlin.random.Random(42),
+            justLeftOpeningBook = true,
+            plyCount = 8
+        )
+        assertEquals("out-of-book", outOfBook.label)
+        assertTrue("Expected out-of-book pause >= 320ms, got ${outOfBook.delayMs}", outOfBook.delayMs >= 320L)
+
+        val openingRhythm = BotHumanTiming.compute(
+            baseDelayMs = 800,
+            clockMs = 60_000L,
+            fastBullet = false,
+            humanVariation = true,
+            smartTiming = true,
+            board = board,
+            move = move,
+            analysis = clearAnalysis,
+            legalMoveCount = 20,
+            opponentLastTo = null,
+            random = kotlin.random.Random(42),
+            justLeftOpeningBook = false,
+            plyCount = 4
+        )
+        assertEquals("opening-rhythm", openingRhythm.label)
+    }
+
+    @Test
+    fun swindleModeBoostsChecksAndAvoidsPassiveQueenTradeWhenDown() {
+        val swindleBoard = ChessBoard.fromFen("4k3/8/8/3q4/3Q4/8/5PPP/6K1 w - - 0 30")!!
+        val qTrade = Move.fromUci("d4d5")!!
+        val qCheck = Move.fromUci("d4e4")!!
+        val analysis = AnalysisResult(
+            fen = swindleBoard.toFen(),
+            maiaTopMoves = listOf(
+                rec("d4d5", 0.42f),
+                rec("d4e4", 0.40f)
+            ),
+            maiaMoveWinProbs = mapOf(qTrade to 0.25f, qCheck to 0.24f),
+            maiaLookaheadScores = mapOf(qTrade to 0.50f, qCheck to 0.49f)
+        )
+        val picked = BotMoveSelector.selectMove(
+            board = swindleBoard,
+            analysis = analysis,
+            style = BotEngineStyle.MAIA_HUMAN,
+            blunderGuard = false,
+            humanVariation = false,
+            humanEnhance = true,
+            trapTendency = 50,
+            moveCountPlies = 50
+        )
+        assertEquals("d4e4", picked?.toUci())
+    }
+
+    @Test
+    fun v239PreferencesDefaultsAndBengaliStringsPresent() {
+        val defaults = com.maiavision.data.OverlayPreferences()
+        assertEquals(1.0f, defaults.boardBadgeScale, 0.001f)
+        assertTrue(defaults.autoCompactLowClock)
+        assertTrue(AppStrings.t(true, "Live Arrow Lab Preview") != "Live Arrow Lab Preview")
+        assertTrue(AppStrings.t(true, "Board Badge & Tag Size") != "Board Badge & Tag Size")
+        assertTrue(AppStrings.t(true, "Auto-Compact HUD (<15s)") != "Auto-Compact HUD (<15s)")
+        assertTrue(AppStrings.t(true, "out-of-book") != "out-of-book")
+    }
 }

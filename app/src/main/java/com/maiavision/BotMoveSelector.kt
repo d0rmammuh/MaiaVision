@@ -95,6 +95,15 @@ internal object BotMoveSelector {
             val givesCheck = after != null && after.isInCheck(after.sideToMove)
             val hasMoveWin = bestVWin != null && vWin != null
             val winDrop = if (hasMoveWin) (bestVWin!! - vWin!!).coerceAtLeast(0f) else 0f
+            val swindleMode = humanEnhance && bestVWin != null && bestVWin <= 0.32f
+            val moverPiece = board.pieceAt(rec.move.from)
+            val capturedPiece = board.pieceAt(rec.move.to)
+            val isQueenTrade = moverPiece?.type == PieceType.QUEEN && capturedPiece?.type == PieceType.QUEEN
+            val swindleAdj = if (swindleMode) {
+                val fightCheckBonus = if (givesCheck && (!hasMoveWin || winDrop <= 0.08f)) 0.06f * (0.65f + 0.35f * tendency) else 0f
+                val avoidPassiveQTrade = if (isQueenTrade && (!hasMoveWin || winDrop >= -0.02f)) -0.085f else 0f
+                fightCheckBonus + avoidPassiveQTrade
+            } else 0f
             val trapBonus = run {
                 val checkBonus = if (givesCheck && (!hasMoveWin || winDrop <= 0.06f)) 0.055f else 0f
                 val bookTrapBonus = if (openingTrap == rec.move.toUci()) {
@@ -106,7 +115,7 @@ internal object BotMoveSelector {
                 } else 0f
                 (checkBonus + bookTrapBonus) * tendency
             }
-            val score = (baseScore + trapBonus - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
+            val score = (baseScore + trapBonus + swindleAdj - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
             // Deterministic tie-break keeps stable lookahead order on exact ties.
             (score - idx * 0.00001f) to rec.move
         }.sortedByDescending { it.first }

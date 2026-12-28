@@ -106,7 +106,7 @@ private val OutfitFontFamily = FontFamily(Font(R.font.outfit))
 internal val CommandDockCardWidth = 366.dp
 
 /**
- * Maia Vision v24.0 — Sleek Glass-Capsule Floating Command Bar.
+ * Maia Vision v23.9.0 — Sleek Glass-Capsule Floating Command Bar.
  * Features integrated clickable Engine Slot switcher chip (5M / 23M / 79M-H),
  * clean Eval capsule, gesture-enabled brand header, and responsive 6-button action bar.
  */
@@ -133,9 +133,12 @@ internal fun MaiaCommandPillV2(
     onForceSync: () -> Unit,
     onOpenReview: () -> Unit,
     onTogglePanel: () -> Unit,
-    gestureLayerEnabled: Boolean = true
+    gestureLayerEnabled: Boolean = true,
+    forceCompact: Boolean = false
 ) {
     var isCollapsed by rememberSaveable { mutableStateOf(false) }
+    var manualExpandDuringCompact by remember(forceCompact) { mutableStateOf(false) }
+    val effectiveCollapsed = (isCollapsed || forceCompact) && !manualExpandDuringCompact
     val outfit = OutfitFontFamily
     val liveDotColor = when {
         isSwitchingModel -> Color(0xFFFBBF24)
@@ -158,7 +161,7 @@ internal fun MaiaCommandPillV2(
     val isMateThreat = evalScore.contains("Mate", ignoreCase = true) && evalScore.contains("-")
 
     AnimatedContent(
-        targetState = isCollapsed,
+        targetState = effectiveCollapsed,
         transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(110))) },
         label = "commandPillCollapse"
     ) { collapsed ->
@@ -168,7 +171,11 @@ internal fun MaiaCommandPillV2(
                 color = Color(0xF40A1124),
                 border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0xFF22D3EE), Color(0xFFA855F7)))),
                 shadowElevation = 12.dp,
-                modifier = Modifier.clickable { onWakeDock(); isCollapsed = false }
+                modifier = Modifier.clickable {
+                    onWakeDock()
+                    isCollapsed = false
+                    if (forceCompact) manualExpandDuringCompact = true
+                }
             ) {
                 Row(
                     modifier = Modifier.height(38.dp).padding(horizontal = 13.dp),
@@ -434,7 +441,10 @@ internal fun MaiaCommandPillV2(
                             CommandActionItem("Sync", Icons.Rounded.Refresh, false, Color(0xFF34D399)) { onForceSync() },
                             CommandActionItem("Review", Icons.Rounded.BarChart, isReviewOpen, Color(0xFFC084FC)) { onOpenReview() },
                             CommandActionItem("Controls", Icons.Rounded.Tune, isPanelOpen, Color(0xFFF8FAFC)) { onTogglePanel() },
-                            CommandActionItem("Hide", Icons.Rounded.VisibilityOff, false, Color(0xFFE2E8F0)) { isCollapsed = true }
+                            CommandActionItem("Hide", Icons.Rounded.VisibilityOff, false, Color(0xFFE2E8F0)) {
+                                isCollapsed = true
+                                manualExpandDuringCompact = false
+                            }
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -872,253 +882,369 @@ internal data class ProMoveRowUi(
     val blunderReason: String? = null,
     val isConsensus: Boolean = false,
     val isTopChoice: Boolean = false,
-    val isRecommendedSafe: Boolean = false
+    val isRecommendedSafe: Boolean = false,
+    val uci: String = ""
 )
 
 /**
  * Spacious Maia candidate card aligned with CommandDockCardWidth.
+ * Defaults to expanded card and collapses to a 1-line compact pill matching MaiaCommandPillV2
+ * when Hide is tapped or when Low-Clock Auto-Compact triggers.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun VerticalProMoveCard(
     rows: List<ProMoveRowUi>,
     modifier: Modifier = Modifier,
     candidatesPill: Boolean = true,
-    onToggleCandidatesPill: (() -> Unit)? = null
+    onToggleCandidatesPill: (() -> Unit)? = null,
+    autoCompactTriggered: Boolean = false,
+    onPreviewCandidateMove: ((String) -> Unit)? = null,
+    onPlayCandidateMove: ((String) -> Unit)? = null
 ) {
     if (rows.isEmpty()) return
-    val cardShape = if (candidatesPill) RoundedCornerShape(28.dp) else RoundedCornerShape(20.dp)
+    var isMinimized by rememberSaveable { mutableStateOf(false) }
+    var manualExpandDuringCompact by remember(autoCompactTriggered) { mutableStateOf(false) }
+    val effectiveMinimized = (isMinimized || autoCompactTriggered) && !manualExpandDuringCompact
     val visibleRows = rows.take(3)
-    Surface(
-        shape = cardShape,
-        color = Color.Transparent,
-        border = BorderStroke(
-            1.dp,
-            Brush.horizontalGradient(
-                listOf(
-                    Color(0xFF38BDF8).copy(alpha = 0.42f),
-                    Color(0xFFA855F7).copy(alpha = 0.34f)
-                )
-            )
-        ),
-        shadowElevation = 12.dp,
-        modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .background(Brush.verticalGradient(listOf(Color(0xF2111B2F), Color(0xF70B1324))))
-                .padding(horizontal = 11.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+    val topRow = visibleRows.firstOrNull { !it.isBlunder } ?: visibleRows.first()
+    val topAccent = if (topRow.isBlunder) Color(0xFFEF4444) else topRow.accentColor
+
+    AnimatedContent(
+        targetState = effectiveMinimized,
+        transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(110))) },
+        label = "candidatesCardCollapse"
+    ) { minimized ->
+        if (minimized) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xF40A1124),
+                border = BorderStroke(
+                    1.dp,
+                    Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFFA855F7)))
+                ),
+                shadowElevation = 12.dp,
+                modifier = modifier.clickable {
+                    isMinimized = false
+                    if (autoCompactTriggered) manualExpandDuringCompact = true
+                }
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF67E8F9), modifier = Modifier.size(11.dp))
+                Row(
+                    modifier = Modifier.height(38.dp).padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(topAccent))
                     Text(
-                        text = AppStrings.t(LocalAppBn.current, "Maia Candidates"),
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 10.sp,
+                        text = topRow.ratingBadge.replace("⚡", "").trim(),
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (onToggleCandidatesPill != null) {
-                        val chipCol = if (candidatesPill) Color(0xFF22D3EE) else Color(0xFF94A3B8)
-                        Row(
-                            modifier = Modifier
-                                .height(19.dp)
-                                .clip(CircleShape)
-                                .background(chipCol.copy(alpha = if (candidatesPill) 0.16f else 0.10f))
-                                .border(0.8.dp, chipCol.copy(alpha = 0.45f), CircleShape)
-                                .clickable { onToggleCandidatesPill() }
-                                .padding(horizontal = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(chipCol)
-                            )
-                            Text(
-                                text = AppStrings.t(LocalAppBn.current, if (candidatesPill) "Pill" else "Card"),
-                                color = if (candidatesPill) Color(0xFF67E8F9) else Color(0xFFCBD5E1),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
                     Text(
-                        text = AppStrings.t(LocalAppBn.current, "Top ${visibleRows.size}"),
-                        color = MvColors.TextMuted,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        text = topRow.sanMove,
+                        color = if (topRow.isBlunder) Color(0xFFFCA5A5) else Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1
                     )
-                }
-            }
-
-            visibleRows.forEach { row ->
-                val rowAccent = if (row.isBlunder) Color(0xFFEF4444) else row.accentColor
-                val rowShape = if (candidatesPill) RoundedCornerShape(50) else RoundedCornerShape(11.dp)
-                val rowHeight = if (candidatesPill) 34.dp else 38.dp
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(rowHeight)
-                        .clip(rowShape)
-                        .background(
-                            when {
-                                row.isBlunder -> Color(0x30EF4444)
-                                row.isRecommendedSafe -> Color(0x2610B981)
-                                row.isTopChoice -> Color(0x2214B8A6)
-                                else -> Color(0xA6142035)
-                            }
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = when {
-                                row.isBlunder -> rowAccent.copy(alpha = 0.48f)
-                                row.isRecommendedSafe -> Color(0xFF10B981).copy(alpha = 0.46f)
-                                else -> Color(0x1F94A3B8)
-                            },
-                            shape = rowShape
-                        )
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    // Slim left accent bar instead of a heavy outlined box.
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .height(23.dp)
-                            .clip(CircleShape)
-                            .background(rowAccent)
+                    Text(
+                        text = topRow.evalLabel,
+                        color = Color(0xFF22D3EE),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
-
-                    Box(
-                        modifier = Modifier
-                            .width(41.dp)
-                            .height(23.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(rowAccent.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    if (topRow.isRecommendedSafe) {
                         Text(
-                            text = row.ratingBadge.replace("⚡", "").trim(),
-                            color = if (row.isBlunder) Color(0xFFFCA5A5) else rowAccent,
+                            text = "✓ ${AppStrings.t(LocalAppBn.current, "Safe")}",
+                            color = Color(0xFF34D399),
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                     }
-
-                    Text(
-                        text = row.sanMove,
-                        color = if (row.isBlunder) Color(0xFFFCA5A5) else Color(0xFFF8FAFC),
-                        fontSize = 14.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textDecoration = if (row.isBlunder) TextDecoration.LineThrough else TextDecoration.None,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.width(52.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Expand",
+                        tint = Color(0xFF94A3B8),
+                        modifier = Modifier.size(15.dp)
                     )
-
-                    if (row.isBlunder) {
-                        Text(
-                            text = AppStrings.t(LocalAppBn.current, row.blunderReason ?: "Tactical risk"),
-                            color = Color(0xFFFDA4AF),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                }
+            }
+        } else {
+            val cardShape = if (candidatesPill) RoundedCornerShape(28.dp) else RoundedCornerShape(20.dp)
+            Surface(
+                shape = cardShape,
+                color = Color.Transparent,
+                border = BorderStroke(
+                    1.dp,
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFF38BDF8).copy(alpha = 0.42f),
+                            Color(0xFFA855F7).copy(alpha = 0.34f)
                         )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(5.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(row.probFraction.coerceIn(0.06f, 1.0f))
-                                    .height(5.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.horizontalGradient(listOf(rowAccent.copy(alpha = 0.65f), rowAccent)))
+                    )
+                ),
+                shadowElevation = 12.dp,
+                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(Brush.verticalGradient(listOf(Color(0xF2111B2F), Color(0xF70B1324))))
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF67E8F9), modifier = Modifier.size(11.dp))
+                            Text(
+                                text = AppStrings.t(LocalAppBn.current, "Maia Candidates"),
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
                             )
                         }
-                    }
-
-                    // Fixed-width trailing slot keeps Eval columns aligned on every row.
-                    Box(modifier = Modifier.width(95.dp), contentAlignment = Alignment.CenterEnd) {
-                        if (row.isBlunder) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (onToggleCandidatesPill != null) {
+                                val chipCol = if (candidatesPill) Color(0xFF22D3EE) else Color(0xFF94A3B8)
+                                Row(
+                                    modifier = Modifier
+                                        .height(19.dp)
+                                        .clip(CircleShape)
+                                        .background(chipCol.copy(alpha = if (candidatesPill) 0.16f else 0.10f))
+                                        .border(0.8.dp, chipCol.copy(alpha = 0.45f), CircleShape)
+                                        .clickable { onToggleCandidatesPill() }
+                                        .padding(horizontal = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .background(chipCol)
+                                    )
+                                    Text(
+                                        text = AppStrings.t(LocalAppBn.current, if (candidatesPill) "Pill" else "Card"),
+                                        color = if (candidatesPill) Color(0xFF67E8F9) else Color(0xFFCBD5E1),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Text(
+                                text = AppStrings.t(LocalAppBn.current, "Top ${visibleRows.size}"),
+                                color = MvColors.TextMuted,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
                             Row(
                                 modifier = Modifier
-                                    .height(22.dp)
+                                    .height(19.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFEF4444).copy(alpha = 0.16f))
+                                    .background(Color(0xFF64748B).copy(alpha = 0.16f))
+                                    .border(0.8.dp, Color(0xFF94A3B8).copy(alpha = 0.35f), CircleShape)
+                                    .clickable {
+                                        isMinimized = true
+                                        manualExpandDuringCompact = false
+                                    }
                                     .padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(11.dp))
-                                Text(AppStrings.t(LocalAppBn.current, "Avoid"), color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(
+                                    text = AppStrings.t(LocalAppBn.current, "Hide"),
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Collapse candidates",
+                                    tint = Color(0xFFCBD5E1),
+                                    modifier = Modifier.size(12.dp)
+                                )
                             }
+                        }
+                    }
+
+                    visibleRows.forEach { row ->
+                        val rowAccent = if (row.isBlunder) Color(0xFFEF4444) else row.accentColor
+                        val rowShape = if (candidatesPill) RoundedCornerShape(50) else RoundedCornerShape(11.dp)
+                        val rowHeight = if (candidatesPill) 34.dp else 38.dp
+                        val interactiveRowModifier = if (row.uci.isNotBlank() && (onPreviewCandidateMove != null || onPlayCandidateMove != null)) {
+                            Modifier.combinedClickable(
+                                onClick = { onPreviewCandidateMove?.invoke(row.uci) },
+                                onDoubleClick = { onPlayCandidateMove?.invoke(row.uci) }
+                            )
                         } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Modifier
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(rowHeight)
+                                .clip(rowShape)
+                                .background(
+                                    when {
+                                        row.isBlunder -> Color(0x30EF4444)
+                                        row.isRecommendedSafe -> Color(0x2610B981)
+                                        row.isTopChoice -> Color(0x2214B8A6)
+                                        else -> Color(0xA6142035)
+                                    }
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = when {
+                                        row.isBlunder -> rowAccent.copy(alpha = 0.48f)
+                                        row.isRecommendedSafe -> Color(0xFF10B981).copy(alpha = 0.46f)
+                                        else -> Color(0x1F94A3B8)
+                                    },
+                                    shape = rowShape
+                                )
+                                .then(interactiveRowModifier)
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            // Slim left accent bar instead of a heavy outlined box.
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(23.dp)
+                                    .clip(CircleShape)
+                                    .background(rowAccent)
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .width(41.dp)
+                                    .height(23.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(rowAccent.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = row.evalLabel,
-                                    color = if (row.isRecommendedSafe) Color(0xFF6EE7B7) else Color(0xFFE2E8F0),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    text = row.ratingBadge.replace("⚡", "").trim(),
+                                    color = if (row.isBlunder) Color(0xFFFCA5A5) else rowAccent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1
                                 )
-                                when {
-                                    row.isRecommendedSafe -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .height(21.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFF10B981).copy(alpha = 0.16f))
-                                                .padding(horizontal = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(10.dp))
-                                            Text(AppStrings.t(LocalAppBn.current, "Safe"), color = Color(0xFF34D399), fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                        }
+                            }
+
+                            Text(
+                                text = row.sanMove,
+                                color = if (row.isBlunder) Color(0xFFFCA5A5) else Color(0xFFF8FAFC),
+                                fontSize = 14.sp,
+                                lineHeight = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                textDecoration = if (row.isBlunder) TextDecoration.LineThrough else TextDecoration.None,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.width(52.dp)
+                            )
+
+                            if (row.isBlunder) {
+                                Text(
+                                    text = AppStrings.t(LocalAppBn.current, row.blunderReason ?: "Tactical risk"),
+                                    color = Color(0xFFFDA4AF),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(5.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(row.probFraction.coerceIn(0.06f, 1.0f))
+                                            .height(5.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.horizontalGradient(listOf(rowAccent.copy(alpha = 0.65f), rowAccent)))
+                                    )
+                                }
+                            }
+
+                            // Fixed-width trailing slot keeps Eval columns aligned on every row.
+                            Box(modifier = Modifier.width(95.dp), contentAlignment = Alignment.CenterEnd) {
+                                if (row.isBlunder) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(22.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFEF4444).copy(alpha = 0.16f))
+                                            .padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(11.dp))
+                                        Text(AppStrings.t(LocalAppBn.current, "Avoid"), color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
-                                    row.isTopChoice || row.isConsensus -> {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .clip(CircleShape)
-                                                .background(rowAccent.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (row.isTopChoice) Icons.Rounded.Star else Icons.Rounded.CheckCircle,
-                                                contentDescription = null,
-                                                tint = rowAccent,
-                                                modifier = Modifier.size(12.dp)
-                                            )
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = row.evalLabel,
+                                            color = if (row.isRecommendedSafe) Color(0xFF6EE7B7) else Color(0xFFE2E8F0),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        when {
+                                            row.isRecommendedSafe -> {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .height(21.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF10B981).copy(alpha = 0.16f))
+                                                        .padding(horizontal = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(10.dp))
+                                                    Text(AppStrings.t(LocalAppBn.current, "Safe"), color = Color(0xFF34D399), fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                            }
+                                            row.isTopChoice || row.isConsensus -> {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .clip(CircleShape)
+                                                        .background(rowAccent.copy(alpha = 0.14f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (row.isTopChoice) Icons.Rounded.Star else Icons.Rounded.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = rowAccent,
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

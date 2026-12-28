@@ -2,9 +2,14 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered exclusively by **Maia-3 ONNX** inside a Liquid Glass interface.
 
-> **Latest Release:** `v23.7.1` • **Author:** `@Dormammuh`
+> **Latest Release:** `v23.9.0` • **Author:** `@Dormammuh`
 
 ## Key Features
+
+- **v23.9.0 Polish, Collapsible Candidates Pill & Human Rhythm**
+  - **Collapsible Candidates Pill:** Defaults to the expanded 3-row card and collapses into a 1-line `CircleShape` compact pill matching the Command Pill via Hide (or Low-Clock Auto-Compact `<15s`), with single-tap board preview and double-tap move play.
+  - **Display Lab & Board Markers:** Live Arrow Lab Preview Box, `Compact` / `Normal` / `Large` board badge scaling, `⚡ Punish!` opponent blunder highlight, Passed-Pawn promotion runways (`👑`), entrance arrow & pin laser animations, and emoji board tags (`🔱` Fork, `📌` Pin, `🔥` Danger, `🪤 Trap`, `🛡️ Counter`, `⛔ Avoid`).
+  - **Human Expressiveness:** Out-of-Book thinking pause, post-surprise verification check, opening tempo rhythm, and Swindle Fighting Mode when behind.
 
 - **Human Bullet Engine, Unified Lookahead & Full বাংলা/EN (`v23.6`)**
   - **Maia Pro Opponent Lock removed completely:** code, preferences, UI toggle, lookahead presets and engine cache keys no longer contain it. Opponent Maia ELO always uses the real opponent rating (fallback `1600` when unknown).

@@ -402,7 +402,8 @@ internal data class WebHudUiState(
     val customBotProfiles: List<BotProfileSpec> = emptyList(),
     val trapTendency: Int = 50,
     val candidatesPill: Boolean = true,
-    val activeBotPresetId: String = ""
+    val activeBotPresetId: String = "",
+    val ownClockMs: Long = -1L
 )
 
 internal data class BotClockUiState(
@@ -530,6 +531,27 @@ class WebChessActivity : ComponentActivity() {
     private var myClockMs: Long = -1L
     private var lastClockHudUpdateAtMs: Long = 0L
     private var lastHudAnalysisSignature: String = ""
+    private var wasInOpeningBookLastTurn: Boolean = false
+    private var lastKnownWinProb: Float? = null
+    private var previewHideJob: Job? = null
+
+    private fun previewCandidateOnBoard(uci: String) {
+        val mv = Move.fromUci(uci) ?: return
+        arrowCanvas.flashPreviewMove(mv)
+        previewHideJob?.cancel()
+        previewHideJob = lifecycleScope.launch {
+            delay(1600L)
+            arrowCanvas.flashPreviewMove(null)
+        }
+    }
+
+    private fun playCandidateFromCard(uci: String) {
+        val mv = Move.fromUci(uci) ?: return
+        previewHideJob?.cancel()
+        arrowCanvas.flashPreviewMove(null)
+        cancelBotTimerOnly()
+        executeMoveOnWebBoard(mv, BotMoveOrigin.ARROW_TAP)
+    }
 
     private val maiaModelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1019,6 +1041,8 @@ class WebChessActivity : ComponentActivity() {
                                 .putBoolean("candidates_pill", next).apply()
                             hudState = hudState.copy(candidatesPill = next)
                         },
+                        onPreviewCandidateMove = { uci -> previewCandidateOnBoard(uci) },
+                        onPlayCandidateMove = { uci -> playCandidateFromCard(uci) },
                         onResetDisplaySettings = { resetDisplaySettingsToDefault() }
                     )
                 }
@@ -1441,7 +1465,11 @@ class WebChessActivity : ComponentActivity() {
 
     private fun resetForNewGame() {
         smoothedWhiteWinPct = 50f
-            smoothedEvalWhiteCp = null
+        smoothedEvalWhiteCp = null
+        wasInOpeningBookLastTurn = false
+        lastKnownWinProb = null
+        previewHideJob?.cancel()
+        arrowCanvas.flashPreviewMove(null)
         forceResetPremoveTracking()
         botJob?.cancel()
         botJob = null
@@ -1636,6 +1664,8 @@ class WebChessActivity : ComponentActivity() {
                 arrowThicknessScale = snapshot.arrowThicknessScale,
                 arrowVisualStyle = snapshot.arrowVisualStyle,
                 arrowAnimationEnabled = snapshot.arrowAnimationEnabled,
+                boardBadgeScale = snapshot.boardBadgeScale,
+                autoCompactLowClock = snapshot.autoCompactLowClock,
                 gestureLayerEnabled = snapshot.gestureLayerEnabled,
                 showMaia1 = snapshot.showMaia1,
                 showMaia2 = snapshot.showMaia2,
@@ -2258,6 +2288,7 @@ class WebChessActivity : ComponentActivity() {
         }
 
         if (bookChoice != null) {
+            wasInOpeningBookLastTurn = true
             val timing = BotHumanTiming.compute(
                 baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
                 clockMs = myClockMs,
@@ -2269,7 +2300,8 @@ class WebChessActivity : ComponentActivity() {
                 analysis = AnalysisResult(fen = positionKey),
                 legalMoveCount = legalMoves.size,
                 opponentLastTo = lastMoveToSquare,
-                sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs
+                sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs,
+                plyCount = sessionUcis.size
             )
             startBotMoveJob(
                 board = board,
@@ -2321,6 +2353,14 @@ class WebChessActivity : ComponentActivity() {
             BotEngineStyle.MAIA_VALUE -> "Maia Value"
             BotEngineStyle.MAIA_BALANCED -> if (currentPrefs.botHumanEnhance) "Maia Balanced" else "Maia Policy"
         }
+        val justLeftBook = wasInOpeningBookLastTurn
+        wasInOpeningBookLastTurn = false
+        val curWinProb = res.maiaMoveWinProbs[move] ?: res.evalWhiteCp?.let {
+            (1.0 / (1.0 + kotlin.math.exp(-it / 400.0))).toFloat()
+        }
+        val justSurprised = res.blunderShieldTriggered ||
+            (lastKnownWinProb != null && curWinProb != null && abs(curWinProb - lastKnownWinProb!!) >= 0.14f)
+        if (curWinProb != null) lastKnownWinProb = curWinProb
         val timing = BotHumanTiming.compute(
             baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
             clockMs = myClockMs,
@@ -2332,7 +2372,10 @@ class WebChessActivity : ComponentActivity() {
             analysis = res,
             legalMoveCount = legalMoves.size,
             opponentLastTo = lastMoveToSquare,
-            sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs
+            sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs,
+            justLeftOpeningBook = justLeftBook,
+            justFacedSurprise = justSurprised,
+            plyCount = sessionUcis.size
         )
         startBotMoveJob(
             board = board,
@@ -3260,6 +3303,8 @@ class WebChessActivity : ComponentActivity() {
             arrowThicknessScale = d.arrowThicknessScale,
             arrowVisualStyle = d.arrowVisualStyle,
             arrowAnimationEnabled = d.arrowAnimationEnabled,
+            boardBadgeScale = d.boardBadgeScale,
+            autoCompactLowClock = d.autoCompactLowClock,
             gestureLayerEnabled = d.gestureLayerEnabled,
             showMaia1 = d.showMaia1,
             showMaia2 = d.showMaia2,
@@ -3294,6 +3339,8 @@ class WebChessActivity : ComponentActivity() {
                 arrowThicknessScale = reset.arrowThicknessScale,
                 arrowVisualStyle = reset.arrowVisualStyle,
                 arrowAnimationEnabled = reset.arrowAnimationEnabled,
+                boardBadgeScale = reset.boardBadgeScale,
+                autoCompactLowClock = reset.autoCompactLowClock,
                 gestureLayerEnabled = reset.gestureLayerEnabled,
                 showMaia1 = reset.showMaia1,
                 showMaia2 = reset.showMaia2,
@@ -3878,10 +3925,15 @@ class WebChessActivity : ComponentActivity() {
         if (ownClockMs > 0L) {
             myClockMs = ownClockMs
             applyAutoTimeControl(ownClockMs)
+            val lowNow = ownClockMs < 15000L
+            val lowPrev = hudState.ownClockMs in 1L until 15000L
             val nowTick = SystemClock.uptimeMillis()
-            if (nowTick - lastClockHudUpdateAtMs >= 300L) {
+            if (nowTick - lastClockHudUpdateAtMs >= 300L || lowNow != lowPrev) {
                 lastClockHudUpdateAtMs = nowTick
                 botClockFlow.value = BotClockUiState(ownClockMs, oppClockMsVal)
+                if (lowNow != lowPrev || hudState.ownClockMs <= 0L) {
+                    hudState = hudState.copy(ownClockMs = ownClockMs)
+                }
             }
         }
 
@@ -4844,6 +4896,8 @@ private fun WebStudioHudOverlay(
     onResetBotSettings: () -> Unit,
     onSetTrapTendency: (Int) -> Unit,
     onToggleCandidatesPill: () -> Unit,
+    onPreviewCandidateMove: (String) -> Unit,
+    onPlayCandidateMove: (String) -> Unit,
     onResetDisplaySettings: () -> Unit
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
@@ -4959,11 +5013,15 @@ private fun WebStudioHudOverlay(
                 }
             }
 
+            val lowClockCompact = state.prefs.autoCompactLowClock && state.ownClockMs in 1L until 15000L && !state.isPuzzleMode
             // Compact Maia Candidate Card (Rating Badge + SAN Move + Value / Policy label + Blunder Guard)
             if (state.preMovePreviews.isNotEmpty() && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
                 VerticalProMoveCard(
                     candidatesPill = state.candidatesPill,
                     onToggleCandidatesPill = onToggleCandidatesPill,
+                    autoCompactTriggered = lowClockCompact,
+                    onPreviewCandidateMove = onPreviewCandidateMove,
+                    onPlayCandidateMove = onPlayCandidateMove,
                     rows = state.preMovePreviews.map { item ->
                         ProMoveRowUi(
                             ratingBadge = item.ratingBadge.ifEmpty { "Maia" },
@@ -4975,7 +5033,8 @@ private fun WebStudioHudOverlay(
                             blunderReason = item.blunderReason,
                             isConsensus = item.isConsensus,
                             isTopChoice = item.isTopChoice,
-                            isRecommendedSafe = item.isRecommendedSafe
+                            isRecommendedSafe = item.isRecommendedSafe,
+                            uci = item.uci
                         )
                     }
                 )
@@ -5023,7 +5082,8 @@ private fun WebStudioHudOverlay(
                 onForceSync = onForceSync,
                 onOpenReview = onOpenReview,
                 onTogglePanel = onTogglePanel,
-                gestureLayerEnabled = state.prefs.gestureLayerEnabled
+                gestureLayerEnabled = state.prefs.gestureLayerEnabled,
+                forceCompact = lowClockCompact
             )
         }
 
@@ -5325,6 +5385,21 @@ private class WebBoardArrowView(context: Context) : View(context) {
     private var palette: ArrowColorPalette = ArrowColorPalette()
     private var boardAlertText: String? = null
     private var boardAlertKind: Int = 0
+    private var punishTargetSquare: Square? = null
+    private var previewMove: Move? = null
+    private var arrowDrawProgress: Float = 1.0f
+    private var arrowDrawAnimator: ValueAnimator? = null
+    private var lastAnimatedFen: String? = null
+    private var alertAnimProgress: Float = 1.0f
+    private var alertAnimator: ValueAnimator? = null
+    private var pinPhaseOffset: Float = 0f
+
+    fun flashPreviewMove(move: Move?) {
+        if (previewMove != move) {
+            previewMove = move
+            invalidate()
+        }
+    }
 
     private var animatedEvalRatio: Float = 0.5f
     private var evalAnimator: ValueAnimator? = null
@@ -5668,6 +5743,10 @@ private class WebBoardArrowView(context: Context) : View(context) {
         super.onDetachedFromWindow()
         evalAnimator?.cancel()
         botHighlightAnimator?.cancel()
+        arrowDrawAnimator?.cancel()
+        arrowDrawAnimator = null
+        alertAnimator?.cancel()
+        alertAnimator = null
         dangerPulseAnimator?.cancel()
         dangerPulseAnimator = null
         badgePopAnimator?.cancel()
@@ -5699,6 +5778,8 @@ private class WebBoardArrowView(context: Context) : View(context) {
         blackKingSq: Square? = null,
         premoveArrow: Move? = null
     ) {
+        val isNewAlert = alertText != null && alertKind > 0 &&
+            (alertText != boardAlertText || alertKind != boardAlertKind)
         this.premoveArrowMove = premoveArrow
         this.palette = palette
         analysis = res
@@ -5752,6 +5833,44 @@ private class WebBoardArrowView(context: Context) : View(context) {
         this.sideIsWhite = sideIsWhite
         boardAlertText = alertText
         boardAlertKind = alertKind
+        punishTargetSquare = if (alertKind == 2 && !p.stealthDotMode) {
+            res.maiaTopMoves.firstOrNull { it.move !in res.blunderMoves }?.move?.to
+        } else {
+            null
+        }
+        if (isNewAlert && p.arrowAnimationEnabled) {
+            alertAnimator?.cancel()
+            alertAnimProgress = 0f
+            alertAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 180L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    alertAnimProgress = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else if (alertText == null || alertKind == 0 || !p.arrowAnimationEnabled) {
+            alertAnimator?.cancel()
+            alertAnimProgress = 1f
+        }
+        if (p.arrowAnimationEnabled && res.fen.isNotBlank() && res.fen != lastAnimatedFen && res.maiaTopMoves.isNotEmpty()) {
+            lastAnimatedFen = res.fen
+            arrowDrawAnimator?.cancel()
+            arrowDrawProgress = 0.15f
+            arrowDrawAnimator = ValueAnimator.ofFloat(0.15f, 1.0f).apply {
+                duration = 160L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    arrowDrawProgress = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else if (!p.arrowAnimationEnabled || res.maiaTopMoves.isEmpty()) {
+            arrowDrawAnimator?.cancel()
+            arrowDrawProgress = 1.0f
+        }
         this.passedPawns = passedPawns
         this.wdlProbs = wdlProbs
         this.boardInsights = boardInsights
@@ -5929,6 +6048,48 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
         premoveArrowMove?.let { drawPremoveBlackArrow(canvas, it, sqSize) }
 
+        // Candidate card single-tap preview ghost highlight
+        previewMove?.let { mv ->
+            val (fx, fy) = squareCenter(mv.from)
+            val (tx, ty) = squareCenter(mv.to)
+            val accent = Color.parseColor("#38BDF8")
+            botHighlightFillPaint.color = Color.argb(46, 56, 189, 248)
+            botHighlightPaint.color = Color.argb(235, 56, 189, 248)
+            botHighlightPaint.strokeWidth = (sqSize * 0.055f).coerceIn(3f, 6f)
+            val (toRow, toCol) = ChessBoard.squareToVisualRowCol(mv.to, isFlipped)
+            val toL = boardRect.left + toCol * sqW
+            val toT = boardRect.top + toRow * sqH
+            val inset = sqSize * 0.08f
+            canvas.drawRoundRect(toL + inset, toT + inset, toL + sqW - inset, toT + sqH - inset, sqSize * 0.16f, sqSize * 0.16f, botHighlightFillPaint)
+            canvas.drawRoundRect(toL + inset, toT + inset, toL + sqW - inset, toT + sqH - inset, sqSize * 0.16f, sqSize * 0.16f, botHighlightPaint)
+            pinLaserPaint.color = accent
+            pinLaserPaint.strokeWidth = (sqSize * 0.05f).coerceIn(2.5f, 5f)
+            canvas.drawLine(fx, fy, tx, ty, pinLaserPaint)
+        }
+
+        // Opponent Blunder Punish Target square highlight
+        punishTargetSquare?.let { pSq ->
+            val (pRow, pCol) = ChessBoard.squareToVisualRowCol(pSq, isFlipped)
+            val pL = boardRect.left + pCol * sqW
+            val pT = boardRect.top + pRow * sqH
+            val inset = sqSize * 0.06f
+            hangingFillPaint.color = Color.argb(38, 250, 204, 21)
+            hangingBorderPaint.color = Color.parseColor("#FACC15")
+            hangingBorderPaint.strokeWidth = (sqSize * 0.048f).coerceIn(2.4f, 5.2f)
+            canvas.drawRoundRect(pL + inset, pT + inset, pL + sqW - inset, pT + sqH - inset, sqSize * 0.18f, sqSize * 0.18f, hangingFillPaint)
+            canvas.drawRoundRect(pL + inset, pT + inset, pL + sqW - inset, pT + sqH - inset, sqSize * 0.18f, sqSize * 0.18f, hangingBorderPaint)
+            val (px, py) = squareCenter(pSq)
+            if (prefs.showEvalTags) {
+                drawSingleTagPill(
+                    canvas, px, py - sqSize * 0.25f, sqSize,
+                    if (uiLanguageBn) "⚡ শাস্তি" else "⚡ Punish",
+                    Color.parseColor("#F59E0B"),
+                    highlightBorder = true,
+                    isDangerFill = false
+                )
+            }
+        }
+
         // Tactical Fork / Pin micro-badges
         for (motif in tacticalMotifs) {
             drawTacticalMotifBadge(canvas, motif, sqW, sqH)
@@ -5950,24 +6111,32 @@ private class WebBoardArrowView(context: Context) : View(context) {
         if (motif.type == TacticalMotifType.PIN && motif.pinnerSquare != null && motif.anchorSquare != null) {
             val (px, py) = squareCenter(motif.pinnerSquare)
             val (ax, ay) = squareCenter(motif.anchorSquare)
-            pinLaserPaint.color = Color.argb(175, 245, 158, 11)
+            pinLaserPaint.color = Color.argb(185, 245, 158, 11)
             pinLaserPaint.strokeWidth = (minOf(sqW, sqH) * 0.055f).coerceIn(3f, 6f)
+            if (prefs.arrowAnimationEnabled) {
+                pinPhaseOffset = (pinPhaseOffset + 1.5f) % 18f
+                pinLaserPaint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), pinPhaseOffset)
+            } else {
+                pinLaserPaint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+            }
             canvas.drawLine(px, py, ax, ay, pinLaserPaint)
         }
         val (row, col) = ChessBoard.squareToVisualRowCol(motif.square, isFlipped)
         val sqLeft = boardRect.left + col * sqW
         val sqTop = boardRect.top + row * sqH
-        val r = (minOf(sqW, sqH) * 0.15f).coerceIn(9f, 15f)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val r = (minOf(sqW, sqH) * 0.16f * badgeScale).coerceIn(9f, 20f)
         val badgeRect = reserveSquareBadgeRect(sqLeft, sqTop, sqW, sqH, r * 2f, r * 2f, preferBottom = true)
         val cx = badgeRect.centerX()
         val cy = badgeRect.centerY()
-        moveBadgeFillPaint.color = Color.argb(240, 245, 158, 11)
+        moveBadgeFillPaint.color = if (motif.type == TacticalMotifType.FORK) Color.argb(242, 217, 119, 6) else Color.argb(242, 168, 85, 247)
         canvas.drawCircle(cx, cy, r, moveBadgeFillPaint)
         moveBadgeRingPaint.strokeWidth = (minOf(sqW, sqH) * 0.02f).coerceIn(1.2f, 2.2f)
         canvas.drawCircle(cx, cy, r, moveBadgeRingPaint)
         moveBadgeSymbolPaint.color = Color.WHITE
-        moveBadgeSymbolPaint.textSize = r * 1.1f
-        canvas.drawText(if (motif.type == TacticalMotifType.FORK) "F" else "P", cx, cy - (moveBadgeSymbolPaint.fontMetrics.ascent + moveBadgeSymbolPaint.fontMetrics.descent) / 2f, moveBadgeSymbolPaint)
+        moveBadgeSymbolPaint.textSize = r * 1.05f
+        val icon = if (motif.type == TacticalMotifType.FORK) "🔱" else "📌"
+        canvas.drawText(icon, cx, cy - (moveBadgeSymbolPaint.fontMetrics.ascent + moveBadgeSymbolPaint.fontMetrics.descent) / 2f, moveBadgeSymbolPaint)
     }
 
 
@@ -5976,8 +6145,8 @@ private class WebBoardArrowView(context: Context) : View(context) {
         val sqLeft = boardRect.left + col * sqW
         val sqTop = boardRect.top + row * sqH
 
-        // Larger, ultra-clear badge sizing on the chessboard (~48% of square size)
-        val baseSize = (minOf(sqW, sqH) * 0.48f).coerceIn(30f, 56f)
+        // Larger, ultra-clear badge sizing on the chessboard (~48% of square size * user badge scale)
+        val baseSize = (minOf(sqW, sqH) * 0.48f * prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)).coerceIn(24f, 68f)
         val halfBase = baseSize / 2f
         val cx = (sqLeft + sqW - halfBase * 0.58f).coerceAtMost(width - halfBase - 4f)
         val cy = (sqTop + halfBase * 0.58f).coerceAtLeast(halfBase + 4f)
@@ -6365,6 +6534,31 @@ private class WebBoardArrowView(context: Context) : View(context) {
             canvas.drawRoundRect(squareRect, cornerR, cornerR, passedPawnFillPaint)
             canvas.drawRoundRect(squareRect, cornerR, cornerR, passedPawnBorderPaint)
 
+            val distToPromo = if (pp.isWhite) 7 - pp.square.rank else pp.square.rank
+            if (distToPromo in 1..3 && !prefs.stealthDotMode) {
+                val promoRank = if (pp.isWhite) 7 else 0
+                val promoSq = Square(pp.square.file, promoRank)
+                val (px, py) = squareCenter(pp.square)
+                val (qx, qy) = squareCenter(promoSq)
+                val prevEffect = pinLaserPaint.pathEffect
+                pinLaserPaint.color = Color.argb(180, Color.red(accent), Color.green(accent), Color.blue(accent))
+                pinLaserPaint.strokeWidth = (sqSize * 0.045f).coerceIn(2.2f, 4.8f)
+                pinLaserPaint.pathEffect = DashPathEffect(floatArrayOf((sqSize * 0.12f).coerceIn(6f, 12f), (sqSize * 0.09f).coerceIn(5f, 9f)), 0f)
+                canvas.drawLine(px, py, qx, qy, pinLaserPaint)
+                pinLaserPaint.pathEffect = prevEffect
+
+                val crownR = (sqSize * 0.15f * prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)).coerceIn(9f, 18f)
+                moveBadgeFillPaint.color = Color.argb(228, 12, 22, 38)
+                canvas.drawCircle(qx, qy, crownR, moveBadgeFillPaint)
+                badgeBorderPaint.color = accent
+                badgeBorderPaint.strokeWidth = (sqSize * 0.018f).coerceIn(1.2f, 2.2f)
+                canvas.drawCircle(qx, qy, crownR, badgeBorderPaint)
+                moveBadgeSymbolPaint.color = Color.WHITE
+                moveBadgeSymbolPaint.textSize = crownR * 1.15f
+                val fm = moveBadgeSymbolPaint.fontMetrics
+                canvas.drawText("👑", qx, qy - (fm.ascent + fm.descent) / 2f, moveBadgeSymbolPaint)
+            }
+
             // Vector-drawn promotion direction chevron inside a frosted corner chip (collision-free).
             val movingUp = (pp.isWhite && !isFlipped) || (!pp.isWhite && isFlipped)
             val chipW = (sqSize * 0.30f).coerceIn(16f, 30f)
@@ -6472,21 +6666,28 @@ private class WebBoardArrowView(context: Context) : View(context) {
             canvas.drawLine(r, b, r, b - arm, dangerBorderPaint)
 
             // Compact glass-ring alert dot placed via collision-free corners.
-            val badgeR = (sqSize * 0.135f).coerceIn(9f, 14f)
+            val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+            val badgeR = (sqSize * 0.145f * badgeScale).coerceIn(9f, 18f)
             val dotRect = reserveSquareBadgeRect(
                 boardRect.left + col * sqW, boardRect.top + row * sqH, sqW, sqH,
                 badgeR * 2f, badgeR * 2f, preferBottom = false
             )
             val bx = dotRect.centerX()
             val by = dotRect.centerY()
+            if (prefs.arrowAnimationEnabled) {
+                val pulseRingR = badgeR * (1.08f + dangerPulsePhase * 0.38f)
+                badgeRipplePaint.color = Color.argb(((1f - dangerPulsePhase * 0.65f) * 180f).toInt().coerceIn(30, 180), 239, 68, 68)
+                badgeRipplePaint.strokeWidth = (sqSize * 0.02f).coerceIn(1.2f, 2.5f)
+                canvas.drawCircle(bx, by, pulseRingR, badgeRipplePaint)
+            }
             moveBadgeFillPaint.color = Color.argb(242, 220, 38, 38)
             canvas.drawCircle(bx, by, badgeR, moveBadgeFillPaint)
             moveBadgeRingPaint.strokeWidth = (sqSize * 0.018f).coerceIn(1.2f, 2f)
             canvas.drawCircle(bx, by, badgeR, moveBadgeRingPaint)
             moveBadgeSymbolPaint.color = Color.WHITE
-            moveBadgeSymbolPaint.textSize = badgeR * 1.2f
+            moveBadgeSymbolPaint.textSize = badgeR * 1.12f
             val fm = moveBadgeSymbolPaint.fontMetrics
-            canvas.drawText("!", bx, by - (fm.ascent + fm.descent) / 2f, moveBadgeSymbolPaint)
+            canvas.drawText("🔥", bx, by - (fm.ascent + fm.descent) / 2f, moveBadgeSymbolPaint)
         }
     }
 
@@ -6527,9 +6728,18 @@ private class WebBoardArrowView(context: Context) : View(context) {
     }
 
     private fun drawBoardAlertPill(canvas: Canvas, text: String, kind: Int, sqSize: Float) {
-        alertTextPaint.textSize = (sqSize * 0.21f).coerceIn(15f, 26f)
+        val cleanText = text.trimStart()
+        val decoratedText = when (kind) {
+            1 -> if (cleanText.startsWith("👑")) cleanText else "👑 $cleanText"
+            2 -> if (cleanText.startsWith("💣")) cleanText else "💣 ${cleanText.removePrefix("⚡").trimStart()}"
+            4 -> "🛡️ ${cleanText.removePrefix("⚠").removePrefix("🛡️").trimStart()}"
+            5 -> "🪤 ${cleanText.removePrefix("🎯").removePrefix("🪤").trimStart()}"
+            else -> if (cleanText.startsWith("⛔") || cleanText.startsWith("⚠")) cleanText else "⚠️ $cleanText"
+        }
+        val animP = if (prefs.arrowAnimationEnabled) alertAnimProgress.coerceIn(0f, 1f) else 1f
+        alertTextPaint.textSize = (sqSize * 0.21f * prefs.boardBadgeScale.coerceIn(0.85f, 1.2f)).coerceIn(15f, 28f)
         val maxW = boardRect.width() * 0.90f
-        var display = text
+        var display = decoratedText
         while (alertTextPaint.measureText(display) > maxW - sqSize * 0.45f && display.length > 14) {
             display = display.dropLast(2) + "…"
         }
@@ -6539,38 +6749,44 @@ private class WebBoardArrowView(context: Context) : View(context) {
         val pillW = (tw + padH * 2f).coerceAtMost(maxW)
         val pillH = alertTextPaint.textSize + padV * 2f
         val cx = boardRect.left + boardRect.width() / 2f
-        val top = boardRect.top + (sqSize * 0.13f).coerceIn(8f, 17f)
+        val slideOffset = (1f - animP) * -(sqSize * 0.26f)
+        val top = boardRect.top + (sqSize * 0.13f).coerceIn(8f, 17f) + slideOffset
         val rect = RectF(cx - pillW / 2f, top, cx + pillW / 2f, top + pillH)
         val shadowRect = RectF(rect.left, rect.top + 4f, rect.right, rect.bottom + 4f)
         val radius = pillH / 2f
+        val alphaScale = animP
 
         when (kind) {
             1 -> { // Forced Mate
-                alertBgPaint.color = Color.argb(240, 154, 52, 18)
-                alertBorderPaint.color = Color.parseColor("#FB923C")
+                alertBgPaint.color = Color.argb((240 * alphaScale).toInt(), 154, 52, 18)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 251, 146, 60)
             }
             2 -> { // Opponent Blunder
-                alertBgPaint.color = Color.argb(240, 185, 28, 28)
-                alertBorderPaint.color = Color.parseColor("#FACC15")
+                alertBgPaint.color = Color.argb((240 * alphaScale).toInt(), 185, 28, 28)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 250, 204, 21)
             }
             4 -> { // Opening Trap Defense Warning
-                alertBgPaint.color = Color.argb(242, 127, 29, 29)
-                alertBorderPaint.color = Color.parseColor("#F87171")
+                alertBgPaint.color = Color.argb((242 * alphaScale).toInt(), 127, 29, 29)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 248, 113, 113)
             }
             5 -> { // Opening Trap Attack Opportunity
-                alertBgPaint.color = Color.argb(242, 6, 78, 59)
-                alertBorderPaint.color = Color.parseColor("#34D399")
+                alertBgPaint.color = Color.argb((242 * alphaScale).toInt(), 6, 78, 59)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 52, 211, 153)
             }
-            else -> { // Human Trap
-                alertBgPaint.color = Color.argb(240, 153, 27, 27)
-                alertBorderPaint.color = Color.parseColor("#FCA5A5")
+            else -> { // Human Trap / Danger
+                alertBgPaint.color = Color.argb((240 * alphaScale).toInt(), 153, 27, 27)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 252, 165, 165)
             }
         }
+        alertShadowPaint.alpha = (115 * alphaScale).toInt()
+        alertTextPaint.alpha = (255 * alphaScale).toInt()
         canvas.drawRoundRect(shadowRect, radius, radius, alertShadowPaint)
         canvas.drawRoundRect(rect, radius, radius, alertBgPaint)
         canvas.drawRoundRect(rect, radius, radius, alertBorderPaint)
         val textY = rect.centerY() + alertTextPaint.textSize * 0.34f
         canvas.drawText(display, cx, textY, alertTextPaint)
+        alertShadowPaint.alpha = 115
+        alertTextPaint.alpha = 255
     }
 
     /**
@@ -6676,34 +6892,50 @@ private class WebBoardArrowView(context: Context) : View(context) {
     }
 
     private fun drawOpeningTrapGuide(canvas: Canvas, trap: OpeningTrapAlert, sqSize: Float) {
-        // 1. Highlight blunder move to avoid (if any) with crimson ✕ Avoid pill
+        val sqW = boardRect.width() / 8f
+        val sqH = boardRect.height() / 8f
+        // 1. Highlight blunder move to avoid (if any) with crimson square ring + ⛔ Avoid pill
         trap.avoidMoveUci?.let { uci ->
             val avoidMove = Move.fromUci(uci)
             if (avoidMove != null) {
+                val (aRow, aCol) = ChessBoard.squareToVisualRowCol(avoidMove.to, isFlipped)
+                val aL = boardRect.left + aCol * sqW
+                val aT = boardRect.top + aRow * sqH
+                val inset = sqSize * 0.08f
+                hangingBorderPaint.color = Color.argb(200, 239, 68, 68)
+                hangingBorderPaint.strokeWidth = (sqSize * 0.04f).coerceIn(2f, 4f)
+                canvas.drawRoundRect(aL + inset, aT + inset, aL + sqW - inset, aT + sqH - inset, sqSize * 0.14f, sqSize * 0.14f, hangingBorderPaint)
                 val (ax, ay) = squareCenter(avoidMove.to)
                 drawSingleTagPill(
                     canvas,
                     ax,
                     ay - sqSize * 0.28f,
                     sqSize,
-                    if (uiLanguageBn) "✕ এড়ান $uci" else "✕ Avoid $uci",
+                    if (uiLanguageBn) "⛔ এড়ান $uci" else "⛔ Avoid $uci",
                     Color.parseColor("#EF4444"),
                     highlightBorder = true,
                     isDangerFill = true
                 )
             }
         }
-        // 2. Highlight recommended counter or trap move with emerald/cyan pill
+        // 2. Highlight recommended counter or trap move with emerald/cyan ring + 🛡️ Counter / 🪤 Trap pill
         trap.counterMoveUci?.let { uci ->
             val counterMove = Move.fromUci(uci)
             if (counterMove != null) {
+                val accent = if (trap.isDefense) Color.parseColor("#22D3EE") else Color.parseColor("#10B981")
+                val (cRow, cCol) = ChessBoard.squareToVisualRowCol(counterMove.to, isFlipped)
+                val cL = boardRect.left + cCol * sqW
+                val cT = boardRect.top + cRow * sqH
+                val inset = sqSize * 0.08f
+                hangingBorderPaint.color = accent
+                hangingBorderPaint.strokeWidth = (sqSize * 0.04f).coerceIn(2f, 4f)
+                canvas.drawRoundRect(cL + inset, cT + inset, cL + sqW - inset, cT + sqH - inset, sqSize * 0.14f, sqSize * 0.14f, hangingBorderPaint)
                 val (cx, cy) = squareCenter(counterMove.to)
                 val label = if (trap.isDefense) {
-                    if (uiLanguageBn) "✓ পাল্টা চাল $uci" else "✓ Counter $uci"
+                    if (uiLanguageBn) "🛡️ পাল্টা $uci" else "🛡️ Counter $uci"
                 } else {
-                    if (uiLanguageBn) "★ ফাঁদ $uci" else "★ Trap $uci"
+                    if (uiLanguageBn) "🪤 ফাঁদ $uci" else "🪤 Trap $uci"
                 }
-                val accent = if (trap.isDefense) Color.parseColor("#22D3EE") else Color.parseColor("#10B981")
                 drawSingleTagPill(
                     canvas,
                     cx,
@@ -6729,10 +6961,11 @@ private class WebBoardArrowView(context: Context) : View(context) {
         highlightBorder: Boolean,
         isDangerFill: Boolean = false
     ) {
-        badgeTextPaint.textSize = (sqSize * 0.215f).coerceIn(16f, 27f)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        badgeTextPaint.textSize = (sqSize * 0.215f * badgeScale).coerceIn(13f, 34f)
         val tw = badgeTextPaint.measureText(text)
-        val padH = sqSize * 0.11f
-        val padV = sqSize * 0.07f
+        val padH = sqSize * 0.11f * badgeScale
+        val padV = sqSize * 0.07f * badgeScale
         val pillW = tw + padH * 2f
         val pillH = badgeTextPaint.textSize + padV * 2f
         val rect = resolveNonOverlappingTagRect(tx, ty, sqSize, pillW, pillH)
@@ -6940,6 +7173,13 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
         val styleDashed = dashed || (!solidBlack && prefs.arrowVisualStyle == "DASHED")
         val styleClean = !styleDashed && !solidBlack && prefs.arrowVisualStyle == "CLEAN"
+        val animScale = if (registerForTap && prefs.arrowAnimationEnabled && arrowDrawProgress < 0.999f) {
+            arrowDrawProgress.coerceIn(0.15f, 1f)
+        } else 1f
+        if (animScale < 0.999f) {
+            canvas.save()
+            canvas.scale(animScale, animScale, fx, fy)
+        }
         if (styleDashed) {
             // v21.1: Dedicated dashedArrowFillPaint so solid arrow Paint.alpha is NEVER corrupted!
             dashedArrowFillPaint.color = Color.argb((alpha * 0.48f).toInt().coerceIn(60, 145), r, g, b)
@@ -7010,6 +7250,9 @@ private class WebBoardArrowView(context: Context) : View(context) {
                     canvas.drawPath(arrowPath, unifiedArrowRimPaint)
                 }
             }
+        }
+        if (animScale < 0.999f) {
+            canvas.restore()
         }
 
         // Register candidate arrows for tap-to-move (premove indicator arrows pass registerForTap = false).

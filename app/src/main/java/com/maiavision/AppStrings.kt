@@ -387,6 +387,19 @@ internal object AppStrings {
         "normal" to "স্বাভাবিক",
         "scramble" to "স্ক্র্যাম্বল",
         "scramble-quick" to "দ্রুত স্ক্র্যাম্বল",
+        "out-of-book" to "বুক-পরবর্তী চিন্তা",
+        "surprise-check" to "অবাক চাল যাচাই",
+        "opening-rhythm" to "ওপেনিং ছন্দ",
+
+        // v23.9 Display lab & controls
+        "Live Arrow Lab Preview" to "লাইভ অ্যারো ল্যাব প্রিভিউ",
+        "Updates style, width, glow & badge scale live" to "স্টাইল, পুরুত্ব, গ্লো ও ব্যাজ স্কেল সরাসরি বদলায়",
+        "Board Badge & Tag Size" to "বোর্ড ব্যাজ ও ট্যাগ সাইজ",
+        "Compact" to "ছোট",
+        "Normal" to "মাঝারি",
+        "Large" to "বড়",
+        "Auto-Compact HUD (<15s)" to "কম সময়ে অটো-কম্প্যাক্ট (<১৫ সেকেন্ড)",
+        "Auto-shrink Command & Candidates into 1-line pills in low clock" to "কম ঘড়িতে কমান্ড ও ক্যান্ডিডেট কার্ড ১-লাইনের পিল হয়",
 
         // Game review & changelog
         "Game Review" to "গেম রিভিউ",

@@ -29,7 +29,10 @@ internal object BotHumanTiming {
         legalMoveCount: Int,
         opponentLastTo: Square?,
         random: Random = Random.Default,
-        sessionElapsedMs: Long = 0L
+        sessionElapsedMs: Long = 0L,
+        justLeftOpeningBook: Boolean = false,
+        justFacedSurprise: Boolean = false,
+        plyCount: Int = 0
     ): Decision {
         val base = baseDelayMs.coerceIn(50, 5000).toDouble()
 
@@ -103,6 +106,7 @@ internal object BotHumanTiming {
             uncertain -> 1.30
             singlePlan -> 0.68
             givesCheck -> 0.86
+            plyCount in 1..6 && !fastBullet -> 0.78
             else -> 1.0
         }
         // Triangular bell jitter (mean of 2 uniforms) feels organic compared to flat uniform jitter.
@@ -116,7 +120,16 @@ internal object BotHumanTiming {
             1.5 + random.nextDouble() * 0.4
         } else 1.0
 
-        val rawMs = base * clockFactor * contextFactor * jitter * drift * hesitation
+        // Out-of-book transition pause and sudden-surprise verification pause.
+        val canPause = clockMs <= 0L || clockMs >= 8000L
+        val outOfBookExtraMs = if (justLeftOpeningBook && !fastBullet && canPause) {
+            320L + (random.nextDouble() * 360.0).toLong()
+        } else 0L
+        val surpriseExtraMs = if (justFacedSurprise && !fastBullet && (clockMs <= 0L || clockMs >= 6000L)) {
+            240L + (random.nextDouble() * 280.0).toLong()
+        } else 0L
+
+        val rawMs = base * clockFactor * contextFactor * jitter * drift * hesitation + outOfBookExtraMs + surpriseExtraMs
 
         if (clockMs in 1 until 5000L) {
             val floor = if (clockMs < 2000L) 8L else 14L
@@ -140,7 +153,10 @@ internal object BotHumanTiming {
 
         return when {
             isRecapture -> Decision(rawMs.toLong().coerceIn(80L, 650L), "recapture-flow")
-            uncertain -> Decision(rawMs.toLong().coerceIn(240L, 2400L), "human-verify")
+            outOfBookExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(280L, 2800L), "out-of-book")
+            surpriseExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(260L, 2800L), "surprise-check")
+            uncertain -> Decision(rawMs.toLong().coerceIn(240L, 2600L), "human-verify")
+            plyCount in 1..6 -> Decision(rawMs.toLong().coerceIn(90L, 1800L), "opening-rhythm")
             else -> Decision(rawMs.toLong().coerceIn(100L, 2600L), "human-flow")
         }
     }

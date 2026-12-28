@@ -13,10 +13,20 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1313,8 +1323,108 @@ private fun ProDisplayTab(
         )
     }
 
-    // Arrow Style Lab — live persisted thickness, style and entrance animation controls.
+    // Arrow Style Lab — live persisted thickness, style, preview box, badge scaling and auto-compact controls.
     ProSectionCard(heading = "Arrow Style Lab") {
+        val previewArrowColor = runCatching { ComposeColor(Color.parseColor(state.palette.maia1Hex)) }.getOrElse { MvColors.PrimaryCyan }
+        val thicknessPct = (state.prefs.arrowThicknessScale * 100f).roundToInt()
+        val opacityPct = (state.prefs.arrowOpacity * 100f).roundToInt()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MvColors.Background.copy(alpha = 0.65f))
+                .border(1.dp, MvColors.SubtleBorder, RoundedCornerShape(12.dp))
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            ) {
+                val half = size.width / 2f
+                val darkSq = ComposeColor(0xFF0F172A)
+                val lightSq = ComposeColor(0xFF1E293B)
+                drawRect(lightSq, topLeft = Offset(0f, 0f), size = Size(half, half))
+                drawRect(darkSq, topLeft = Offset(half, 0f), size = Size(half, half))
+                drawRect(darkSq, topLeft = Offset(0f, half), size = Size(half, half))
+                drawRect(lightSq, topLeft = Offset(half, half), size = Size(half, half))
+
+                val start = Offset(half * 0.5f, size.height - half * 0.5f)
+                val end = Offset(size.width - half * 0.45f, half * 0.45f)
+                val baseStroke = (size.minDimension * 0.14f) * state.prefs.arrowThicknessScale.coerceIn(0.6f, 1.5f)
+                val drawCol = previewArrowColor.copy(alpha = state.prefs.arrowOpacity.coerceIn(0.25f, 1f))
+                when (state.prefs.arrowVisualStyle) {
+                    "DASHED" -> {
+                        drawLine(
+                            color = drawCol,
+                            start = start,
+                            end = end,
+                            strokeWidth = baseStroke * 0.9f,
+                            cap = StrokeCap.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f)
+                        )
+                    }
+                    "CLEAN" -> {
+                        drawLine(
+                            color = drawCol,
+                            start = start,
+                            end = end,
+                            strokeWidth = baseStroke * 0.85f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    else -> {
+                        drawLine(
+                            color = drawCol.copy(alpha = (drawCol.alpha * 0.28f)),
+                            start = start,
+                            end = end,
+                            strokeWidth = baseStroke * 1.9f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = drawCol,
+                            start = start,
+                            end = end,
+                            strokeWidth = baseStroke,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
+                val headLen = baseStroke * 1.9f
+                val head = Path().apply {
+                    moveTo(end.x, end.y)
+                    lineTo((end.x - headLen * cos(angle - 0.5)).toFloat(), (end.y - headLen * sin(angle - 0.5)).toFloat())
+                    lineTo((end.x - headLen * cos(angle + 0.5)).toFloat(), (end.y - headLen * sin(angle + 0.5)).toFloat())
+                    close()
+                }
+                drawPath(head, color = drawCol)
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = AppStrings.t(LocalAppBn.current, "Live Arrow Lab Preview"),
+                    color = MvColors.TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Text(
+                    text = "${state.prefs.arrowVisualStyle} · ${thicknessPct}% · ${opacityPct}%",
+                    color = MvColors.PrimaryCyan,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Text(
+                    text = AppStrings.t(LocalAppBn.current, "Updates style, width, glow & badge scale live"),
+                    color = MvColors.TextMuted,
+                    fontSize = 9.5.sp,
+                    maxLines = 2
+                )
+            }
+        }
         ProMiniLabel("Arrow Shape & Motion")
         ProSegmentedControl(
             options = listOf("Neon", "Dashed", "Clean"),
@@ -1330,7 +1440,7 @@ private fun ProDisplayTab(
         )
         ProCompactSlider(
             label = "Arrow Thickness",
-            value = (state.prefs.arrowThicknessScale * 100).roundToInt(),
+            value = thicknessPct,
             minValue = 60,
             maxValue = 150,
             step = 5,
@@ -1345,6 +1455,30 @@ private fun ProDisplayTab(
             iconTint = MvColors.SecondaryPurple,
             checked = state.prefs.arrowAnimationEnabled,
             onToggle = { onTogglePref { p -> p.copy(arrowAnimationEnabled = !p.arrowAnimationEnabled) } }
+        )
+        ProRowDivider()
+        ProMiniLabel("Board Badge & Tag Size")
+        val badgeIdx = when {
+            state.prefs.boardBadgeScale < 0.92f -> 0
+            state.prefs.boardBadgeScale > 1.10f -> 2
+            else -> 1
+        }
+        ProSegmentedControl(
+            options = listOf("Compact", "Normal", "Large"),
+            selectedIndex = badgeIdx,
+            onSelect = { idx ->
+                val scale = when (idx) { 0 -> 0.82f; 2 -> 1.22f; else -> 1.0f }
+                onTogglePref { p -> p.copy(boardBadgeScale = scale) }
+            }
+        )
+        ProRowDivider()
+        ProSettingRow(
+            title = "Auto-Compact HUD (<15s)",
+            description = "Auto-shrink Command & Candidates into 1-line pills in low clock",
+            icon = Icons.Rounded.Schedule,
+            iconTint = MvColors.WarningYellow,
+            checked = state.prefs.autoCompactLowClock,
+            onToggle = { onTogglePref { p -> p.copy(autoCompactLowClock = !p.autoCompactLowClock) } }
         )
     }
 

@@ -95,6 +95,8 @@ data class OverlayPreferences(
     val arrowThicknessScale: Float = 1f,
     val arrowVisualStyle: String = "NEON",
     val arrowAnimationEnabled: Boolean = true,
+    val boardBadgeScale: Float = 1.0f,
+    val autoCompactLowClock: Boolean = true,
     val gestureLayerEnabled: Boolean = true,
     val showMaia1: Boolean = true,
     val showMaia2: Boolean = true,
@@ -185,6 +187,8 @@ class PreferencesRepository(private val context: Context) {
         val PREMOVE_MIN_CONFIDENCE_PCT = intPreferencesKey("premove_min_confidence_pct")
         val PREMOVE_RESPONSE_DELAY_MS = intPreferencesKey("premove_response_delay_ms")
         val KEEP_SCREEN_ON_MODE = stringPreferencesKey("keep_screen_on_mode")
+        val BOARD_BADGE_SCALE = floatPreferencesKey("board_badge_scale")
+        val AUTO_COMPACT_LOW_CLOCK = booleanPreferencesKey("auto_compact_low_clock")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data.map { prefs ->
@@ -203,6 +207,8 @@ class PreferencesRepository(private val context: Context) {
             arrowThicknessScale = (prefs[Keys.ARROW_THICKNESS_SCALE] ?: 1f).coerceIn(0.6f, 1.5f),
             arrowVisualStyle = prefs[Keys.ARROW_VISUAL_STYLE] ?: "NEON",
             arrowAnimationEnabled = prefs[Keys.ARROW_ANIMATION_ENABLED] ?: true,
+            boardBadgeScale = (prefs[Keys.BOARD_BADGE_SCALE] ?: 1.0f).coerceIn(0.75f, 1.35f),
+            autoCompactLowClock = prefs[Keys.AUTO_COMPACT_LOW_CLOCK] ?: true,
             gestureLayerEnabled = prefs[Keys.GESTURE_LAYER_ENABLED] ?: true,
             showMaia1 = prefs[Keys.SHOW_MAIA_1] ?: true,
             showMaia2 = prefs[Keys.SHOW_MAIA_2] ?: true,
@@ -282,6 +288,8 @@ class PreferencesRepository(private val context: Context) {
         arrowThicknessScale: Float? = null,
         arrowVisualStyle: String? = null,
         arrowAnimationEnabled: Boolean? = null,
+        boardBadgeScale: Float? = null,
+        autoCompactLowClock: Boolean? = null,
         gestureLayerEnabled: Boolean? = null,
         showMaia1: Boolean? = null,
         showMaia2: Boolean? = null,
@@ -301,6 +309,8 @@ class PreferencesRepository(private val context: Context) {
             arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
             arrowVisualStyle?.let { prefs[Keys.ARROW_VISUAL_STYLE] = it }
             arrowAnimationEnabled?.let { prefs[Keys.ARROW_ANIMATION_ENABLED] = it }
+            boardBadgeScale?.let { prefs[Keys.BOARD_BADGE_SCALE] = it.coerceIn(0.75f, 1.35f) }
+            autoCompactLowClock?.let { prefs[Keys.AUTO_COMPACT_LOW_CLOCK] = it }
             gestureLayerEnabled?.let { prefs[Keys.GESTURE_LAYER_ENABLED] = it }
             showMaia1?.let { prefs[Keys.SHOW_MAIA_1] = it }
             showMaia2?.let { prefs[Keys.SHOW_MAIA_2] = it }
