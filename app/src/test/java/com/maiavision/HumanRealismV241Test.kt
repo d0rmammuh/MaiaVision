@@ -167,4 +167,80 @@ class HumanRealismV241Test {
         assertEquals(100, tracker.sideAccuracyPct(true))
         assertEquals(0, tracker.ownReviewedMovesCount(true))
     }
+
+    @Test
+    fun engineCoordinatorCacheKey_separatesGovernorAndBotStyle() {
+        val fen = ChessBoard.startingPosition().toFen()
+        val p1 = OverlayPreferences(humanAccuracyGovernor = true, botEngineStyle = BotEngineStyle.MAIA_HUMAN)
+        val p2 = OverlayPreferences(humanAccuracyGovernor = false, botEngineStyle = BotEngineStyle.MAIA_HUMAN)
+        val p3 = OverlayPreferences(humanAccuracyGovernor = true, botEngineStyle = BotEngineStyle.MAIA_VALUE)
+        val k1 = com.maiavision.engine.EngineCoordinator.computePositionCacheKey(fen, "balanced", false, p1, 1500, false, emptyList())
+        val k2 = com.maiavision.engine.EngineCoordinator.computePositionCacheKey(fen, "balanced", false, p2, 1500, false, emptyList())
+        val k3 = com.maiavision.engine.EngineCoordinator.computePositionCacheKey(fen, "balanced", false, p3, 1500, false, emptyList())
+        assertTrue("Cache key must change when humanAccuracyGovernor toggles", k1 != k2)
+        assertTrue("Cache key must change when botEngineStyle changes", k1 != k3)
+    }
+
+    @Test
+    fun openingVarietyMemory_roundTripsJsonAcrossRestarts() {
+        val mem = OpeningVarietyMemory()
+        mem.commitFinishedGame(listOf("e2e4", "e7e5", "g1f3", "b8c6"))
+        mem.commitFinishedGame(listOf("d2d4", "d7d5", "c2c4"))
+        val json = mem.encodeJson()
+
+        val restored = OpeningVarietyMemory()
+        restored.loadJson(json)
+        val penalties = restored.varietyPenalties(emptyList())
+        assertTrue((penalties["d2d4"] ?: 0f) > 0f)
+        assertTrue(restored.recentBookChoices(emptyList()).containsAll(setOf("e2e4", "d2d4")))
+    }
+
+    @Test
+    fun botProfiles_v241FlagsRoundTripAndMaiaPureDisablesGovernor() {
+        val pure = BotProfiles.builtIns.first { it.id == "maia_pure" }
+        assertTrue(!pure.humanAccuracyGovernor && !pure.eloScaledBookDepth)
+
+        val custom = BotProfileSpec(
+            id = "custom_v241",
+            title = "Custom Realism",
+            humanAccuracyGovernor = false,
+            eloScaledBookDepth = false,
+            humanTouchPhysics = false,
+            openingVariety = false,
+            isCustom = true
+        )
+        val decoded = BotProfiles.decode(BotProfiles.encode(listOf(custom))).single()
+        assertEquals(custom, decoded)
+    }
+
+    @Test
+    fun botHumanTiming_deepCalculateScalesWithBaseDelay() {
+        val sharp = ChessBoard.fromFen("r2q1rk1/ppp2ppp/2npbn2/4p3/2B1P1b1/2NP1N2/PPPBQPPP/R3K2R w KQ - 0 9")
+        val mv = MoveGenerator.generateLegalMoves(sharp).first()
+        val uncertainRes = AnalysisResult(
+            fen = sharp.toFen(),
+            maiaTopMoves = listOf(
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, mv, "31%", probability = 0.31f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, MoveGenerator.generateLegalMoves(sharp)[1], "29%", probability = 0.29f)
+            ),
+            blunderShieldTriggered = true
+        )
+        val fastDurations = (1..30).map { s ->
+            BotHumanTiming.compute(
+                baseDelayMs = 250, clockMs = 120_000L, fastBullet = false,
+                humanVariation = true, smartTiming = true, board = sharp, move = mv,
+                analysis = uncertainRes, legalMoveCount = 38, opponentLastTo = null,
+                random = Random(s), complexityScore = 72
+            ).delayMs
+        }
+        val slowDurations = (1..30).map { s ->
+            BotHumanTiming.compute(
+                baseDelayMs = 1500, clockMs = 120_000L, fastBullet = false,
+                humanVariation = true, smartTiming = true, board = sharp, move = mv,
+                analysis = uncertainRes, legalMoveCount = 38, opponentLastTo = null,
+                random = Random(s), complexityScore = 72
+            ).delayMs
+        }
+        assertTrue("Expected fast base average (${fastDurations.average()}) < slow base average (${slowDurations.average()})", fastDurations.average() < slowDurations.average())
+    }
 }

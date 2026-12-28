@@ -20,6 +20,9 @@ internal data class BotProfileSpec(
     val openingBook: Boolean = true,
     val openingVariety: Boolean = true,
     val humanTimeManagement: Boolean = true,
+    val humanAccuracyGovernor: Boolean = true,
+    val eloScaledBookDepth: Boolean = true,
+    val humanTouchPhysics: Boolean = true,
     val isCustom: Boolean = false
 )
 
@@ -75,7 +78,9 @@ internal object BotProfiles {
             humanEnhance = false,
             instantAnim = true,
             openingBook = true,
-            humanTimeManagement = true
+            humanTimeManagement = true,
+            humanAccuracyGovernor = false,
+            eloScaledBookDepth = false
         )
     )
 
@@ -108,6 +113,9 @@ internal object BotProfiles {
                     .put("openingBook", p.openingBook)
                     .put("openingVariety", p.openingVariety)
                     .put("humanTimeManagement", p.humanTimeManagement)
+                    .put("humanAccuracyGovernor", p.humanAccuracyGovernor)
+                    .put("eloScaledBookDepth", p.eloScaledBookDepth)
+                    .put("humanTouchPhysics", p.humanTouchPhysics)
             )
         }
         return arr.toString()
@@ -135,6 +143,9 @@ internal object BotProfiles {
                         openingBook = o.optBoolean("openingBook", true),
                         openingVariety = o.optBoolean("openingVariety", true),
                         humanTimeManagement = o.optBoolean("humanTimeManagement", true),
+                        humanAccuracyGovernor = o.optBoolean("humanAccuracyGovernor", true),
+                        eloScaledBookDepth = o.optBoolean("eloScaledBookDepth", true),
+                        humanTouchPhysics = o.optBoolean("humanTouchPhysics", true),
                         isCustom = true
                     )
                 )

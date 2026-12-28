@@ -67,6 +67,36 @@ internal class OpeningVarietyMemory(
         return out
     }
 
+    @Synchronized
+    fun encodeJson(): String {
+        val arr = org.json.JSONArray()
+        for (line in recentGames) {
+            val inner = org.json.JSONArray()
+            line.forEach { inner.put(it) }
+            arr.put(inner)
+        }
+        return arr.toString()
+    }
+
+    @Synchronized
+    fun loadJson(raw: String?) {
+        if (raw.isNullOrBlank()) return
+        runCatching {
+            val arr = org.json.JSONArray(raw)
+            recentGames.clear()
+            for (i in 0 until arr.length()) {
+                val inner = arr.optJSONArray(i) ?: continue
+                val line = ArrayList<String>(inner.length())
+                for (j in 0 until minOf(inner.length(), maxPlies)) {
+                    val u = inner.optString(j, "").lowercase()
+                    if (u.length in 4..5) line.add(u)
+                }
+                if (line.size >= 2) recentGames.addLast(line)
+            }
+            while (recentGames.size > maxGames) recentGames.removeFirst()
+        }
+    }
+
     fun clear() = synchronized(this) {
         recentGames.clear()
         liveGameUcis = emptyList()

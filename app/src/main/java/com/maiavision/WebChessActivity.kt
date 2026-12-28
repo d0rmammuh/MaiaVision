@@ -213,6 +213,20 @@ class WebChessActivity : ComponentActivity() {
     private var lastTouchTransportNote: String = "Human Touch"
     private var lastOpeningBookNote: String? = null
     private var lastSelectedComplexityScore: Int = 25
+    private var pendingMoveComplexityScore: Int = 25
+
+    private fun effectiveAccuracySideIsWhite(): Boolean {
+        val botColor = if (hudState.botEnabled) botColorForCurrentGame() else null
+        return if (botColor != null) botColor == com.maiavision.chess.Color.WHITE else lastActualPlayerIsWhite
+    }
+
+    private fun persistOpeningVarietyIfEnabled() {
+        if (!currentPrefs.botOpeningVariety) return
+        openingVarietyMemory.commitFinishedGame(gameReview.getUciMoves())
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putString("opening_variety_history_json", openingVarietyMemory.encodeJson())
+            .apply()
+    }
 
     private fun previewCandidateOnBoard(uci: String, counterUci: String? = null) {
         val mv = Move.fromUci(uci) ?: return
@@ -344,6 +358,7 @@ class WebChessActivity : ComponentActivity() {
         adBlockEnabled = studioSp.getBoolean("ad_block", true)
         zenMode = studioSp.getBoolean("zen_mode", false)
         trapTendency = studioSp.getInt("trap_tendency", 50).coerceIn(0, 100)
+        openingVarietyMemory.loadJson(studioSp.getString("opening_variety_history_json", null))
         val initialCandidatesPill = studioSp.getBoolean("candidates_pill", true)
         val initialUiLanguageBn = studioSp.getBoolean("ui_language_bn", false)
         val initialCustomProfiles = BotProfiles.loadCustom(studioSp)
@@ -979,11 +994,13 @@ class WebChessActivity : ComponentActivity() {
                 deltaPawns = gameReview.lastDeltaPawns
             )
 
-            val playerColor = if (lastPlayerIsWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
-            if (lastMovedByColor == playerColor) {
+            val trackColor = if (effectiveAccuracySideIsWhite()) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
+            val isTrackedSide = (lastMovedByColor == trackColor) ||
+                (hudState.botEnabled && currentPrefs.botPlayMode == BotPlayMode.BOTH)
+            if (isTrackedSide) {
                 val lastAcc = gameReview.summary().reviewedMoves.lastOrNull()?.accuracyPct
                 if (lastAcc != null) {
-                    if (lastSelectedComplexityScore >= 52) {
+                    if (pendingMoveComplexityScore >= 52) {
                         complexMoveAccuracies.add(lastAcc)
                     } else {
                         easyMoveAccuracies.add(lastAcc)
@@ -992,7 +1009,7 @@ class WebChessActivity : ComponentActivity() {
             }
             // Feature #8: Track Human Tilt / Momentum across recent moves
             val deltaPawns = gameReview.lastDeltaPawns ?: 0f
-            tiltMomentum = if (lastMovedByColor == playerColor) {
+            tiltMomentum = if (isTrackedSide) {
                 when (cls) {
                     MoveClassification.BRILLIANT, MoveClassification.GREAT -> (tiltMomentum * 0.6f + 0.45f).coerceIn(-1f, 1f)
                     MoveClassification.BEST, MoveClassification.EXCELLENT -> (tiltMomentum * 0.7f + 0.15f).coerceIn(-1f, 1f)
@@ -1004,7 +1021,7 @@ class WebChessActivity : ComponentActivity() {
                 if (cls == MoveClassification.BLUNDER) (tiltMomentum * 0.6f + 0.30f).coerceIn(-1f, 1f) else tiltMomentum
             }
 
-            val oppSevereMistake = (lastMovedByColor != playerColor) &&
+            val oppSevereMistake = (!isTrackedSide) &&
                 (cls == MoveClassification.BLUNDER || (cls == MoveClassification.MISTAKE && abs(deltaPawns) >= 1.5f))
             if (oppSevereMistake) {
                 val msg = if (cls == MoveClassification.BLUNDER) {
@@ -1197,8 +1214,9 @@ class WebChessActivity : ComponentActivity() {
             else -> null
         }
         val diag = engineCoordinator.getMaiaDiagnostics()
-        val ownReviewed = gameReview.ownReviewedMovesCount(lastPlayerIsWhite)
-        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(lastPlayerIsWhite) else summary.estimatedAccuracyPct
+        val accWhite = effectiveAccuracySideIsWhite()
+        val ownReviewed = gameReview.ownReviewedMovesCount(accWhite)
+        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(accWhite) else summary.estimatedAccuracyPct
         val compScore = lastBoard?.let { HumanRealismEngine.computeComplexityScore(it) } ?: lastSelectedComplexityScore
         lastSelectedComplexityScore = compScore
         val govProfile = HumanRealismEngine.calibrateAccuracyGovernor(
@@ -1345,11 +1363,28 @@ class WebChessActivity : ComponentActivity() {
             else -> null to 0
         }
 
+        val threatSummaryText = when {
+            topThreat != null -> when {
+                topThreat.isMateThreat -> botUiText("🚨 Threat: Mate in 1!", "🚨 বিপদ: ১ চালে মেট!")
+                !topThreat.label.isNullOrBlank() -> "⚠ ${topThreat.label}"
+                else -> botUiText("⚠ Threat ${topThreat.move.toUci()} (-${topThreat.gainPawns}p)", "⚠ থ্রেট ${topThreat.move.toUci()} (-${topThreat.gainPawns}p)")
+            }
+            topDanger != null -> {
+                val sqAlg = Square(topDanger.squareIdx).toAlgebraic()
+                botUiText("⚠ Piece at risk on $sqAlg (-${topDanger.netGainPawns}p)", "⚠ $sqAlg পিস ঝুঁকিতে (-${topDanger.netGainPawns}p)")
+            }
+            trapGuide != null && trapGuide.isDefense -> "⚠ ${trapGuide.title}: ${trapGuide.hint}"
+            else -> null
+        }
+
         val bestDefUci = if (alertKind in listOf(1, 2, 4, 6)) {
             lastAnalysis.maiaTopMoves.firstOrNull { it.move !in lastAnalysis.blunderMoves }?.move?.toUci()
         } else null
-        if (hudState.bestDefenseMoveUci != bestDefUci) {
-            hudState = hudState.copy(bestDefenseMoveUci = bestDefUci)
+        if (hudState.bestDefenseMoveUci != bestDefUci || hudState.activeThreatSummary != threatSummaryText) {
+            hudState = hudState.copy(
+                bestDefenseMoveUci = bestDefUci,
+                activeThreatSummary = threatSummaryText
+            )
         }
 
         val premoveBranches = premoveSession.branchPlans()
@@ -1442,7 +1477,8 @@ class WebChessActivity : ComponentActivity() {
         currentBookHud = BookMoveHudState()
         tacticalMotifs = emptyList()
         historyBuffer.clear()
-        if (currentPrefs.botOpeningVariety) openingVarietyMemory.commitFinishedGame(gameReview.getUciMoves())
+        pendingMoveComplexityScore = 25
+        if (currentPrefs.botOpeningVariety) persistOpeningVarietyIfEnabled()
         gameReview.reset()
         cooldownRetryJob?.cancel()
         cooldownRetryJob = null
@@ -1459,6 +1495,7 @@ class WebChessActivity : ComponentActivity() {
             mateBanner = null,
             maiaInsightNote = null,
             bestDefenseMoveUci = null,
+            activeThreatSummary = null,
             antiTiltWarning = null,
             botTiltStateNote = null,
             boardInsights = BoardInsights(),
@@ -1492,6 +1529,7 @@ class WebChessActivity : ComponentActivity() {
         complexMoveAccuracies.clear()
         lastTimingFormulaNote = "Waiting for next bot move"
         lastOpeningBookNote = null
+        pendingMoveComplexityScore = 25
         antiTiltJob?.cancel()
         defenseHideJob?.cancel()
         positionEvalCpCache.clear()
@@ -1507,7 +1545,7 @@ class WebChessActivity : ComponentActivity() {
         currentBookHud = BookMoveHudState()
         tacticalMotifs = emptyList()
         historyBuffer.clear()
-        if (currentPrefs.botOpeningVariety) openingVarietyMemory.commitFinishedGame(gameReview.getUciMoves())
+        if (currentPrefs.botOpeningVariety) persistOpeningVarietyIfEnabled()
         gameReview.reset()
         cooldownRetryJob?.cancel()
         cooldownRetryJob = null
@@ -1523,6 +1561,7 @@ class WebChessActivity : ComponentActivity() {
             mateBanner = null,
             safetyGuardNote = null,
             bestDefenseMoveUci = null,
+            activeThreatSummary = null,
             antiTiltWarning = null,
             botTiltStateNote = null,
             moveCount = 0,
@@ -1685,8 +1724,9 @@ class WebChessActivity : ComponentActivity() {
 
     private fun runSystemSelfCheckAudit() {
         val diag = engineCoordinator.getMaiaDiagnostics()
-        val ownReviewed = gameReview.ownReviewedMovesCount(lastPlayerIsWhite)
-        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(lastPlayerIsWhite) else hudState.accuracyPct
+        val accWhite = effectiveAccuracySideIsWhite()
+        val ownReviewed = gameReview.ownReviewedMovesCount(accWhite)
+        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(accWhite) else hudState.accuracyPct
         val (_, summary) = HumanRealismEngine.runSelfCheckAudit(
             board = lastBoard,
             prefs = currentPrefs,
@@ -1870,6 +1910,7 @@ class WebChessActivity : ComponentActivity() {
             if (parts.size != 2) return@evaluateJavascript
             val cx = parts[0].toFloatOrNull() ?: return@evaluateJavascript
             val cy = parts[1].toFloatOrNull() ?: return@evaluateJavascript
+            @Suppress("DEPRECATION")
             val webScale = webView.scale.takeIf { it.isFinite() && it > 0.2f } ?: 1f
             val token = activeNativeDragToken ?: return@evaluateJavascript
             dispatchWebTapAt(cx * webScale, cy * webScale, SystemClock.uptimeMillis(), token)
@@ -2354,9 +2395,7 @@ class WebChessActivity : ComponentActivity() {
                 tiltMomentum = tiltMomentum,
                 complexityScore = compScore
             )
-            botMoveDelaysMs.addLast(timing.delayMs)
-            while (botMoveDelaysMs.size > 24) botMoveDelaysMs.removeFirst()
-            lastTimingFormulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
+            val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
             startBotMoveJob(
                 board = board,
                 positionKey = positionKey,
@@ -2364,7 +2403,10 @@ class WebChessActivity : ComponentActivity() {
                 delayMs = timing.delayMs,
                 sourceLabel = botUiText("Book", "ওপেনিং বুক"),
                 extraDetail = bookChoice.displayName,
-                analysisForLabel = res
+                analysisForLabel = res,
+                recordTop1Sample = false,
+                matchedTop1Policy = false,
+                timingFormulaNote = formulaNote
             )
             return
         }
@@ -2405,8 +2447,6 @@ class WebChessActivity : ComponentActivity() {
             )
             return
         }
-        botMovesPlayedCount++
-        if (decision.matchedTop1Policy) botTop1MatchesCount++
 
         val styleName = when (currentPrefs.botEngineStyle) {
             BotEngineStyle.MAIA_HUMAN -> if (currentPrefs.botHumanEnhance) "Maia Human" else "Maia Policy"
@@ -2439,9 +2479,7 @@ class WebChessActivity : ComponentActivity() {
             tiltMomentum = tiltMomentum,
             complexityScore = compScore
         )
-        botMoveDelaysMs.addLast(timing.delayMs)
-        while (botMoveDelaysMs.size > 24) botMoveDelaysMs.removeFirst()
-        lastTimingFormulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
+        val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
         startBotMoveJob(
             board = board,
             positionKey = positionKey,
@@ -2449,7 +2487,10 @@ class WebChessActivity : ComponentActivity() {
             delayMs = timing.delayMs,
             sourceLabel = styleName,
             extraDetail = timing.label,
-            analysisForLabel = res
+            analysisForLabel = res,
+            recordTop1Sample = true,
+            matchedTop1Policy = decision.matchedTop1Policy,
+            timingFormulaNote = formulaNote
         )
     }
 
@@ -2460,7 +2501,10 @@ class WebChessActivity : ComponentActivity() {
         delayMs: Long,
         sourceLabel: String,
         extraDetail: String,
-        analysisForLabel: AnalysisResult
+        analysisForLabel: AnalysisResult,
+        recordTop1Sample: Boolean = false,
+        matchedTop1Policy: Boolean = false,
+        timingFormulaNote: String = ""
     ) {
         val generation = botSession.generation()
         if (!botSession.beginDelay(generation, move.toUci())) return
@@ -2496,11 +2540,24 @@ class WebChessActivity : ComponentActivity() {
             } == true || hudState.site == "Lichess" || hudState.site == "Lumichess"
             val maxAttempts = if (lichessTurn) 2 else 3
             var dispatchedAny = false
+            var telemetryRecorded = false
             for (attempt in 0 until maxAttempts) {
                 if (!isBotSessionValid(generation, positionKey)) return@launch
                 val nativeTouch = attempt >= 1
                 val dispatched = executeMoveOnWebBoard(move, BotMoveOrigin.BOT, forceNative = nativeTouch)
-                if (dispatched) dispatchedAny = true
+                if (dispatched) {
+                    dispatchedAny = true
+                    if (!telemetryRecorded) {
+                        telemetryRecorded = true
+                        botMoveDelaysMs.addLast(safeDelay)
+                        while (botMoveDelaysMs.size > 24) botMoveDelaysMs.removeFirst()
+                        if (recordTop1Sample) {
+                            botMovesPlayedCount++
+                            if (matchedTop1Policy) botTop1MatchesCount++
+                        }
+                        if (timingFormulaNote.isNotBlank()) lastTimingFormulaNote = timingFormulaNote
+                    }
+                }
                 botSession.beginConfirm(generation)
                 hudState = hudState.copy(
                     botStatus = "MOVING",
@@ -2836,6 +2893,9 @@ class WebChessActivity : ComponentActivity() {
         syncPremoveUi(message = botUiText("Maia is predicting opponent replies and preparing premove...", "Maia প্রতিপক্ষের চাল অনুমান করে প্রিমুভ তৈরি করছে..."), force = true)
 
         smartPremoveJob = lifecycleScope.launch {
+            val accWhite = effectiveAccuracySideIsWhite()
+            val ownRev = gameReview.ownReviewedMovesCount(accWhite)
+            val liveAcc = if (ownRev > 0) gameReview.sideAccuracyPct(accWhite) else hudState.accuracyPct
             val options = try {
                 engineCoordinator.prepareSmartPremoveOptions(
                     board = board,
@@ -2844,7 +2904,10 @@ class WebChessActivity : ComponentActivity() {
                     opponentRating = hudState.opponentRating,
                     ourSideIsWhite = (botColorForCurrentGame() ?: board.sideToMove.opposite()) == com.maiavision.chess.Color.WHITE,
                     maxPredictions = currentPrefs.premoveMaxPredictions,
-                    minConfidencePct = currentPrefs.premoveMinConfidencePct
+                    minConfidencePct = currentPrefs.premoveMinConfidencePct,
+                    liveAccuracyPct = liveAcc,
+                    ownReviewedMoves = ownRev,
+                    ownClockMs = myClockMs
                 )
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
@@ -3222,7 +3285,11 @@ class WebChessActivity : ComponentActivity() {
             botHumanEnhance = spec.humanEnhance,
             botInstantMoveAnim = spec.instantAnim,
             botOpeningBookEnabled = spec.openingBook,
+            botOpeningVariety = spec.openingVariety,
             botHumanTimeManagement = spec.humanTimeManagement,
+            humanAccuracyGovernor = spec.humanAccuracyGovernor,
+            eloScaledBookDepth = spec.eloScaledBookDepth,
+            humanTouchPhysics = spec.humanTouchPhysics,
             speedPreset = speed,
             pollingIntervalMs = if (speed != SpeedPreset.AUTO) speed.pollingMs else currentPrefs.pollingIntervalMs
         )
@@ -3260,7 +3327,11 @@ class WebChessActivity : ComponentActivity() {
             humanEnhance = p.botHumanEnhance,
             instantAnim = p.botInstantMoveAnim,
             openingBook = p.botOpeningBookEnabled,
+            openingVariety = p.botOpeningVariety,
             humanTimeManagement = p.botHumanTimeManagement,
+            humanAccuracyGovernor = p.humanAccuracyGovernor,
+            eloScaledBookDepth = p.eloScaledBookDepth,
+            humanTouchPhysics = p.humanTouchPhysics,
             isCustom = true
         )
         val updatedList = (hudState.customBotProfiles.filter { it.title != clean } + spec).takeLast(8)
@@ -4180,7 +4251,9 @@ class WebChessActivity : ComponentActivity() {
         var resetHappened = false
         if (samePiecePlacement(parsedRaw, ChessBoard.startingPosition()) &&
             parsedRaw.sideToMove == com.maiavision.chess.Color.WHITE &&
-            gameReview.getUciMoves().size >= 2
+            gameReview.getUciMoves().isNotEmpty() &&
+            lastBoard != null &&
+            !samePiecePlacement(lastBoard!!, ChessBoard.startingPosition())
         ) {
             resetForNewGame()
             resetHappened = true
@@ -4221,12 +4294,14 @@ class WebChessActivity : ComponentActivity() {
         val viewerColor = if (effectivePlayerWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
         val legalNow = MoveGenerator.generateLegalMoves(parsed)
         if (samePiecePlacement(parsed, ChessBoard.startingPosition()) && prevBoard == null) {
+            if (gameReview.getUciMoves().isNotEmpty()) persistOpeningVarietyIfEnabled()
             gameReview.reset()
             lastOpeningName = null
             activeMoveBadge = null
             lastMoveToSquare = null
             prevEvalWhiteCp = 25
             pendingBadgeEval = false
+            pendingMoveComplexityScore = 25
             tiltMomentum = 0f
             arrowCanvas.triggerMoveTrailAndRipple(null, null, dramatic = false)
         } else if (legalNow.isEmpty()) {
@@ -4330,6 +4405,7 @@ class WebChessActivity : ComponentActivity() {
             }
             pendingBadgeFen = positionKey
             pendingBadgeEval = lastMoveToSquare != null
+            pendingMoveComplexityScore = HumanRealismEngine.computeComplexityScore(prevBoard)
             evalBeforePendingMoveCp = positionEvalCpCache[lastFen] ?: prevEvalWhiteCp
             evalBeforePendingMoveMate = positionEvalMateCache[lastFen]
         }

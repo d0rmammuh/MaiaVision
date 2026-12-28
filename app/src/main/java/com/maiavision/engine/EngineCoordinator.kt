@@ -3,6 +3,7 @@ package com.maiavision.engine
 import android.content.Context
 import android.util.LruCache
 import com.maiavision.BotMoveSelector
+import com.maiavision.HumanRealismEngine
 import com.maiavision.SmartPremoveOption
 import com.maiavision.assets.MaiaModelSlot
 import com.maiavision.assets.ModelManager
@@ -127,24 +128,45 @@ class EngineCoordinator(
         return maiaOk
     }
 
-    private fun buildCacheKey(
+    internal fun buildCacheKey(
         fen: String,
         prefs: OverlayPreferences,
         opponentRating: Int?,
         isTimeScramble: Boolean,
         history: List<ChessBoard>
-    ): String {
-        val boardPart = fen.split(' ').take(4).joinToString(" ")
-        val oppBucket = opponentRating?.let { (it / 50) * 50 } ?: -1
-        val historyKey = if (activeModelSlot == MaiaModelSlot.PRO) {
-            history.takeLast(8).joinToString(",") { it.toFen().substringBefore(' ') }.hashCode()
-        } else 0
-        return "$boardPart|${activeModelSlot?.slotKey}|${prefs.maiaElo1}|${prefs.maiaElo2}|" +
-            "$oppBucket|$isTimeScramble|$historyKey|" +
-            "${prefs.bulletBotFastPath}|${prefs.bulletTurboMode}|${prefs.speedPreset.name}|" +
-            "${prefs.blunderShieldEnabled}|${prefs.botBlunderGuard}|${prefs.botActiveForEngine}|" +
-            "${prefs.maiaHumanLookahead}|${prefs.maiaLookaheadCandidates}|" +
-            "${prefs.maiaLookaheadPolicyPct}|${prefs.maiaValueScoring}|${prefs.botHumanEnhance}"
+    ): String = computePositionCacheKey(
+        fen = fen,
+        slotKey = activeModelSlot?.slotKey,
+        isProSlot = activeModelSlot == MaiaModelSlot.PRO,
+        prefs = prefs,
+        opponentRating = opponentRating,
+        isTimeScramble = isTimeScramble,
+        history = history
+    )
+
+    companion object {
+        internal fun computePositionCacheKey(
+            fen: String,
+            slotKey: String?,
+            isProSlot: Boolean,
+            prefs: OverlayPreferences,
+            opponentRating: Int?,
+            isTimeScramble: Boolean,
+            history: List<ChessBoard>
+        ): String {
+            val boardPart = fen.split(' ').take(4).joinToString(" ")
+            val oppBucket = opponentRating?.let { (it / 50) * 50 } ?: -1
+            val historyKey = if (isProSlot) {
+                history.takeLast(8).joinToString(",") { it.toFen().substringBefore(' ') }.hashCode()
+            } else 0
+            return "$boardPart|$slotKey|${prefs.maiaElo1}|${prefs.maiaElo2}|" +
+                "$oppBucket|$isTimeScramble|$historyKey|" +
+                "${prefs.bulletBotFastPath}|${prefs.bulletTurboMode}|${prefs.speedPreset.name}|" +
+                "${prefs.blunderShieldEnabled}|${prefs.botBlunderGuard}|${prefs.botActiveForEngine}|" +
+                "${prefs.maiaHumanLookahead}|${prefs.maiaLookaheadCandidates}|" +
+                "${prefs.maiaLookaheadPolicyPct}|${prefs.maiaValueScoring}|${prefs.botHumanEnhance}|" +
+                "${prefs.humanAccuracyGovernor}|${prefs.botEngineStyle.name}"
+        }
     }
 
     fun analyzePosition(
@@ -567,7 +589,10 @@ class EngineCoordinator(
         opponentRating: Int?,
         ourSideIsWhite: Boolean,
         maxPredictions: Int,
-        minConfidencePct: Int
+        minConfidencePct: Int,
+        liveAccuracyPct: Int = 0,
+        ownReviewedMoves: Int = 0,
+        ownClockMs: Long = 60_000L
     ): List<SmartPremoveOption> = withContext(Dispatchers.Default) {
         val ourColor = if (ourSideIsWhite) Color.WHITE else Color.BLACK
         if (!maiaEngine.isLoaded || board.sideToMove == ourColor) return@withContext emptyList()
@@ -607,6 +632,17 @@ class EngineCoordinator(
                 includeContinuation = false,
                 lightweight = bulletLike
             )
+            val childComp = HumanRealismEngine.computeComplexityScore(afterOpp)
+            val gov = HumanRealismEngine.calibrateAccuracyGovernor(
+                targetElo = prefs.maiaElo1,
+                liveAccuracyPct = liveAccuracyPct,
+                ownReviewedMoves = ownReviewedMoves,
+                complexityScore = childComp,
+                plyCount = history.size + 1,
+                ownClockMs = ownClockMs,
+                enabled = prefs.humanAccuracyGovernor,
+                eloScaledBookDepth = prefs.eloScaledBookDepth
+            )
             val response = BotMoveSelector.selectMove(
                 board = afterOpp,
                 analysis = childAnalysis,
@@ -615,7 +651,9 @@ class EngineCoordinator(
                 humanVariation = prefs.botHumanVariation,
                 random = Random(oppRec.move.toUci().hashCode() * 31 + prefs.maiaElo1),
                 humanEnhance = prefs.botHumanEnhance,
-                moveCountPlies = history.size + 1
+                moveCountPlies = history.size + 1,
+                temperatureScale = gov.temperatureScale,
+                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance
             ) ?: return@mapNotNull null
             val afterResponse = runCatching { afterOpp.applyMove(response) }.getOrNull() ?: return@mapNotNull null
             SmartPremoveOption(

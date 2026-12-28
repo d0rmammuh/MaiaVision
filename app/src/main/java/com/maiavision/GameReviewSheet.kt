@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -45,7 +46,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -1591,7 +1591,7 @@ private fun MiniBoardReplayCard(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = pal.primary, modifier = Modifier.size(13.dp))
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = pal.primary, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(AppStrings.t(LocalAppBn.current, "Jump Site"), color = pal.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }

@@ -141,11 +141,12 @@ internal object BotHumanTiming {
         val surpriseExtraMs = if (justFacedSurprise && !fastBullet && (clockMs <= 0L || clockMs >= 6000L)) {
             260L + (random.nextDouble() * 340.0).toLong()
         } else 0L
-        // v24.1 Deep-calculate moment in complex non-bullet positions when plenty of clock remains
+        // v24.1 Deep-calculate moment in complex non-bullet positions when plenty of clock remains (scaled by Base Delay)
         val isDeepComplex = !fastBullet && !quickMove && clampedComp >= 58 && (uncertain || gap < 0.18f) && (clockMs <= 0L || clockMs >= 35_000L)
         val deepCalcExtraMs = if (isDeepComplex && random.nextDouble() < 0.42) {
-            val maxExtra = if (clockMs > 0L) (clockMs * 0.09).toLong().coerceIn(800L, 4200L) else 3200L
-            (750L + random.nextDouble() * maxExtra).toLong()
+            val baseScale = (base / 700.0).coerceIn(0.35, 1.35)
+            val maxExtra = (if (clockMs > 0L) (clockMs * 0.08).toLong().coerceIn(700L, 4000L) else 3000L) * baseScale
+            ((550.0 * baseScale) + random.nextDouble() * maxExtra).toLong()
         } else 0L
 
         val rawMs = base * clockFactor * contextFactor * complexityFactor * tiltFactor * jitter * drift * hesitation +
@@ -175,9 +176,10 @@ internal object BotHumanTiming {
         }
 
         val upperBoundMs = if (deepCalcExtraMs > 0L) 7200L else if (clampedComp >= 60) 4200L else 2800L
+        val deepFloorMs = (base * 1.45).toLong().coerceIn(650L, 1600L)
         return when {
             isRecapture -> Decision(rawMs.toLong().coerceIn(80L, 650L), "recapture-flow", breakdownStr)
-            deepCalcExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(1600L, upperBoundMs), "deep-calculate", breakdownStr)
+            deepCalcExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(deepFloorMs, upperBoundMs), "deep-calculate", breakdownStr)
             outOfBookExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(280L, upperBoundMs), "out-of-book", breakdownStr)
             surpriseExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(260L, upperBoundMs), "surprise-check", breakdownStr)
             clampedTilt <= -0.45f && !uncertain -> Decision(rawMs.toLong().coerceIn(200L, upperBoundMs), "calm-stabilize", breakdownStr)
