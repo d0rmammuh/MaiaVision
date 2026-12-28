@@ -1,5 +1,12 @@
 package com.maiavision
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,13 +23,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -35,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -44,7 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Liquid Glass In-App "What's New" Changelog Modal (v18.5).
+ * Liquid Glass In-App "What's New" Changelog Modal.
  */
 @Composable
 internal fun ChangelogModal(
@@ -52,11 +60,11 @@ internal fun ChangelogModal(
     uiLanguageBn: Boolean = false,
     onClose: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB8030712))
+            .background(Color(0xC2030712))
             .pointerInput(Unit) { detectTapGestures(onTap = { onClose() }) },
         contentAlignment = Alignment.Center
     ) {
@@ -64,7 +72,7 @@ internal fun ChangelogModal(
             shape = shape,
             color = Color.Transparent,
             border = BorderStroke(
-                1.dp,
+                1.2.dp,
                 Brush.linearGradient(listOf(theme.primary.copy(alpha = 0.85f), theme.secondary.copy(alpha = 0.85f)))
             ),
             shadowElevation = 24.dp,
@@ -78,11 +86,11 @@ internal fun ChangelogModal(
                 modifier = Modifier
                     .background(
                         Brush.verticalGradient(
-                            listOf(theme.surfaceTint.copy(alpha = 0.97f), Color(0xFA070B1A))
+                            listOf(theme.surfaceTint.copy(alpha = 0.98f), Color(0xFC060A17))
                         )
                     )
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -91,16 +99,33 @@ internal fun ChangelogModal(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = theme.primary, modifier = Modifier.size(20.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(theme.primary.copy(alpha = 0.16f))
+                                .border(1.dp, theme.primary.copy(alpha = 0.4f), RoundedCornerShape(11.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = theme.primary, modifier = Modifier.size(19.dp))
+                        }
                         Column {
-                            Text(if (uiLanguageBn) "v${BuildConfig.VERSION_NAME}-এ নতুন কী" else "What's New in v${BuildConfig.VERSION_NAME}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("Maia Vision • Made by @Dormammuh", color = Color(0xFF94A3B8), fontSize = 10.5.sp)
+                            Text(if (uiLanguageBn) "v${BuildConfig.VERSION_NAME}-এ নতুন কী" else "What's New in v${BuildConfig.VERSION_NAME}", color = Color.White, fontFamily = OutfitFontFamily, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Maia Vision • @Dormammuh", color = Color(0xFF94A3B8), fontSize = 11.sp)
                         }
                     }
-                    IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color(0xFFCBD5E1), modifier = Modifier.size(18.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                    ) {
+                        IconButton(onClick = onClose, modifier = Modifier.fillMaxSize()) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color(0xFFCBD5E1), modifier = Modifier.size(17.dp))
+                        }
                     }
                 }
 
@@ -110,12 +135,12 @@ internal fun ChangelogModal(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ChangelogEntry("v23.9", initiallyOpen = true, details = "MaiaVision v23.9.0 Studio Polish: Maia Candidates defaults to the expanded card and shrinks to a 1-line compact pill matching the Command Pill via Hide (or <15s Low-Clock Auto-Compact), with single-tap board preview and double-tap play. Added Live Arrow Lab Preview in Display settings, Board Badge & Tag scaling (Compact/Normal/Large), Punish! opponent blunder target rings, Passed-Pawn Promotion Runways, animated vector/emoji board markers (🔱 Fork, 📌 Pin laser, 🔥 Danger pulse, 🪤 Trap / 🛡️ Counter / ⛔ Avoid guides, entrance arrow animation), and human-realistic Out-of-Book pauses, Opening Rhythm & Swindle Fighting Mode.")
+                    ChangelogEntry("v23.9", initiallyOpen = true, details = "MaiaVision v23.9.0 Studio Polish: Maia Candidates defaults to the expanded card and shrinks to a 1-line compact pill matching the Command Pill via Hide (or <15s Low-Clock Auto-Compact), with single-tap board preview and double-tap play. Unified board badge scaling (Compact/Normal/Large) across every King Safety, material gain, premove, passed-pawn, tactical motif, and stealth badge. Upgraded Liquid Glass UI across Command Pill, Bot Bar, Candidates Card, Settings Drawer, Changelog & Home Launcher, plus Live Arrow Lab Preview, Punish! target rings, Passed-Pawn Promotion Runways, animated vector/emoji board markers, and Out-of-Book/Swindle human timing.")
                     ChangelogEntry("v23.8", initiallyOpen = false, details = "Lichess Atomic Move Fix: replaced overlapping JS pointer-drag + native drag retry with clean trusted tap-select/tap-destination transport, stale partial-FEN rejection and promotion tap confirmation. Trap Tendency now influences actual bot move choice with Maia value safety bounds. Eval Bar stabilised with current-FEN-only EMA + deadband (no reverse-logistic score swing). Added Arrow Style Lab (Neon/Dashed/Clean, thickness, animation) and working Gesture Layer. Removed all remaining Auto-Match Opp ELO state/helpers. Maia Candidates pill mode now rounds the card shell and Top-3 rows. Rebuilt Floating Engine Panel to the Final Glassmorphism mockup with bundled Google Outfit font, gradient Maia ELO branding, 23M/latency/Eval strip, gradient border and 6 compact single-row action icons. Game Review now pairs exact pre-position FEN evals, uses Win%-loss CAPS-style labels with blended harmonic/arithmetic accuracy and a fixed-column aligned move grid.")
                     ChangelogEntry("v23.7.1", initiallyOpen = false, details = "Lichess move execution & turn-sync overhaul: fixed post-move grid-diff reset and unchanged-placement turn flips that ping-ponged FEN and starved the bot delay job; Lichess piece positions now read from target inline transforms instead of mid-animation rects (no 1-square early/late placement); dedicated Lichess Chessground JS PointerEvent move sequence at exact CSS square centers with token-cancellation of overlapping sequences, Lichess promotion picker support, and cancellation of orphaned native touch callbacks on position change; uniform WebView scale for square board geometry.")
                     ChangelogEntry("v23.7", initiallyOpen = false, details = "Bot Trap Tendency slider (0-100%) controlling Opening Trap hunting; EMA-smoothed Eval Bar (600ms tween + smoothed Win%/Eval text) to stop cross-engine bar jumps; Chess.com-style Centipawn-Loss (10/25/50/100/300) review classification with CAPS Win% accuracy and fixed-width move list columns (24dp move number, 64dp badge pill); Pill-Shaped Candidate Rows option in Display settings (34dp slim pill rows); Auto-Match Opp ELO UI & automatic triggers removed and Lumichess domain/platform option added; Bot Profiles card removed from Bot tab UI; redesigned single-row 6-button floating engine pill (46x44dp mini buttons, icon 17dp, label 8.5sp, 8dp container padding).")
                     ChangelogEntry("v23.6", initiallyOpen = false, details = "Human Bullet & Full Bangla/English Optimization: Maia Lookahead Controls completely removed — opponent Maia ELO always follows real opponent rating. Human Lookahead and bot selection unified into one authoritative ranking (no third hardcoded re-score pass overriding Policy Intuition); Pass-1 ONNX evaluations reused without duplicate forward passes. Min-max value stretching replaced with natural policy intuition + bounded value sensitivity; endgame slider override removed. Bullet gets true Stage-1 intermediate bot-ready result, smarter continuous clock pacing, natural bell-shaped rhythm, cooldown auto-retry (no position stalls), faster native touch fallback and bounded confirmation recovery. New Opening Variety Memory avoids repeating identical opening lines. Duplicate UI controls removed. Prettier collision-free board markers with vector chevrons, and full live Bengali/English switching across tabs, guides, pills, candidate card, premove and review screens without reloading the board.")
-                    ChangelogEntry("v23.5", initiallyOpen = true, details = "Keep Screen On & Smart/Manual Premove: New persistent Keep Screen On modes (Off, While Bot Active default, On Chess Page) prevent Android display timeout during bot play via FLAG_KEEP_SCREEN_ON while still pausing when the app goes to background. Smart Premove uses Maia opponent prediction and Value selection to precompute responses, verifies exact resulting FEN + legal moves and cancels on surprise moves. Manual Premove arms your chosen UCI/SAN or Maia-suggested move through native site touch-drag premove with a dedicated PremoveSession guard so normal auto-play never double-fires. Premove draws a solid BLACK arrow (#000000) with crisp white outline and PREMOVE label on opponent turns, even when My Turn Only is enabled. Added cancel guard and TTL safety tests.")
+                    ChangelogEntry("v23.5", initiallyOpen = false, details = "Keep Screen On & Smart/Manual Premove: New persistent Keep Screen On modes (Off, While Bot Active default, On Chess Page) prevent Android display timeout during bot play via FLAG_KEEP_SCREEN_ON while still pausing when the app goes to background. Smart Premove uses Maia opponent prediction and Value selection to precompute responses, verifies exact resulting FEN + legal moves and cancels on surprise moves. Manual Premove arms your chosen UCI/SAN or Maia-suggested move through native site touch-drag premove with a dedicated PremoveSession guard so normal auto-play never double-fires. Premove draws a solid BLACK arrow (#000000) with crisp white outline and PREMOVE label on opponent turns, even when My Turn Only is enabled. Added cancel guard and TTL safety tests.")
                     ChangelogEntry("v23.1", details = "Maia-Only Engine & Human Settings Fix: All engine roles now run on Maia Policy + Value — analysis, candidate evaluation, lookahead, threat/continuation line, eval bar and game review. Fixed Human Lookahead live refresh, Policy % balance, Human Enhance cache invalidation, live timer restart on Variation/Timing/Delay changes, fixed Base Delay when Smart Timing is OFF and non-stalling guard fallback. Cleaner Maia-only panels, larger touch targets, always-visible slider notes and taller safe-area bottom sheet.")
                     ChangelogEntry("v23.0", "Stability, Security & Human Bot: Best Move Now waits for complete matching-FEN analysis; exact en-passant/castling FEN reconciliation and main-thread bridge state; BotGameSession state machine; weighted ECO Opening Book fast-path and position-aware human timing; HTTPS-only + SHA-256 model downloads, domain-whitelisted bridge, backup disabled and R8 release builds; compact phone bottom sheet, collapsible groups, Bangla/English toggle and bot-move ring highlight.")
                     ChangelogEntry("v20.5", "Overlap-Free Badges, Instant Blunder Shield & Expandable Guides: Larger tablet-scaled King Safety & Arrow pills that avoid move badges; Mate-in-1 and hanging-piece Don't Play alerts; tap-to-expand guide cards with Best/Avoid tips.")
@@ -137,9 +162,9 @@ internal fun ChangelogModal(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
-                        .clip(RoundedCornerShape(MvDimens.ControlRadius))
-                        .background(theme.primary.copy(alpha = 0.24f))
-                        .border(1.dp, theme.primary.copy(alpha = 0.65f), RoundedCornerShape(MvDimens.ControlRadius))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.horizontalGradient(listOf(theme.primary.copy(alpha = 0.28f), theme.secondary.copy(alpha = 0.24f))))
+                        .border(1.dp, theme.primary.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
                         .clickable { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -156,25 +181,52 @@ internal fun ChangelogModal(
 @Composable
 private fun ChangelogEntry(version: String, details: String, initiallyOpen: Boolean = false) {
     var open by remember { mutableStateOf(initiallyOpen) }
-    val shape = RoundedCornerShape(MvDimens.ControlRadius)
+    val chevronRot by animateFloatAsState(if (open) 180f else 0f, tween(180), label = "changelogRot")
+    val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .background(if (open) Color(0x1438BDF8) else Color.White.copy(alpha = 0.045f))
+            .border(1.dp, if (open) Color(0x4538BDF8) else Color.White.copy(alpha = 0.10f), shape)
             .clickable { open = !open }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(version, color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text(
-            text = details,
-            color = Color(0xFFCBD5E1),
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
-            maxLines = if (open) Int.MAX_VALUE else 2,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(version, color = Color(0xFF38BDF8), fontFamily = OutfitFontFamily, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = Color(0xFF94A3B8),
+                modifier = Modifier.size(16.dp).rotate(chevronRot)
+            )
+        }
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+        ) {
+            Text(
+                text = details,
+                color = Color(0xFFCBD5E1),
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+        }
+        if (!open) {
+            Text(
+                text = details,
+                color = Color(0xFF94A3B8),
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

@@ -1,27 +1,24 @@
 package com.maiavision
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,38 +36,27 @@ import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DragIndicator
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NearMe
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,28 +65,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maiavision.assets.MaiaModelSlot
-import com.maiavision.assets.MaiaSlotStatus
-import com.maiavision.chess.BoardInsights
-import com.maiavision.chess.BoardInsightsAnalyzer
-import com.maiavision.chess.KingSafetyLevel
-import com.maiavision.chess.WdlProbs
 import com.maiavision.engine.MaiaDiagnosticsSnapshot
+import kotlinx.coroutines.flow.StateFlow
 
-private val OutfitFontFamily = FontFamily(Font(R.font.outfit))
+internal val OutfitFontFamily = FontFamily(Font(R.font.outfit))
 
 // Shared dock card width upper bound so BotQuickBar and MaiaCommandPillV2 align cleanly without overflowing 360dp phones.
 internal val CommandDockCardWidth = 366.dp
@@ -518,289 +501,309 @@ internal fun BotQuickBar(
         paused -> if (uiLanguageBn) "বিরতি" else "PAUSED"
         else -> if (uiLanguageBn) "বট চালু" else "BOT ON"
     }
-    val turboLabel = if (uiLanguageBn) {
-        if (bulletTurbo) "টার্বো" else "টার্বো"
-    } else {
-        "TURBO"
-    }
+    val turboLabel = if (uiLanguageBn) "টার্বো" else "TURBO"
     val expandedLabel = when {
         !enabled -> if (uiLanguageBn) "বট বন্ধ" else "BOT OFF"
         paused -> if (uiLanguageBn) "বট বিরতি" else "BOT PAUSED"
         else -> if (uiLanguageBn) "বট চালু · $phaseText" else "BOT ON · $phaseText"
     }
 
-    if (!expanded) {
-        // True wrap-content glass capsule pill with direct Bot ON/OFF + Bullet Turbo ON/OFF button.
-        Surface(
-            shape = CircleShape,
-            color = Color(0xF60E172B),
-            border = BorderStroke(
-                1.dp,
-                if (bulletTurbo && enabled) Color(0xFFFBBF24).copy(alpha = 0.58f)
-                else accent.copy(alpha = if (enabled) 0.55f else 0.28f)
-            ),
-            shadowElevation = 10.dp,
-            modifier = modifier.widthIn(max = CommandDockCardWidth)
-        ) {
-            Row(
-                modifier = Modifier.height(44.dp).padding(start = 5.dp, end = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+    AnimatedContent(
+        targetState = expanded,
+        transitionSpec = { fadeIn(tween(170)).togetherWith(fadeOut(tween(120))) },
+        label = "botQuickBarMorph"
+    ) { isExpanded ->
+        if (!isExpanded) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xF60C1428),
+                border = BorderStroke(
+                    1.dp,
+                    if (bulletTurbo && enabled) Color(0xFFFBBF24).copy(alpha = 0.62f)
+                    else accent.copy(alpha = if (enabled) 0.56f else 0.30f)
+                ),
+                shadowElevation = 12.dp,
+                modifier = modifier.widthIn(max = CommandDockCardWidth)
             ) {
                 Row(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = if (enabled) 0.18f else 0.10f))
-                        .clickable { onToggleBot() }
-                        .padding(horizontal = 9.dp),
+                    modifier = Modifier.height(44.dp).padding(horizontal = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PowerSettingsNew,
-                        contentDescription = if (enabled) "Turn bot off" else "Turn bot on",
-                        tint = if (enabled || paused) accent else Color(0xFFCBD5E1),
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = compactLabel,
-                        color = Color(0xFFF1F5F9),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    if (enabled && progress in 0.001f..0.999f) {
-                        LinearProgressIndicator(
-                            progress = { progress.coerceIn(0f, 1f) },
-                            modifier = Modifier.width(18.dp).height(3.dp).clip(CircleShape),
-                            color = Color(0xFF38BDF8),
-                            trackColor = Color(0xFF24324B)
-                        )
-                    }
-                }
-
-                // Bullet Turbo Mode quick toggle button directly on the Bot pill
-                Row(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (bulletTurbo) Color(0xFFF59E0B).copy(alpha = 0.22f)
-                            else Color(0xFF17233B)
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (bulletTurbo) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color(0x3394A3B8),
-                            shape = CircleShape
-                        )
-                        .clickable { onToggleBulletTurbo() }
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = "Toggle Bullet Turbo Mode",
-                        tint = turboAccent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = turboLabel,
-                        color = if (bulletTurbo) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                if (clockMs > 0L) {
-                    Box(
-                        modifier = Modifier
-                            .height(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF1A2842))
-                            .padding(horizontal = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = formatPillClockMs(clockMs),
-                            color = if (clockMs < 15000L) Color(0xFFF87171) else Color(0xFF67E8F9),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                BotCircleAction(
-                    icon = Icons.Rounded.Settings,
-                    description = "Bot settings",
-                    tint = if (enabled) Color(0xFF67E8F9) else Color(0xFFCBD5E1),
-                    onClick = onOpenSettings
-                )
-                BotCircleAction(
-                    icon = Icons.Rounded.KeyboardArrowDown,
-                    description = "Expand bot panel",
-                    tint = Color(0xFFCBD5E1),
-                    onClick = { expanded = true }
-                )
-            }
-        }
-    } else {
-        val cardShape = RoundedCornerShape(22.dp)
-        Surface(
-            shape = cardShape,
-            color = Color.Transparent,
-            border = BorderStroke(1.dp, accent.copy(alpha = if (enabled) 0.48f else 0.24f)),
-            shadowElevation = 12.dp,
-            modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .background(Brush.verticalGradient(listOf(Color(0xFA121D32), Color(0xFC0B1425))))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
                     Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(accent.copy(alpha = 0.14f))
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = if (enabled) 0.18f else 0.10f))
+                            .border(0.8.dp, accent.copy(alpha = if (enabled) 0.40f else 0.18f), CircleShape)
                             .clickable { onToggleBot() }
-                            .padding(horizontal = 9.dp),
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PowerSettingsNew,
-                            contentDescription = null,
-                            tint = if (enabled) accent else Color(0xFFCBD5E1),
-                            modifier = Modifier.size(17.dp)
+                            contentDescription = if (enabled) "Turn bot off" else "Turn bot on",
+                            tint = if (enabled || paused) accent else Color(0xFFCBD5E1),
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = expandedLabel,
-                            color = Color(0xFFF8FAFC),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = compactLabel,
+                            color = Color(0xFFF1F5F9),
+                            fontFamily = OutfitFontFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false
+                        )
+                        if (enabled && progress in 0.001f..0.999f) {
+                            LinearProgressIndicator(
+                                progress = { progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.width(18.dp).height(3.dp).clip(CircleShape),
+                                color = Color(0xFF38BDF8),
+                                trackColor = Color(0xFF24324B)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (bulletTurbo) Color(0xFFF59E0B).copy(alpha = 0.22f)
+                                else Color(0xFF16223B)
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (bulletTurbo) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color(0x3394A3B8),
+                                shape = CircleShape
+                            )
+                            .clickable { onToggleBulletTurbo() }
+                            .padding(horizontal = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "Toggle Bullet Turbo Mode",
+                            tint = turboAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = turboLabel,
+                            color = if (bulletTurbo) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                            fontFamily = OutfitFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
+
                     if (clockMs > 0L) {
                         Box(
-                            modifier = Modifier.height(28.dp).clip(CircleShape).background(Color(0xFF1A2842)).padding(horizontal = 8.dp),
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF162440))
+                                .border(0.8.dp, Color(0x3338BDF8), CircleShape)
+                                .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = formatPillClockMs(clockMs),
                                 color = if (clockMs < 15000L) Color(0xFFF87171) else Color(0xFF67E8F9),
+                                fontFamily = OutfitFontFamily,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
                         }
                     }
-                    if (enabled) {
-                        BotCircleAction(
-                            icon = if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                            description = if (paused) "Resume bot" else "Pause bot",
-                            tint = Color(0xFFFBBF24),
-                            diameter = 38.dp,
-                            onClick = onTogglePause
-                        )
-                    }
+
                     BotCircleAction(
                         icon = Icons.Rounded.Settings,
                         description = "Bot settings",
-                        tint = Color(0xFF67E8F9),
-                        diameter = 38.dp,
+                        tint = if (enabled) Color(0xFF67E8F9) else Color(0xFFCBD5E1),
                         onClick = onOpenSettings
                     )
                     BotCircleAction(
-                        icon = Icons.Rounded.KeyboardArrowUp,
-                        description = "Collapse bot panel",
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        description = "Expand bot panel",
                         tint = Color(0xFFCBD5E1),
-                        diameter = 38.dp,
-                        onClick = { expanded = false }
+                        onClick = { expanded = true }
                     )
                 }
-
-                if (enabled && progress > 0.001f) {
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                        color = Color(0xFF38BDF8),
-                        trackColor = Color(0xFF1E2C44)
+            }
+        } else {
+            val cardShape = RoundedCornerShape(24.dp)
+            Surface(
+                shape = cardShape,
+                color = Color.Transparent,
+                border = BorderStroke(
+                    1.1.dp,
+                    Brush.horizontalGradient(
+                        listOf(accent.copy(alpha = if (enabled) 0.58f else 0.32f), Color(0xFF38BDF8).copy(alpha = 0.35f))
                     )
-                }
-
-                Text(
-                    text = AppStrings.t(uiLanguageBn, detail),
-                    color = Color(0xFFAFC0D8),
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ),
+                shadowElevation = 14.dp,
+                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(Brush.verticalGradient(listOf(Color(0xFA111C34), Color(0xFC0A1224))))
+                        .padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = AppStrings.localizeConfig(uiLanguageBn, configLabel),
-                        color = MvColors.TextSecondary,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
                     Row(
-                        modifier = Modifier
-                            .height(24.dp)
-                            .clip(CircleShape)
-                            .background(if (bulletTurbo) Color(0xFFF59E0B).copy(alpha = 0.22f) else Color(0xFF17233B))
-                            .border(
-                                1.dp,
-                                if (bulletTurbo) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color(0x3394A3B8),
-                                CircleShape
-                            )
-                            .clickable { onToggleBulletTurbo() }
-                            .padding(horizontal = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = turboAccent, modifier = Modifier.size(13.dp))
-                        Text(
-                            text = if (uiLanguageBn) {
-                                if (bulletTurbo) "টার্বো চালু" else "টার্বো বন্ধ"
-                            } else {
-                                if (bulletTurbo) "TURBO ON" else "TURBO OFF"
-                            },
-                            color = if (bulletTurbo) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(accent.copy(alpha = 0.16f))
+                                .border(0.8.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(14.dp))
+                                .clickable { onToggleBot() }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PowerSettingsNew,
+                                contentDescription = null,
+                                tint = if (enabled) accent else Color(0xFFCBD5E1),
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = expandedLabel,
+                                color = Color(0xFFF8FAFC),
+                                fontFamily = OutfitFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (clockMs > 0L) {
+                            Box(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF162440))
+                                    .border(0.8.dp, Color(0x3338BDF8), CircleShape)
+                                    .padding(horizontal = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = formatPillClockMs(clockMs),
+                                    color = if (clockMs < 15000L) Color(0xFFF87171) else Color(0xFF67E8F9),
+                                    fontFamily = OutfitFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        if (enabled) {
+                            BotCircleAction(
+                                icon = if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                description = if (paused) "Resume bot" else "Pause bot",
+                                tint = Color(0xFFFBBF24),
+                                diameter = 38.dp,
+                                onClick = onTogglePause
+                            )
+                        }
+                        BotCircleAction(
+                            icon = Icons.Rounded.Settings,
+                            description = "Bot settings",
+                            tint = Color(0xFF67E8F9),
+                            diameter = 38.dp,
+                            onClick = onOpenSettings
+                        )
+                        BotCircleAction(
+                            icon = Icons.Rounded.KeyboardArrowUp,
+                            description = "Collapse bot panel",
+                            tint = Color(0xFFCBD5E1),
+                            diameter = 38.dp,
+                            onClick = { expanded = false }
                         )
                     }
-                    if (lastMoveMs >= 0L) {
-                        Text(
-                            text = "${lastMoveMs}ms",
-                            color = Color(0xFF67E8F9),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
+
+                    if (enabled && progress > 0.001f) {
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                            color = Color(0xFF38BDF8),
+                            trackColor = Color(0xFF1E2C44)
                         )
+                    }
+
+                    Text(
+                        text = AppStrings.t(uiLanguageBn, detail),
+                        color = Color(0xFFAFC0D8),
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = AppStrings.localizeConfig(uiLanguageBn, configLabel),
+                            color = MvColors.TextSecondary,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .height(25.dp)
+                                .clip(CircleShape)
+                                .background(if (bulletTurbo) Color(0xFFF59E0B).copy(alpha = 0.22f) else Color(0xFF17233B))
+                                .border(
+                                    1.dp,
+                                    if (bulletTurbo) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color(0x3394A3B8),
+                                    CircleShape
+                                )
+                                .clickable { onToggleBulletTurbo() }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = turboAccent, modifier = Modifier.size(13.dp))
+                            Text(
+                                text = if (uiLanguageBn) {
+                                    if (bulletTurbo) "টার্বো চালু" else "টার্বো বন্ধ"
+                                } else {
+                                    if (bulletTurbo) "TURBO ON" else "TURBO OFF"
+                                },
+                                color = if (bulletTurbo) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                                fontFamily = OutfitFontFamily,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                        }
+                        if (lastMoveMs >= 0L) {
+                            Text(
+                                text = "${lastMoveMs}ms",
+                                color = Color(0xFF67E8F9),
+                                fontFamily = OutfitFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -820,7 +823,8 @@ private fun BotCircleAction(
         modifier = Modifier
             .size(diameter)
             .clip(CircleShape)
-            .background(Color(0xFF1B2840))
+            .background(Color(0xFF182540))
+            .border(0.8.dp, Color(0x3394A3B8), CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -844,28 +848,42 @@ private fun MiniActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(15.dp)
     val buttonAccent = if (label == "Review") Color(0xFFC084FC) else accent
+    val borderCol by animateColorAsState(
+        targetValue = if (active) Color(0xFF38BDF8) else Color(0xFF283652),
+        animationSpec = tween(160),
+        label = "miniActionBorder"
+    )
+    val fgTint by animateColorAsState(
+        targetValue = if (active) Color(0xFF67E8F9) else buttonAccent,
+        animationSpec = tween(160),
+        label = "miniActionTint"
+    )
     Column(
         modifier = modifier
             .widthIn(min = 44.dp)
-            .height(53.dp)
+            .height(52.dp)
             .clip(shape)
-            .background(if (active) Brush.linearGradient(listOf(Color(0xFF0EA5E9).copy(alpha = 0.30f), Color(0xFF3B82F6).copy(alpha = 0.16f))) else Brush.verticalGradient(listOf(Color(0xFF151E33), Color(0xFF0E1627))))
-            .border(1.dp, if (active) Color(0xFF38BDF8) else Color(0xFF29354D), shape)
+            .background(
+                if (active) Brush.verticalGradient(listOf(Color(0xFF0EA5E9).copy(alpha = 0.28f), Color(0xFF3B82F6).copy(alpha = 0.14f)))
+                else Brush.verticalGradient(listOf(Color(0xFF162038), Color(0xFF0D1528)))
+            )
+            .border(1.dp, borderCol, shape)
             .clickable { onClick() }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = label, tint = if (active) Color(0xFF22D3EE) else buttonAccent, modifier = Modifier.size(19.dp))
+        Icon(icon, contentDescription = label, tint = if (active) Color(0xFF22D3EE) else fgTint, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = AppStrings.t(LocalAppBn.current, label),
-            color = if (active) Color(0xFF67E8F9) else buttonAccent,
-            fontSize = 8.2.sp,
+            color = fgTint,
+            fontFamily = OutfitFontFamily,
+            fontSize = 8.4.sp,
             lineHeight = 10.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false
         )
@@ -974,117 +992,98 @@ internal fun VerticalProMoveCard(
                 }
             }
         } else {
-            val cardShape = if (candidatesPill) RoundedCornerShape(28.dp) else RoundedCornerShape(20.dp)
+            val cardShape = RoundedCornerShape(24.dp)
             Surface(
                 shape = cardShape,
                 color = Color.Transparent,
                 border = BorderStroke(
-                    1.dp,
+                    1.1.dp,
                     Brush.horizontalGradient(
                         listOf(
-                            Color(0xFF38BDF8).copy(alpha = 0.42f),
-                            Color(0xFFA855F7).copy(alpha = 0.34f)
+                            Color(0xFF38BDF8).copy(alpha = 0.50f),
+                            Color(0xFF6366F1).copy(alpha = 0.35f),
+                            Color(0xFFA855F7).copy(alpha = 0.45f)
                         )
                     )
                 ),
-                shadowElevation = 12.dp,
+                shadowElevation = 14.dp,
                 modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
-                        .background(Brush.verticalGradient(listOf(Color(0xF2111B2F), Color(0xF70B1324))))
+                        .background(Brush.verticalGradient(listOf(Color(0xF5111B33), Color(0xFA090F20))))
                         .padding(horizontal = 11.dp, vertical = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(20.dp),
+                        modifier = Modifier.fillMaxWidth().height(24.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF67E8F9), modifier = Modifier.size(11.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF22D3EE).copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF67E8F9), modifier = Modifier.size(11.dp))
+                            }
                             Text(
                                 text = AppStrings.t(LocalAppBn.current, "Maia Candidates"),
-                                color = Color(0xFFCBD5E1),
+                                color = Color(0xFFF1F5F9),
+                                fontFamily = OutfitFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "· ${visibleRows.size}",
+                                color = MvColors.TextMuted,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
                         }
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (onToggleCandidatesPill != null) {
-                                val chipCol = if (candidatesPill) Color(0xFF22D3EE) else Color(0xFF94A3B8)
-                                Row(
-                                    modifier = Modifier
-                                        .height(19.dp)
-                                        .clip(CircleShape)
-                                        .background(chipCol.copy(alpha = if (candidatesPill) 0.16f else 0.10f))
-                                        .border(0.8.dp, chipCol.copy(alpha = 0.45f), CircleShape)
-                                        .clickable { onToggleCandidatesPill() }
-                                        .padding(horizontal = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(5.dp)
-                                            .clip(CircleShape)
-                                            .background(chipCol)
+                            modifier = Modifier
+                                .height(24.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0x2838BDF8), Color(0x2094A3B8))
                                     )
-                                    Text(
-                                        text = AppStrings.t(LocalAppBn.current, if (candidatesPill) "Pill" else "Card"),
-                                        color = if (candidatesPill) Color(0xFF67E8F9) else Color(0xFFCBD5E1),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
+                                )
+                                .border(0.9.dp, Color(0x4564748B), CircleShape)
+                                .clickable {
+                                    isMinimized = true
+                                    manualExpandDuringCompact = false
                                 }
-                            }
+                                .padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Collapse candidates",
+                                tint = Color(0xFFBAE6FD),
+                                modifier = Modifier.size(14.dp)
+                            )
                             Text(
-                                text = AppStrings.t(LocalAppBn.current, "Top ${visibleRows.size}"),
-                                color = MvColors.TextMuted,
+                                text = AppStrings.t(LocalAppBn.current, "Hide"),
+                                color = Color(0xFFE2E8F0),
                                 fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
-                            Row(
-                                modifier = Modifier
-                                    .height(19.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF64748B).copy(alpha = 0.16f))
-                                    .border(0.8.dp, Color(0xFF94A3B8).copy(alpha = 0.35f), CircleShape)
-                                    .clickable {
-                                        isMinimized = true
-                                        manualExpandDuringCompact = false
-                                    }
-                                    .padding(horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = AppStrings.t(LocalAppBn.current, "Hide"),
-                                    color = Color(0xFFCBD5E1),
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Collapse candidates",
-                                    tint = Color(0xFFCBD5E1),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
                         }
                     }
 
                     visibleRows.forEach { row ->
                         val rowAccent = if (row.isBlunder) Color(0xFFEF4444) else row.accentColor
-                        val rowShape = if (candidatesPill) RoundedCornerShape(50) else RoundedCornerShape(11.dp)
-                        val rowHeight = if (candidatesPill) 34.dp else 38.dp
+                        val rowShape = CircleShape
+                        val rowHeight = 36.dp
                         val interactiveRowModifier = if (row.uci.isNotBlank() && (onPreviewCandidateMove != null || onPlayCandidateMove != null)) {
                             Modifier.combinedClickable(
                                 onClick = { onPreviewCandidateMove?.invoke(row.uci) },
@@ -1100,31 +1099,30 @@ internal fun VerticalProMoveCard(
                                 .clip(rowShape)
                                 .background(
                                     when {
-                                        row.isBlunder -> Color(0x30EF4444)
-                                        row.isRecommendedSafe -> Color(0x2610B981)
-                                        row.isTopChoice -> Color(0x2214B8A6)
-                                        else -> Color(0xA6142035)
+                                        row.isBlunder -> Color(0x2CEF4444)
+                                        row.isRecommendedSafe -> Color(0x2410B981)
+                                        row.isTopChoice -> Color(0x2014B8A6)
+                                        else -> Color(0x9E15223B)
                                     }
                                 )
                                 .border(
                                     width = 1.dp,
                                     color = when {
-                                        row.isBlunder -> rowAccent.copy(alpha = 0.48f)
-                                        row.isRecommendedSafe -> Color(0xFF10B981).copy(alpha = 0.46f)
-                                        else -> Color(0x1F94A3B8)
+                                        row.isBlunder -> rowAccent.copy(alpha = 0.45f)
+                                        row.isRecommendedSafe -> Color(0xFF10B981).copy(alpha = 0.45f)
+                                        else -> Color(0x2694A3B8)
                                     },
                                     shape = rowShape
                                 )
                                 .then(interactiveRowModifier)
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            // Slim left accent bar instead of a heavy outlined box.
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(23.dp)
+                                    .height(20.dp)
                                     .clip(CircleShape)
                                     .background(rowAccent)
                             )
@@ -1132,14 +1130,15 @@ internal fun VerticalProMoveCard(
                             Box(
                                 modifier = Modifier
                                     .width(41.dp)
-                                    .height(23.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(rowAccent.copy(alpha = 0.14f)),
+                                    .height(22.dp)
+                                    .clip(CircleShape)
+                                    .background(rowAccent.copy(alpha = 0.15f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = row.ratingBadge.replace("⚡", "").trim(),
                                     color = if (row.isBlunder) Color(0xFFFCA5A5) else rowAccent,
+                                    fontFamily = OutfitFontFamily,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1
@@ -1149,6 +1148,7 @@ internal fun VerticalProMoveCard(
                             Text(
                                 text = row.sanMove,
                                 color = if (row.isBlunder) Color(0xFFFCA5A5) else Color(0xFFF8FAFC),
+                                fontFamily = OutfitFontFamily,
                                 fontSize = 14.sp,
                                 lineHeight = 17.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -1186,7 +1186,6 @@ internal fun VerticalProMoveCard(
                                 }
                             }
 
-                            // Fixed-width trailing slot keeps Eval columns aligned on every row.
                             Box(modifier = Modifier.width(95.dp), contentAlignment = Alignment.CenterEnd) {
                                 if (row.isBlunder) {
                                     Row(
@@ -1209,6 +1208,7 @@ internal fun VerticalProMoveCard(
                                         Text(
                                             text = row.evalLabel,
                                             color = if (row.isRecommendedSafe) Color(0xFF6EE7B7) else Color(0xFFE2E8F0),
+                                            fontFamily = OutfitFontFamily,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
@@ -1259,9 +1259,7 @@ internal fun VerticalProMoveCard(
 
 
 /**
- * Maia Vision v20.3 — Double-Width Jetpack Compose Glass Evaluation Bar.
- * Smoothly animated white/dark-obsidian gradient fill, crisp 0.0 center tick,
- * large bold Eval score (+3.2 / M3), and compact Win% sub-label.
+ * Maia Vision v23.9 — Double-Width Jetpack Compose Glass Evaluation Bar.
  */
 @Composable
 internal fun ComposeGlassEvalBar(
@@ -1273,14 +1271,13 @@ internal fun ComposeGlassEvalBar(
     val targetWhiteFrac = (whiteWinPct.coerceIn(4, 96) / 100f)
     val animWhiteFrac by animateFloatAsState(
         targetValue = targetWhiteFrac,
-        animationSpec = tween(durationMillis = 900, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 820, easing = androidx.compose.animation.core.FastOutSlowInEasing),
         label = "evalBarFill"
     )
     val whiteWinning = whiteWinPct >= 50
     val displayWinPct = if (whiteWinning) whiteWinPct else (100 - whiteWinPct)
-    val barShape = RoundedCornerShape(10.dp)
+    val barShape = RoundedCornerShape(11.dp)
 
-    // White occupies bottom when not flipped (normal White-bottom), top when flipped
     val topIsWhite = isFlipped
     val topFrac = if (topIsWhite) animWhiteFrac else (1f - animWhiteFrac)
     val scoreAtTop = (whiteWinning && topIsWhite) || (!whiteWinning && !topIsWhite)
@@ -1294,13 +1291,13 @@ internal fun ComposeGlassEvalBar(
             1.2.dp,
             Brush.verticalGradient(
                 listOf(
-                    Color(0xFF38BDF8).copy(alpha = 0.55f),
+                    Color(0xFF38BDF8).copy(alpha = 0.62f),
                     Color(0xFF94A3B8).copy(alpha = 0.35f),
-                    Color(0xFF8B5CF6).copy(alpha = 0.55f)
+                    Color(0xFFA855F7).copy(alpha = 0.62f)
                 )
             )
         ),
-        shadowElevation = 8.dp,
+        shadowElevation = 10.dp,
         modifier = modifier.width(34.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -1315,7 +1312,7 @@ internal fun ComposeGlassEvalBar(
                             if (topIsWhite) {
                                 Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE2E8F0)))
                             } else {
-                                Brush.verticalGradient(listOf(Color(0xFF090F1E), Color(0xFF1E293B)))
+                                Brush.verticalGradient(listOf(Color(0xFF080E1C), Color(0xFF1E293B)))
                             }
                         )
                 )
@@ -1325,7 +1322,7 @@ internal fun ComposeGlassEvalBar(
                         .weight(botWeight)
                         .background(
                             if (topIsWhite) {
-                                Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF090F1E)))
+                                Brush.verticalGradient(listOf(Color(0xFF1E293B), Color(0xFF080E1C)))
                             } else {
                                 Brush.verticalGradient(listOf(Color(0xFFE2E8F0), Color(0xFFFFFFFF)))
                             }
@@ -1333,16 +1330,24 @@ internal fun ComposeGlassEvalBar(
                 )
             }
 
+            // Subtle left-edge glass highlight strip
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(2.dp)
+                    .background(Color.White.copy(alpha = 0.14f))
+            )
+
             // Crisp 0.0 center balance tick line
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
                     .height(1.5.dp)
-                    .background(Color(0xFF00D4FF).copy(alpha = 0.65f))
+                    .background(Color(0xFF22D3EE).copy(alpha = 0.72f))
             )
 
-            // Large, bold Eval score + compact Win% anchored at the winning side's end
             Column(
                 modifier = Modifier
                     .align(if (scoreAtTop) Alignment.TopCenter else Alignment.BottomCenter)
@@ -1352,6 +1357,7 @@ internal fun ComposeGlassEvalBar(
                 Text(
                     text = evalScore,
                     color = scoreColor,
+                    fontFamily = OutfitFontFamily,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
@@ -1360,6 +1366,7 @@ internal fun ComposeGlassEvalBar(
                 Text(
                     text = "${displayWinPct}%",
                     color = pctColor,
+                    fontFamily = OutfitFontFamily,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,

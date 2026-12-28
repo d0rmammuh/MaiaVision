@@ -23,7 +23,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -68,7 +67,6 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
@@ -95,23 +93,18 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.LaunchedEffect
@@ -153,30 +146,30 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 // Background: #0B1020 | Surface: #131B2B | Primary: #24C5DE | Secondary: #A855F7
 // ═══════════════════════════════════════════════════════════════════════════════
 
-/** Single source of truth for Studio colors and sizes (shared by all three UI files). */
+/** Single source of truth for Studio colors and sizes (shared by all UI files). */
 internal object MvColors {
-    val Background = ComposeColor(0xFF0B1020)
-    val CardSurface = ComposeColor(0xFF131B2B)
-    val ElevatedSurface = ComposeColor(0xFF1A2438)
-    val SubtleBorder = ComposeColor(0xFF23304A)
-    val Divider = ComposeColor(0xFF1E2940)
-    val PrimaryCyan = ComposeColor(0xFF24C5DE)
+    val Background = ComposeColor(0xFF080D1B)
+    val CardSurface = ComposeColor(0xFF111A2E)
+    val ElevatedSurface = ComposeColor(0xFF18243E)
+    val SubtleBorder = ComposeColor(0xFF283858)
+    val Divider = ComposeColor(0xFF1E2B45)
+    val PrimaryCyan = ComposeColor(0xFF22D3EE)
     val SecondaryPurple = ComposeColor(0xFFA855F7)
     val SuccessGreen = ComposeColor(0xFF10B981)
     val WarningYellow = ComposeColor(0xFFF59E0B)
     val DangerRed = ComposeColor(0xFFEF4444)
     val TextPrimary = ComposeColor(0xFFF8FAFC)
-    val TextSecondary = ComposeColor(0xFF9FAEC4)
-    val TextMuted = ComposeColor(0xFF7C8BA5)
+    val TextSecondary = ComposeColor(0xFFA3B3C9)
+    val TextMuted = ComposeColor(0xFF7B8CA6)
 }
 
 internal object MvDimens {
-    val CardRadius = 14.dp
-    val ControlRadius = 10.dp
-    val ChipRadius = 6.dp
+    val CardRadius = 16.dp
+    val ControlRadius = 11.dp
+    val ChipRadius = 8.dp
     val ControlHeight = 40.dp
-    val CardPadding = 12.dp
-    val Gap = 8.dp
+    val CardPadding = 13.dp
+    val Gap = 9.dp
 }
 
 @Composable
@@ -190,8 +183,18 @@ internal fun MvCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MvColors.CardSurface)
-            .border(1.dp, MvColors.SubtleBorder, shape)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(ComposeColor(0xFF141F36), ComposeColor(0xFF0E1629))
+                )
+            )
+            .border(
+                1.dp,
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(ComposeColor(0xFF31446B), MvColors.SubtleBorder.copy(alpha = 0.72f))
+                ),
+                shape
+            )
             .padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(MvDimens.Gap),
         content = content
@@ -203,8 +206,9 @@ internal fun MvBadge(text: String, color: ComposeColor, modifier: Modifier = Mod
     Box(
         modifier = modifier
             .height(22.dp)
-            .clip(RoundedCornerShape(MvDimens.ChipRadius))
+            .clip(androidx.compose.foundation.shape.CircleShape)
             .background(color.copy(alpha = 0.14f))
+            .border(0.8.dp, color.copy(alpha = 0.38f), androidx.compose.foundation.shape.CircleShape)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -329,23 +333,32 @@ internal fun ProSettingsDrawer(
         Box(
             modifier = drawerBaseMod
                 .clip(drawerShape)
-                .background(MvColors.Background.copy(alpha = 0.98f))
-                .border(1.dp, MvColors.SubtleBorder, drawerShape)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(ComposeColor(0xFC0E162B), ComposeColor(0xFC070B18))
+                    )
+                )
+                .border(
+                    1.1.dp,
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(MvColors.PrimaryCyan.copy(alpha = 0.42f), MvColors.SubtleBorder.copy(alpha = 0.72f))
+                    ),
+                    drawerShape
+                )
         ) {
             Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
                 if (isCompactSheet) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(MvColors.Background)
-                            .padding(top = 7.dp, bottom = 2.dp),
+                            .padding(top = 8.dp, bottom = 2.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(width = 38.dp, height = 4.dp)
+                                .size(width = 40.dp, height = 4.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(MvColors.TextMuted)
+                                .background(MvColors.SubtleBorder)
                         )
                     }
                 }
@@ -360,24 +373,34 @@ internal fun ProSettingsDrawer(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(MvColors.Background)
-                                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(ComposeColor(0xFF0E172E), ComposeColor(0xFF0A1020))
+                                        )
+                                    )
+                                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
-                                // App header: every control shares a 32dp height
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     ProIconAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack)
-                                    Image(
-                                        painter = painterResource(id = R.drawable.ic_maia_vision_logo),
-                                        contentDescription = "Maia Vision",
+                                    Box(
                                         modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(MvDimens.ControlRadius))
-                                    )
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ComposeColor(0xFF132244))
+                                            .border(1.dp, MvColors.PrimaryCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                            .padding(2.dp)
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.ic_maia_vision_logo),
+                                            contentDescription = "Maia Vision",
+                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp))
+                                        )
+                                    }
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
@@ -386,6 +409,7 @@ internal fun ProSettingsDrawer(
                                         Text(
                                             text = AppStrings.t(LocalAppBn.current, "Maia Vision"),
                                             color = MvColors.TextPrimary,
+                                            fontFamily = OutfitFontFamily,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1
@@ -402,16 +426,18 @@ internal fun ProSettingsDrawer(
                                     Box(
                                         modifier = Modifier
                                             .height(32.dp)
-                                            .widthIn(min = 44.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(MvColors.CardSurface)
+                                            .widthIn(min = 46.dp)
+                                            .clip(CircleShape)
+                                            .background(MvColors.PrimaryCyan.copy(alpha = 0.14f))
+                                            .border(0.9.dp, MvColors.PrimaryCyan.copy(alpha = 0.45f), CircleShape)
                                             .clickable { onToggleLanguage() }
-                                            .padding(horizontal = 7.dp),
+                                            .padding(horizontal = 9.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = if (state.uiLanguageBn) "EN" else "বাংলা",
                                             color = MvColors.PrimaryCyan,
+                                            fontFamily = OutfitFontFamily,
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1
@@ -1536,16 +1562,6 @@ private fun ProDisplayTab(
                     checked = state.prefs.showMaia2,
                     onToggle = { onTogglePref { it.copy(showMaia2 = !it.showMaia2) } }
                 )
-                ProRowDivider()
-                ProMiniLabel("Maia Candidates Card Style")
-                ProSegmentedControl(
-                    options = listOf("Classic Card", "Pill Shape"),
-                    selectedIndex = if (state.candidatesPill) 1 else 0,
-                    onSelect = { idx ->
-                        val wantPill = idx == 1
-                        if (state.candidatesPill != wantPill) onToggleCandidatesPill()
-                    }
-                )
                 HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
                 ProMiniLabel("Board markers")
                 val tacticsOn = state.showTactics || state.prefs.showThreatArrow || state.prefs.showHangingPieces || state.showPassedPawns
@@ -1944,17 +1960,10 @@ private fun ProBotTab(
             )
         }
         Text(
-            text = if (bn) "Best Move Now সম্পূর্ণ অ্যানালাইসিসের অপেক্ষা করে; অর্ধেক ফলে কোনো চাল বসায় না।" else "One-shot waits for complete, matching-position analysis and never sends a blind fallback.",
+            text = if (bn) "Best Move Now সম্পূর্ণ অ্যানালাইসিসের অপেক্ষা করে; অর্ধেক ফলে কোনো চাল বসায় না।" else "Best Move Now waits for complete, matching-position analysis and never sends a blind fallback.",
             color = MvColors.TextMuted,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
             lineHeight = 15.sp
-        )
-
-        Text(
-            text = if (bn) "Best Move Now সম্পূর্ণ অ্যানালাইসিসের অপেক্ষা করে; অর্ধেক ফলে কোনো চাল বসায় না।" else "Best Move Now waits for complete analysis and never sends a blind fallback.",
-            color = MvColors.TextMuted,
-            fontSize = 10.5.sp,
-            lineHeight = 14.sp
         )
     }
 
@@ -2389,35 +2398,40 @@ private fun ProTabBar(
             .fillMaxWidth()
             .height(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(MvColors.CardSurface)
-            .border(1.dp, MvColors.SubtleBorder, RoundedCornerShape(14.dp))
+            .background(ComposeColor(0xFF0C1326))
+            .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.78f), RoundedCornerShape(14.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         tabs.forEach { (label, icon, idx) ->
             val selected = selectedTab == idx
-            val bg by animateColorAsState(
-                targetValue = if (selected) MvColors.PrimaryCyan.copy(alpha = 0.18f) else ComposeColor.Transparent,
-                animationSpec = tween(160),
-                label = "tabBg"
-            )
             val borderCol by animateColorAsState(
-                targetValue = if (selected) MvColors.PrimaryCyan.copy(alpha = 0.70f) else ComposeColor.Transparent,
-                animationSpec = tween(160),
+                targetValue = if (selected) MvColors.PrimaryCyan.copy(alpha = 0.65f) else ComposeColor.Transparent,
+                animationSpec = tween(170),
                 label = "tabBorder"
             )
             val contentCol by animateColorAsState(
                 targetValue = if (selected) MvColors.PrimaryCyan else MvColors.TextSecondary,
-                animationSpec = tween(160),
+                animationSpec = tween(170),
                 label = "tabFg"
             )
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(bg)
-                    .border(1.dp, borderCol, RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (selected) {
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(MvColors.PrimaryCyan.copy(alpha = 0.22f), MvColors.SecondaryPurple.copy(alpha = 0.16f))
+                            )
+                        } else {
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(ComposeColor.Transparent, ComposeColor.Transparent)
+                            )
+                        }
+                    )
+                    .border(1.dp, borderCol, RoundedCornerShape(11.dp))
                     .clickable { onSelect(idx) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
@@ -2427,8 +2441,9 @@ private fun ProTabBar(
                 Text(
                     text = AppStrings.t(uiLanguageBn, label),
                     color = if (selected) MvColors.TextPrimary else contentCol,
+                    fontFamily = OutfitFontFamily,
                     fontSize = 11.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 )
                 if (idx == 2 && botTabBadge) {
                     Spacer(Modifier.width(3.dp))
@@ -2452,13 +2467,13 @@ private fun ProSubScreenTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(MvColors.Background)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         ProIconAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = MvColors.PrimaryCyan, onClick = onBack)
         Column(modifier = Modifier.weight(1f)) {
-            Text(AppStrings.t(LocalAppBn.current, title), color = MvColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(AppStrings.t(LocalAppBn.current, title), color = MvColors.TextPrimary, fontFamily = OutfitFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Text(AppStrings.t(LocalAppBn.current, subtitle), color = MvColors.TextSecondary, fontSize = 11.sp)
         }
         MvBadge(AppStrings.t(LocalAppBn.current, statusText), statusColor)
@@ -2476,13 +2491,25 @@ private fun ProSectionCard(
         if (heading != null) {
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 3.dp, height = 14.dp)
+                        .clip(CircleShape)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(MvColors.PrimaryCyan, MvColors.SecondaryPurple)
+                            )
+                        )
+                )
                 Text(
                     text = AppStrings.t(LocalAppBn.current, heading),
                     color = MvColors.TextPrimary,
+                    fontFamily = OutfitFontFamily,
                     fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
                 headerAction?.invoke()
@@ -2499,12 +2526,13 @@ private fun ProIconBadge(
 ) {
     Box(
         modifier = Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(MvDimens.ControlRadius))
-            .background(tint.copy(alpha = 0.14f)),
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(tint.copy(alpha = 0.14f))
+            .border(0.8.dp, tint.copy(alpha = 0.28f), RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
     }
 }
 
@@ -2517,10 +2545,10 @@ private fun ProIconAction(
 ) {
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(36.dp)
             .clip(RoundedCornerShape(11.dp))
-            .background(MvColors.CardSurface)
-            .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.75f), RoundedCornerShape(11.dp))
+            .background(MvColors.ElevatedSurface.copy(alpha = 0.72f))
+            .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.80f), RoundedCornerShape(11.dp))
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -2546,15 +2574,21 @@ private fun ProButton(
             .height(height)
             .alpha(if (enabled) 1f else 0.45f)
             .clip(shape)
-            .background(if (solid) accent else accent.copy(alpha = 0.12f))
-            .border(1.dp, accent.copy(alpha = if (solid) 0.9f else 0.34f), shape)
+            .background(
+                if (solid) {
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(accent, accent.copy(alpha = 0.82f)))
+                } else {
+                    androidx.compose.ui.graphics.Brush.verticalGradient(listOf(accent.copy(alpha = 0.16f), accent.copy(alpha = 0.09f)))
+                }
+            )
+            .border(1.dp, accent.copy(alpha = if (solid) 0.9f else 0.36f), shape)
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
-        Text(AppStrings.t(LocalAppBn.current, label), color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(AppStrings.t(LocalAppBn.current, label), color = fg, fontFamily = OutfitFontFamily, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -2584,24 +2618,25 @@ private fun ProStatusRow(
 private fun ProStat(label: String, value: String, valueColor: ComposeColor, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(MvDimens.ControlRadius))
-            .background(MvColors.ElevatedSurface)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MvColors.ElevatedSurface.copy(alpha = 0.85f))
+            .border(0.8.dp, MvColors.SubtleBorder.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
         Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextSecondary, fontSize = 10.sp, maxLines = 1)
-        Text(value, color = valueColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(value, color = valueColor, fontFamily = OutfitFontFamily, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
 @Composable
 private fun ProMiniLabel(text: String) {
-    Text(AppStrings.t(LocalAppBn.current, text), color = MvColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    Text(AppStrings.t(LocalAppBn.current, text), color = MvColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
 }
 
-/** Divider indented to line up with row titles (32dp icon + 10dp gap). */
+/** Divider indented to line up with row titles (34dp icon + 10dp gap). */
 @Composable
 private fun ProRowDivider() {
-    HorizontalDivider(modifier = Modifier.padding(start = 42.dp), color = MvColors.Divider, thickness = 1.dp)
+    HorizontalDivider(modifier = Modifier.padding(start = 44.dp), color = MvColors.Divider, thickness = 1.dp)
 }
 
 @Composable
@@ -2610,27 +2645,33 @@ private fun ProSwitch(
     onToggle: () -> Unit
 ) {
     val trackColor by animateColorAsState(
-        targetValue = if (checked) MvColors.PrimaryCyan else ComposeColor(0xFF28354E),
-        animationSpec = tween(160),
+        targetValue = if (checked) MvColors.PrimaryCyan else ComposeColor(0xFF1E2942),
+        animationSpec = tween(170),
         label = "proSwitchTrack"
+    )
+    val trackBorder by animateColorAsState(
+        targetValue = if (checked) MvColors.PrimaryCyan else MvColors.SubtleBorder,
+        animationSpec = tween(170),
+        label = "proSwitchBorder"
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 18.dp else 2.dp,
-        animationSpec = tween(160),
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "proSwitchThumb"
     )
     Box(
         modifier = Modifier
-            .size(width = 40.dp, height = 24.dp)
+            .size(width = 42.dp, height = 24.dp)
             .clip(CircleShape)
             .background(trackColor)
+            .border(1.dp, trackBorder, CircleShape)
             .clickable { onToggle() },
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
-                .size(20.dp)
+                .size(19.dp)
                 .clip(CircleShape)
                 .background(ComposeColor.White)
         )
@@ -2695,8 +2736,8 @@ private fun ProSettingRow(
         if (guide != null) {
             AnimatedVisibility(
                 visible = showGuide,
-                enter = expandVertically(tween(150)) + fadeIn(tween(150)),
-                exit = shrinkVertically(tween(120)) + fadeOut(tween(100))
+                enter = expandVertically(tween(160)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(130)) + fadeOut(tween(110))
             ) {
                 Column(
                     modifier = Modifier
@@ -2704,6 +2745,7 @@ private fun ProSettingRow(
                         .padding(top = 4.dp, bottom = 4.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(MvColors.ElevatedSurface)
+                        .border(0.8.dp, MvColors.SubtleBorder, RoundedCornerShape(10.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -2746,15 +2788,17 @@ private fun ProCompactSlider(
             }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(CircleShape)
                     .background(accent.copy(alpha = 0.14f))
+                    .border(0.8.dp, accent.copy(alpha = 0.35f), CircleShape)
                     .clickable { showDirectInput = true }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = AppStrings.t(LocalAppBn.current, "$value$valueSuffix"),
                     color = accent,
-                    fontSize = 13.sp,
+                    fontFamily = OutfitFontFamily,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -2767,10 +2811,10 @@ private fun ProCompactSlider(
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(MvDimens.ControlRadius))
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(MvColors.ElevatedSurface)
-                    .border(1.dp, MvColors.SubtleBorder, RoundedCornerShape(MvDimens.ControlRadius))
+                    .border(1.dp, MvColors.SubtleBorder, RoundedCornerShape(9.dp))
                     .clickable {
                         val next = (value - step).coerceIn(minValue, maxValue)
                         if (next != value) {
@@ -2801,10 +2845,10 @@ private fun ProCompactSlider(
 
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(MvDimens.ControlRadius))
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(MvColors.ElevatedSurface)
-                    .border(1.dp, MvColors.SubtleBorder, RoundedCornerShape(MvDimens.ControlRadius))
+                    .border(1.dp, MvColors.SubtleBorder, RoundedCornerShape(9.dp))
                     .clickable {
                         val next = (value + step).coerceIn(minValue, maxValue)
                         if (next != value) {
@@ -2868,32 +2912,43 @@ private fun ProSegmentedControl(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(MvDimens.ControlHeight)
-            .clip(RoundedCornerShape(10.dp))
-            .background(MvColors.Background)
-            .border(1.dp, MvColors.SubtleBorder, RoundedCornerShape(10.dp))
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+            .height(38.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(ComposeColor(0xFF0A1020))
+            .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.78f), RoundedCornerShape(11.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         options.forEachIndexed { idx, label ->
             val selected = idx == selectedIndex
-            val bg by animateColorAsState(
-                targetValue = if (selected) MvColors.PrimaryCyan else ComposeColor.Transparent,
-                animationSpec = tween(150),
-                label = "segBg"
-            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(bg)
+                    .background(
+                        if (selected) {
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(MvColors.PrimaryCyan.copy(alpha = 0.28f), MvColors.SecondaryPurple.copy(alpha = 0.24f))
+                            )
+                        } else {
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(ComposeColor.Transparent, ComposeColor.Transparent)
+                            )
+                        }
+                    )
+                    .border(
+                        width = if (selected) 1.dp else 0.dp,
+                        color = if (selected) MvColors.PrimaryCyan.copy(alpha = 0.65f) else ComposeColor.Transparent,
+                        shape = RoundedCornerShape(8.dp)
+                    )
                     .clickable { onSelect(idx) },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = AppStrings.t(LocalAppBn.current, label),
-                    color = if (selected) MvColors.Background else MvColors.TextSecondary,
+                    color = if (selected) MvColors.TextPrimary else MvColors.TextSecondary,
+                    fontFamily = OutfitFontFamily,
                     fontSize = 11.5.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
@@ -2918,10 +2973,20 @@ private fun ProTogglePill(
         modifier = modifier
             .height(42.dp)
             .clip(shape)
-            .background(if (active) MvColors.PrimaryCyan.copy(alpha = 0.16f) else MvColors.Background)
+            .background(
+                if (active) {
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(MvColors.PrimaryCyan.copy(alpha = 0.18f), MvColors.SecondaryPurple.copy(alpha = 0.12f))
+                    )
+                } else {
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(ComposeColor(0xFF0E172B), ComposeColor(0xFF091020))
+                    )
+                }
+            )
             .border(
                 1.dp,
-                if (active) MvColors.PrimaryCyan.copy(alpha = 0.7f) else MvColors.SubtleBorder,
+                if (active) MvColors.PrimaryCyan.copy(alpha = 0.68f) else MvColors.SubtleBorder,
                 shape
             )
             .clickable { onClick() }
@@ -2932,7 +2997,8 @@ private fun ProTogglePill(
             if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
             Text(
                 text = AppStrings.t(LocalAppBn.current, label),
-                color = tint,
+                color = if (active) MvColors.TextPrimary else tint,
+                fontFamily = OutfitFontFamily,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

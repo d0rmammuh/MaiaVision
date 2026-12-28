@@ -1660,6 +1660,7 @@ class WebChessActivity : ComponentActivity() {
         val snapshot = currentPrefs
         visibilityPrefsSaveJob?.cancel()
         visibilityPrefsSaveJob = lifecycleScope.launch {
+            delay(150L)
             prefsRepo.setArrowVisibility(
                 arrowThicknessScale = snapshot.arrowThicknessScale,
                 arrowVisualStyle = snapshot.arrowVisualStyle,
@@ -4999,16 +5000,23 @@ private fun WebStudioHudOverlay(
             // 3-Move Continuation Line Pill
             if (state.continuationLine != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ComposeColor(0xDC0B1120),
-                    border = BorderStroke(1.dp, ComposeColor(0xFF1E293B))
+                    shape = CircleShape,
+                    color = ComposeColor(0xEB0A1226),
+                    border = BorderStroke(
+                        0.9.dp,
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(ComposeColor(0x5538BDF8), ComposeColor(0x45A855F7))
+                        )
+                    ),
+                    shadowElevation = 6.dp
                 ) {
                     Text(
                         text = state.continuationLine,
-                        color = ComposeColor(0xFF94A3B8),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        color = ComposeColor(0xFFCBD5E1),
+                        fontFamily = OutfitFontFamily,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -5500,6 +5508,11 @@ private class WebBoardArrowView(context: Context) : View(context) {
     private val evalRect = RectF()
     private val squareRect = RectF()
     private val markerPath = Path()
+    private val telemetryClipPath = Path()
+    private var cachedMaia1Color: Int = Color.parseColor("#22D3EE")
+    private var cachedMaia2Color: Int = Color.parseColor("#A855F7")
+    private var cachedMaia3Color: Int = Color.parseColor("#34D399")
+    private var cachedThreatColor: Int = Color.parseColor("#EF4444")
     private val markerSolidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
@@ -5782,6 +5795,10 @@ private class WebBoardArrowView(context: Context) : View(context) {
             (alertText != boardAlertText || alertKind != boardAlertKind)
         this.premoveArrowMove = premoveArrow
         this.palette = palette
+        cachedMaia1Color = runCatching { Color.parseColor(palette.maia1Hex) }.getOrElse { Color.parseColor("#22D3EE") }
+        cachedMaia2Color = runCatching { Color.parseColor(palette.maia2Hex) }.getOrElse { Color.parseColor("#A855F7") }
+        cachedMaia3Color = runCatching { Color.parseColor(palette.maia3Hex) }.getOrElse { Color.parseColor("#34D399") }
+        cachedThreatColor = runCatching { Color.parseColor(palette.threatHex) }.getOrElse { Color.parseColor("#EF4444") }
         analysis = res
         prefs = p
         showMultiPv = multiPv
@@ -5956,7 +5973,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
             val (bRow, bCol) = ChessBoard.squareToVisualRowCol(badge.targetSquare, isFlipped)
             val bSqLeft = boardRect.left + bCol * sqW
             val bSqTop = boardRect.top + bRow * sqH
-            val bSize = (sqSize * 0.48f).coerceIn(30f, 56f)
+            val bSize = (sqSize * 0.48f * prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)).coerceIn(24f, 68f)
             val bHalf = bSize / 2f
             val bCx = (bSqLeft + sqW - bHalf * 0.58f).coerceAtMost(width - bHalf - 4f)
             val bCy = (bSqTop + bHalf * 0.58f).coerceAtLeast(bHalf + 4f)
@@ -5978,11 +5995,6 @@ private class WebBoardArrowView(context: Context) : View(context) {
             analysis.activeRecommendations(prefs.showMaia1, prefs.showMaia2).take(1)
         }
         if (visibleMaia.isNotEmpty()) {
-            val humanPalette = intArrayOf(
-                Color.parseColor(palette.maia1Hex),
-                Color.parseColor(palette.maia2Hex),
-                Color.parseColor(palette.maia3Hex)
-            )
             fun isRecUnsafe(r: EngineMoveRecommendation): Boolean =
                 prefs.blunderShieldEnabled &&
                     (analysis.blunderMoves[r.move] != null || (analysis.blunderShieldTriggered && analysis.shieldedMaiaMove == r.move))
@@ -6015,13 +6027,18 @@ private class WebBoardArrowView(context: Context) : View(context) {
                     displayIdx == 0 -> 1.0f
                     else -> 0.84f
                 }
+                val rankedColor = when (originalRank.coerceAtMost(2)) {
+                    0 -> cachedMaia1Color
+                    1 -> cachedMaia2Color
+                    else -> cachedMaia3Color
+                }
                 val arrowCol = when {
-                    isUnsafeMaia -> Color.parseColor("#EF4444")
-                    isPromotedSafe && hasAnyBlunder -> Color.parseColor("#10B981")
-                    else -> humanPalette[originalRank.coerceAtMost(2)]
+                    isUnsafeMaia -> Color.rgb(239, 68, 68)
+                    isPromotedSafe && hasAnyBlunder -> Color.rgb(16, 185, 129)
+                    else -> rankedColor
                 }
                 if (isPromotedSafe) {
-                    drawSafeMoveGlowingSquares(canvas, rec.move, sqW, sqH, Color.parseColor("#10B981"), strong = true)
+                    drawSafeMoveGlowingSquares(canvas, rec.move, sqW, sqH, Color.rgb(16, 185, 129), strong = true)
                 }
                 drawCustomArrow(canvas, rec.move, arrowCol, 0f, sqSize, alphaScale, widthScale, dashed = isUnsafeMaia)
                 if (prefs.showEvalTags) {
@@ -6037,7 +6054,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
                         originalRank == 0 && analysis.dualEloAgreedOnTop -> "★ $ratingTag"
                         else -> "$ratingTag · ${rec.tagText}"
                     }
-                    val pillColor = if (isUnsafeMaia) Color.parseColor("#EF4444") else arrowCol
+                    val pillColor = if (isUnsafeMaia) Color.rgb(239, 68, 68) else arrowCol
                     drawSingleTagPill(
                         canvas, tx, ty, sqSize, tagBody, pillColor,
                         rec.mateIn == 1 || (isPromotedSafe && hasAnyBlunder), isUnsafeMaia
@@ -6339,11 +6356,10 @@ private class WebBoardArrowView(context: Context) : View(context) {
         val wEnd = wdlLeft + segW * (wdlProbs.whitePct / total)
         val dEnd = wEnd + segW * (wdlProbs.drawPct / total)
 
-        val segClip = Path().apply {
-            addRoundRect(RectF(wdlLeft, segTop, wdlRight, segBot), segH * 0.5f, segH * 0.5f, Path.Direction.CW)
-        }
+        telemetryClipPath.reset()
+        telemetryClipPath.addRoundRect(RectF(wdlLeft, segTop, wdlRight, segBot), segH * 0.5f, segH * 0.5f, Path.Direction.CW)
         canvas.save()
-        canvas.clipPath(segClip)
+        canvas.clipPath(telemetryClipPath)
         hudBarPaint.color = Color.parseColor("#F1F5F9")
         canvas.drawRect(wdlLeft, segTop, wEnd, segBot, hudBarPaint)
         hudBarPaint.color = Color.parseColor("#64748B")
@@ -6393,12 +6409,13 @@ private class WebBoardArrowView(context: Context) : View(context) {
         val advStr = if (adv > 0) " +$adv" else ""
 
         // Right-anchored colored King Safety pill
+        val hudBadgeScale = prefs.boardBadgeScale.coerceIn(0.88f, 1.18f)
         val safetyText = "${safety.emoji} ${safety.label}"
-        hudTextPaint.textSize = (11.5f * dp).coerceIn(16f, 30f)
+        hudTextPaint.textSize = (11.5f * dp * hudBadgeScale).coerceIn(14f, 34f)
         val pillTextW = hudTextPaint.measureText(safetyText)
-        val pillPadH = 8f * dp
+        val pillPadH = 8f * dp * hudBadgeScale
         val pillW = pillTextW + pillPadH * 2f
-        val pillH = (26f * dp).coerceAtMost(barH - 12f * dp)
+        val pillH = (26f * dp * hudBadgeScale).coerceAtMost(barH - 8f * dp)
         val pillTop = barTop + (barH - pillH) * 0.5f
         val pillRect = RectF(secRight - pillW, pillTop, secRight, pillTop + pillH)
 
@@ -6425,9 +6442,9 @@ private class WebBoardArrowView(context: Context) : View(context) {
             hudTextPaint.textSize = (12.5f * dp).coerceIn(17f, 32f)
             hudTextPaint.textAlign = Paint.Align.LEFT
             hudTextPaint.color = if (adv > 0) {
-                if (isWhiteSide) Color.parseColor("#34D399") else Color.parseColor("#38BDF8")
+                if (isWhiteSide) Color.rgb(52, 211, 153) else Color.rgb(56, 189, 248)
             } else {
-                Color.parseColor("#E2E8F0")
+                Color.rgb(226, 232, 240)
             }
             val matBaseline = barTop + barH * 0.5f + hudTextPaint.textSize * 0.35f
             canvas.save()
@@ -6439,6 +6456,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
     private fun drawSmartKingSafetyBadges(canvas: Canvas, sqW: Float, sqH: Float) {
         val sqSize = minOf(sqW, sqH)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
         val kings = listOf(
             whiteKingSquare to boardInsights.whiteKingSafety,
             blackKingSquare to boardInsights.blackKingSafety
@@ -6454,21 +6472,19 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
             val badgeOnSameSquare = liveBadge?.targetSquare == sq
             if (level == KingSafetyLevel.SAFE) {
-                // v20.5: Larger crisp emerald shield dot that dodges the move badge corner
-                val r = (sqSize * 0.165f).coerceIn(11f, 20f)
+                val r = (sqSize * 0.165f * badgeScale).coerceIn(9f, 26f)
                 val cx = if (badgeOnSameSquare) sqLeft + r + 3f else sqRight - r - 3f
                 val cy = sqTop + r + 3f
                 kingBadgeBgPaint.color = Color.argb(228, 16, 185, 129)
                 canvas.drawCircle(cx, cy, r, kingBadgeBgPaint)
                 kingBadgeBorderPaint.color = Color.argb(235, 255, 255, 255)
-                kingBadgeBorderPaint.strokeWidth = 1.8f
+                kingBadgeBorderPaint.strokeWidth = (1.8f * badgeScale).coerceIn(1.3f, 2.6f)
                 canvas.drawCircle(cx, cy, r, kingBadgeBorderPaint)
-                kingBadgeTextPaint.textSize = (r * 1.28f).coerceIn(13f, 23f)
+                kingBadgeTextPaint.textSize = (r * 1.28f).coerceIn(11f, 30f)
                 val fm = kingBadgeTextPaint.fontMetrics
                 canvas.drawText("✓", cx, cy - (fm.ascent + fm.descent) / 2f, kingBadgeTextPaint)
                 placedTagRects.add(RectF(cx - r - 2f, cy - r - 2f, cx + r + 2f, cy + r + 2f))
             } else {
-                // v20.5: Larger crisp Exposed/Risk pill that automatically dodges move badges & registers into placedTagRects!
                 val isDanger = level == KingSafetyLevel.DANGER
                 if (isDanger) {
                     val pad = (sqSize * 0.04f).coerceIn(2f, 4.5f)
@@ -6484,12 +6500,11 @@ private class WebBoardArrowView(context: Context) : View(context) {
                 } else {
                     if (uiLanguageBn) "খোলা" else "Open"
                 }
-                kingBadgeTextPaint.textSize = (sqSize * 0.21f).coerceIn(14f, 24f)
+                kingBadgeTextPaint.textSize = (sqSize * 0.21f * badgeScale).coerceIn(12f, 30f)
                 val tw = kingBadgeTextPaint.measureText(label)
-                val pillW = tw + 16f
-                val pillH = (sqSize * 0.30f).coerceIn(21f, 32f)
+                val pillW = tw + 16f * badgeScale
+                val pillH = (sqSize * 0.30f * badgeScale).coerceIn(18f, 40f)
                 val pCandidates = arrayOf(
-                    // Try top-left if move badge occupies top-right
                     if (badgeOnSameSquare) floatArrayOf(sqLeft + 2f, sqTop + 2f) else floatArrayOf(sqRight - pillW - 2f, sqTop + 2f),
                     floatArrayOf(sqLeft + 2f, sqTop + 2f),
                     floatArrayOf(sqLeft + 2f, sqBottom - pillH - 2f),
@@ -6509,7 +6524,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
                 kingBadgeBgPaint.color = if (isDanger) Color.argb(242, 220, 38, 38) else Color.argb(238, 217, 119, 6)
                 canvas.drawRoundRect(chosen, pillH / 2f, pillH / 2f, kingBadgeBgPaint)
                 kingBadgeBorderPaint.color = Color.argb(220, 255, 255, 255)
-                kingBadgeBorderPaint.strokeWidth = 1.6f
+                kingBadgeBorderPaint.strokeWidth = (1.6f * badgeScale).coerceIn(1.2f, 2.4f)
                 canvas.drawRoundRect(chosen, pillH / 2f, pillH / 2f, kingBadgeBorderPaint)
                 val fm = kingBadgeTextPaint.fontMetrics
                 canvas.drawText(label, chosen.centerX(), chosen.centerY() - (fm.ascent + fm.descent) / 2f, kingBadgeTextPaint)
@@ -6520,12 +6535,13 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
     private fun drawPassedPawnHighlights(canvas: Canvas, sqW: Float, sqH: Float) {
         val sqSize = minOf(sqW, sqH)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
         passedPawnBorderPaint.strokeWidth = (sqSize * 0.028f).coerceIn(1.6f, 3.4f)
         for (pp in passedPawns) {
             val (row, col) = ChessBoard.squareToVisualRowCol(pp.square, isFlipped)
             val left = boardRect.left + col * sqW
             val top = boardRect.top + row * sqH
-            val accent = if (pp.isWhite) Color.parseColor("#34D399") else Color.parseColor("#38BDF8")
+            val accent = if (pp.isWhite) Color.rgb(52, 211, 153) else Color.rgb(56, 189, 248)
             passedPawnFillPaint.color = Color.argb(24, Color.red(accent), Color.green(accent), Color.blue(accent))
             passedPawnBorderPaint.color = Color.argb(168, Color.red(accent), Color.green(accent), Color.blue(accent))
             val pad = sqSize * 0.075f
@@ -6547,11 +6563,11 @@ private class WebBoardArrowView(context: Context) : View(context) {
                 canvas.drawLine(px, py, qx, qy, pinLaserPaint)
                 pinLaserPaint.pathEffect = prevEffect
 
-                val crownR = (sqSize * 0.15f * prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)).coerceIn(9f, 18f)
+                val crownR = (sqSize * 0.15f * badgeScale).coerceIn(9f, 22f)
                 moveBadgeFillPaint.color = Color.argb(228, 12, 22, 38)
                 canvas.drawCircle(qx, qy, crownR, moveBadgeFillPaint)
                 badgeBorderPaint.color = accent
-                badgeBorderPaint.strokeWidth = (sqSize * 0.018f).coerceIn(1.2f, 2.2f)
+                badgeBorderPaint.strokeWidth = (sqSize * 0.018f * badgeScale).coerceIn(1.2f, 2.6f)
                 canvas.drawCircle(qx, qy, crownR, badgeBorderPaint)
                 moveBadgeSymbolPaint.color = Color.WHITE
                 moveBadgeSymbolPaint.textSize = crownR * 1.15f
@@ -6561,13 +6577,13 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
             // Vector-drawn promotion direction chevron inside a frosted corner chip (collision-free).
             val movingUp = (pp.isWhite && !isFlipped) || (!pp.isWhite && isFlipped)
-            val chipW = (sqSize * 0.30f).coerceIn(16f, 30f)
-            val chipH = (sqSize * 0.27f).coerceIn(15f, 28f)
+            val chipW = (sqSize * 0.30f * badgeScale).coerceIn(14f, 38f)
+            val chipH = (sqSize * 0.27f * badgeScale).coerceIn(13f, 36f)
             val chipRect = reserveSquareBadgeRect(left, top, sqW, sqH, chipW, chipH, preferBottom = !movingUp)
             badgeBgPaint.color = Color.argb(225, 12, 22, 38)
             canvas.drawRoundRect(chipRect, chipH / 2f, chipH / 2f, badgeBgPaint)
             badgeBorderPaint.color = Color.argb(210, Color.red(accent), Color.green(accent), Color.blue(accent))
-            badgeBorderPaint.strokeWidth = (sqSize * 0.016f).coerceIn(1.1f, 1.8f)
+            badgeBorderPaint.strokeWidth = (sqSize * 0.016f * badgeScale).coerceIn(1.1f, 2.2f)
             canvas.drawRoundRect(chipRect, chipH / 2f, chipH / 2f, badgeBorderPaint)
 
             val cx = chipRect.centerX()
@@ -6600,6 +6616,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
     private fun drawHangingHighlights(canvas: Canvas, sqW: Float, sqH: Float) {
         val sqSize = minOf(sqW, sqH)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
         hangingBorderPaint.color = Color.argb(218, 245, 158, 11)
         hangingBorderPaint.strokeWidth = (sqSize * 0.032f).coerceIn(1.8f, 4f)
         hangingFillPaint.color = Color.argb(26, 245, 158, 11)
@@ -6619,17 +6636,17 @@ private class WebBoardArrowView(context: Context) : View(context) {
 
             // Compact frosted material-gain pill placed without covering other badges or pieces.
             val gainLabel = "+${item.netGainPawns}"
-            val textSize = (sqSize * 0.20f).coerceIn(13f, 21f)
+            val textSize = (sqSize * 0.20f * badgeScale).coerceIn(11f, 26f)
             moveBadgeSymbolPaint.textSize = textSize
-            val pillH = (sqSize * 0.27f).coerceIn(19f, 28f)
+            val pillH = (sqSize * 0.27f * badgeScale).coerceIn(16f, 34f)
             val pillW = moveBadgeSymbolPaint.measureText(gainLabel) + pillH * 0.68f
             val rect = reserveSquareBadgeRect(left, top, sqW, sqH, pillW, pillH, preferBottom = false)
             val prevBg = badgeBgPaint.color
             badgeBgPaint.color = Color.argb(238, 120, 53, 15)
             canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBgPaint)
             badgeBgPaint.color = prevBg
-            badgeBorderPaint.color = Color.parseColor("#FBBF24")
-            badgeBorderPaint.strokeWidth = (sqSize * 0.016f).coerceIn(1.2f, 1.8f)
+            badgeBorderPaint.color = Color.rgb(251, 191, 36)
+            badgeBorderPaint.strokeWidth = (sqSize * 0.016f * badgeScale).coerceIn(1.2f, 2.2f)
             canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBorderPaint)
             moveBadgeSymbolPaint.color = Color.WHITE
             val fm = moveBadgeSymbolPaint.fontMetrics
@@ -6802,7 +6819,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
         val dr = abs(move.to.rank - move.from.rank)
         val isKnight = (df == 1 && dr == 2) || (df == 2 && dr == 1)
 
-        val baseColor = Color.parseColor(palette.threatHex)
+        val baseColor = cachedThreatColor
         val r = Color.red(baseColor)
         val g = Color.green(baseColor)
         val b = Color.blue(baseColor)
@@ -6874,8 +6891,9 @@ private class WebBoardArrowView(context: Context) : View(context) {
         )
 
         // Target crosshair (⌖) on the threatened square
-        val ringR = sqSize * 0.22f
-        val tick = sqSize * 0.10f
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.85f, 1.25f)
+        val ringR = sqSize * 0.22f * badgeScale
+        val tick = sqSize * 0.10f * badgeScale
         threatCrosshairPaint.color = Color.argb(mainAlpha, r, g, b)
         threatCrosshairPaint.strokeWidth = (sqSize * 0.048f).coerceIn(2.5f, 5f)
         canvas.drawCircle(ex, ey, ringR, threatCrosshairPaint)
@@ -7015,8 +7033,8 @@ private class WebBoardArrowView(context: Context) : View(context) {
     }
 
     private fun colorForEngine(source: EngineSource): Int = when (source) {
-        EngineSource.MAIA_ELO_1 -> Color.parseColor(palette.maia1Hex)
-        EngineSource.MAIA_ELO_2 -> Color.parseColor(palette.maia2Hex)
+        EngineSource.MAIA_ELO_1 -> cachedMaia1Color
+        EngineSource.MAIA_ELO_2 -> cachedMaia2Color
     }
 
     private fun squareCenter(sq: Square): Pair<Float, Float> {
@@ -7034,11 +7052,12 @@ private class WebBoardArrowView(context: Context) : View(context) {
             dashed = false, solidBlack = true, opaque = true, registerForTap = false
         )
 
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
         val text = "${if (uiLanguageBn) "প্রিমুভ" else "PREMOVE"} ${move.toUci()}"
-        badgeTextPaint.textSize = (sqSize * 0.21f).coerceIn(15f, 26f)
+        badgeTextPaint.textSize = (sqSize * 0.21f * badgeScale).coerceIn(13f, 34f)
         val tw = badgeTextPaint.measureText(text)
-        val padH = sqSize * 0.12f
-        val padV = sqSize * 0.08f
+        val padH = sqSize * 0.12f * badgeScale
+        val padV = sqSize * 0.08f * badgeScale
         val pillW = tw + padH * 2f
         val pillH = badgeTextPaint.textSize + padV * 2f
         val rect = resolveNonOverlappingTagRect(tx, ty, sqSize, pillW, pillH)
@@ -7048,7 +7067,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBgPaint)
         badgeBgPaint.color = prevBg
         badgeBorderPaint.color = Color.WHITE
-        badgeBorderPaint.strokeWidth = (resources.displayMetrics.density * 1.3f).coerceIn(1.2f, 3f)
+        badgeBorderPaint.strokeWidth = (resources.displayMetrics.density * 1.3f * badgeScale).coerceIn(1.2f, 3.4f)
         canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBorderPaint)
         badgeBorderPaint.strokeWidth = prevStroke
         badgeTextPaint.color = Color.WHITE
@@ -7391,7 +7410,8 @@ private class WebBoardArrowView(context: Context) : View(context) {
         squareSize: Float,
         recs: List<EngineMoveRecommendation>
     ) {
-        val r = (squareSize * 0.105f).coerceIn(7f, 14f)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val r = (squareSize * 0.105f * badgeScale).coerceIn(6f, 19f)
         val spacing = r * 2.5f
         val startX = endX - ((recs.size - 1) * spacing) / 2f
         val alpha = (prefs.arrowOpacity * 242).toInt().coerceIn(85, 255)
@@ -7412,13 +7432,14 @@ private class WebBoardArrowView(context: Context) : View(context) {
         sqSize: Float,
         group: List<EngineMoveRecommendation>
     ) {
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
         val prefix = ""
-        badgeTextPaint.textSize = (sqSize * 0.20f).coerceIn(15f, 25f)
-        val dotR = (badgeTextPaint.textSize * 0.26f).coerceIn(4f, 7f)
-        val itemGap = sqSize * 0.10f
+        badgeTextPaint.textSize = (sqSize * 0.20f * badgeScale).coerceIn(13f, 32f)
+        val dotR = (badgeTextPaint.textSize * 0.26f).coerceIn(3.5f, 9f)
+        val itemGap = sqSize * 0.10f * badgeScale
         val dotTextGap = dotR * 1.4f
-        val padH = sqSize * 0.14f
-        val padV = sqSize * 0.09f
+        val padH = sqSize * 0.14f * badgeScale
+        val padV = sqSize * 0.09f * badgeScale
 
         var contentW = if (prefix.isNotEmpty()) badgeTextPaint.measureText(prefix) else 0f
         group.forEachIndexed { i, rec ->
