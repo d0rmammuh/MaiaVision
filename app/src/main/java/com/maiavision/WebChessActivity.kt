@@ -6537,7 +6537,7 @@ private class WebBoardArrowView(context: Context) : View(context) {
             val distToPromo = if (pp.isWhite) 7 - pp.square.rank else pp.square.rank
             if (distToPromo in 1..3 && !prefs.stealthDotMode) {
                 val promoRank = if (pp.isWhite) 7 else 0
-                val promoSq = Square(pp.square.file, promoRank)
+                val promoSq = Square.of(pp.square.file, promoRank)
                 val (px, py) = squareCenter(pp.square)
                 val (qx, qy) = squareCenter(promoSq)
                 val prevEffect = pinLaserPaint.pathEffect
