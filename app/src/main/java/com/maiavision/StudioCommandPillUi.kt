@@ -42,10 +42,13 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -93,10 +96,99 @@ internal val OutfitFontFamily = FontFamily(Font(R.font.outfit))
 // Shared dock card width upper bound so BotQuickBar and MaiaCommandPillV2 align cleanly without overflowing 360dp phones.
 internal val CommandDockCardWidth = 366.dp
 
+internal enum class FloatingPanelMode(val label: String) {
+    MINIMIZED("Mini"),
+    COMPACT("Compact"),
+    EXPANDED("Full");
+
+    fun nextMode(): FloatingPanelMode = when (this) {
+        EXPANDED -> COMPACT
+        COMPACT -> MINIMIZED
+        MINIMIZED -> EXPANDED
+    }
+
+    fun defaultScale(): Float = when (this) {
+        MINIMIZED -> 0.76f
+        COMPACT -> 0.88f
+        EXPANDED -> 1.0f
+    }
+
+    companion object {
+        fun fromString(value: String?): FloatingPanelMode =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: EXPANDED
+
+        fun fromScale(scale: Float): FloatingPanelMode = when {
+            scale < 0.80f -> MINIMIZED
+            scale < 0.96f -> COMPACT
+            else -> EXPANDED
+        }
+    }
+}
+
+@Composable
+internal fun FloatingPanelDragHandle(
+    mode: FloatingPanelMode,
+    scale: Float,
+    onCycleMode: () -> Unit,
+    onResetPosition: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalMvPalette.current
+    val pct = (scale * 100f).toInt().coerceIn(70, 125)
+    Surface(
+        shape = CircleShape,
+        color = pal.pillSurface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.85f)),
+        shadowElevation = 6.dp,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DragHandle,
+                contentDescription = "Drag floating panel",
+                tint = pal.textMuted,
+                modifier = Modifier.size(16.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(pal.primary.copy(alpha = 0.55f))
+            )
+            Text(
+                text = "${mode.label} · ${pct}%",
+                color = pal.textSecondary,
+                fontFamily = OutfitFontFamily,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onCycleMode() }
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            )
+            Icon(
+                imageVector = if (mode == FloatingPanelMode.MINIMIZED) Icons.Rounded.OpenInFull else Icons.Rounded.CloseFullscreen,
+                contentDescription = "Resize panel",
+                tint = pal.primary,
+                modifier = Modifier
+                    .size(15.dp)
+                    .clickable { onCycleMode() }
+            )
+        }
+    }
+}
+
 /**
- * Maia Vision v23.9.0 — Sleek Glass-Capsule Floating Command Bar.
- * Features integrated clickable Engine Slot switcher chip (5M / 23M / 79M-H),
- * clean Eval capsule, gesture-enabled brand header, and responsive 6-button action bar.
+ * Maia Vision v24.0 — Opaque Frosted Glass Floating Command Bar.
+ * Supports Expanded, Compact, and Minimized layout states (via 2-finger pinch or drag handle),
+ * full Light/Dark theme consistency, clickable Engine Slot switcher, and clear action buttons.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -112,7 +204,6 @@ internal fun MaiaCommandPillV2(
     isPanelOpen: Boolean,
     isReviewOpen: Boolean,
     manualFlipOverride: Boolean?,
-    theme: StudioNeonTheme,
     onWakeDock: () -> Unit,
     onCycleSlot: () -> Unit,
     onOpenEngineSettings: () -> Unit,
@@ -122,16 +213,22 @@ internal fun MaiaCommandPillV2(
     onOpenReview: () -> Unit,
     onTogglePanel: () -> Unit,
     gestureLayerEnabled: Boolean = true,
-    forceCompact: Boolean = false
+    forceCompact: Boolean = false,
+    panelMode: FloatingPanelMode = FloatingPanelMode.EXPANDED,
+    whiteWinPct: Int = 50,
+    lookaheadActive: Boolean = false,
+    onExpandFromMini: () -> Unit = {}
 ) {
+    val pal = LocalMvPalette.current
     var isCollapsed by rememberSaveable { mutableStateOf(false) }
     var manualExpandDuringCompact by remember(forceCompact) { mutableStateOf(false) }
-    val effectiveCollapsed = (isCollapsed || forceCompact) && !manualExpandDuringCompact
+    val effectiveCollapsed = (isCollapsed || forceCompact || panelMode == FloatingPanelMode.MINIMIZED) && !manualExpandDuringCompact
+    val isCompactLayout = panelMode == FloatingPanelMode.COMPACT && !effectiveCollapsed
     val outfit = OutfitFontFamily
     val liveDotColor = when {
-        isSwitchingModel -> Color(0xFFFBBF24)
-        maiaDiagnostics.isLoaded -> Color(0xFF10F5A0)
-        else -> Color(0xFFF87171)
+        isSwitchingModel -> pal.warning
+        maiaDiagnostics.isLoaded -> pal.success
+        else -> pal.danger
     }
     val engineValue = when {
         isSwitchingModel -> "..."
@@ -142,7 +239,10 @@ internal fun MaiaCommandPillV2(
     val engineSub = when {
         isSwitchingModel -> "Loading"
         !maiaDiagnostics.isLoaded -> "No Model"
-        maiaDiagnostics.lastInferenceMs > 0L -> "${maiaDiagnostics.lastInferenceMs}ms"
+        maiaDiagnostics.lastInferenceMs > 0L -> {
+            val plyTag = if (lookaheadActive) "·2p" else ""
+            "${maiaDiagnostics.lastInferenceMs}ms$plyTag"
+        }
         else -> "Ready"
     }
     val cleanEvalText = evalScore.replace("⚠", "").trim().ifEmpty { "0.0" }
@@ -150,19 +250,20 @@ internal fun MaiaCommandPillV2(
 
     AnimatedContent(
         targetState = effectiveCollapsed,
-        transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(110))) },
+        transitionSpec = { fadeIn(tween(170)).togetherWith(fadeOut(tween(120))) },
         label = "commandPillCollapse"
     ) { collapsed ->
         if (collapsed) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xF40A1124),
-                border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0xFF22D3EE), Color(0xFFA855F7)))),
+                color = pal.pillSurface.copy(alpha = 0.97f),
+                border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(pal.primary, pal.secondary))),
                 shadowElevation = 12.dp,
                 modifier = Modifier.clickable {
                     onWakeDock()
                     isCollapsed = false
                     if (forceCompact) manualExpandDuringCompact = true
+                    if (panelMode == FloatingPanelMode.MINIMIZED) onExpandFromMini()
                 }
             ) {
                 Row(
@@ -171,14 +272,21 @@ internal fun MaiaCommandPillV2(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(liveDotColor))
-                    Text("Maia", color = Color.White, fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(engineValue, color = Color(0xFF94A3B8), fontFamily = outfit, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Text(cleanEvalText, color = Color(0xFF22D3EE), fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Expand", tint = Color(0xFF94A3B8), modifier = Modifier.size(15.dp))
+                    Text("Maia", color = pal.textPrimary, fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(engineValue, color = pal.textMuted, fontFamily = outfit, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(cleanEvalText, color = pal.primary, fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Expand", tint = pal.textMuted, modifier = Modifier.size(16.dp))
                 }
             }
         } else {
-            val cardShape = RoundedCornerShape(26.dp)
+            val cardShape = RoundedCornerShape(if (isCompactLayout) 22.dp else 26.dp)
+            val cardSurfaceBg = if (pal.isDark) {
+                Brush.verticalGradient(listOf(Color(0xFC101933), Color(0xFE080D1C)))
+            } else {
+                Brush.verticalGradient(listOf(Color(0xFCFFFFFF), Color(0xFEF1F5F9)))
+            }
+            val rowHeight = if (isCompactLayout) 42.dp else 48.dp
+
             Surface(
                 shape = cardShape,
                 color = Color.Transparent,
@@ -186,60 +294,54 @@ internal fun MaiaCommandPillV2(
                     1.2.dp,
                     Brush.horizontalGradient(
                         listOf(
-                            Color(0xFF38BDF8).copy(alpha = 0.85f),
-                            Color(0xFF6366F1).copy(alpha = 0.45f),
-                            Color(0xFFC026FF).copy(alpha = 0.85f)
+                            pal.primary.copy(alpha = 0.80f),
+                            pal.subtleBorder.copy(alpha = 0.55f),
+                            pal.secondary.copy(alpha = 0.80f)
                         )
                     )
                 ),
-                shadowElevation = 20.dp
+                shadowElevation = 18.dp
             ) {
                 Box(
                     modifier = Modifier
-                        .widthIn(max = CommandDockCardWidth)
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xF7101933),
-                                    Color(0xFA080D1C)
-                                )
-                            )
-                        )
+                        .background(cardSurfaceBg)
                 ) {
-                    // Subtle top-edge ambient cyan-violet glass sheen
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(58.dp)
+                            .height(48.dp)
                             .background(
                                 Brush.horizontalGradient(
                                     listOf(
-                                        Color(0x1E22D3EE),
-                                        Color(0x0D6366F1),
-                                        Color(0x1CA855F7)
+                                        pal.primary.copy(alpha = 0.12f),
+                                        Color.Transparent,
+                                        pal.secondary.copy(alpha = 0.10f)
                                     )
                                 )
                             )
                     )
                     Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(
+                            horizontal = if (isCompactLayout) 8.dp else 10.dp,
+                            vertical = if (isCompactLayout) 7.dp else 9.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactLayout) 6.dp else 8.dp)
                     ) {
-                        // Top Telemetry Row: [Brand + ELO capsule] [Clickable 23M Engine Switcher Pill] [Eval Capsule]
+                        // Top Telemetry Row: [Brand + ELO] [Clickable Engine Switcher] [Eval + WDL]
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // Brand + ELO Header (supports tap/double-tap/long-press/horizontal swipe gestures)
+                            // Brand + ELO Capsule
                             Row(
                                 modifier = Modifier
                                     .weight(1.12f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0x66131E3A))
-                                    .border(0.8.dp, Color(0x3338BDF8), RoundedCornerShape(16.dp))
+                                    .height(rowHeight)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(pal.elevatedSurface)
+                                    .border(0.9.dp, pal.primary.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
                                     .pointerInput(gestureLayerEnabled) {
                                         if (!gestureLayerEnabled) return@pointerInput
                                         var horizontal = 0f
@@ -267,45 +369,45 @@ internal fun MaiaCommandPillV2(
                                     )
                                     .padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(modifier = Modifier.size(38.dp)) {
+                                Box(modifier = Modifier.size(if (isCompactLayout) 30.dp else 36.dp)) {
                                     Image(
                                         painter = painterResource(id = R.drawable.ic_maia_vision_logo),
                                         contentDescription = "Maia",
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .background(Brush.linearGradient(listOf(Color(0xFF1E3A8A), Color(0xFF3B0764))))
-                                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.55f), RoundedCornerShape(11.dp))
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(pal.cardSurfaceBottom)
+                                            .border(1.dp, pal.primary.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                                     )
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(2.dp)
+                                            .padding(1.5.dp)
                                             .size(7.dp)
                                             .clip(CircleShape)
                                             .background(liveDotColor)
-                                            .border(1.dp, Color(0xFF0A1124), CircleShape)
+                                            .border(1.dp, pal.cardSurface, CircleShape)
                                     )
                                 }
                                 Column(verticalArrangement = Arrangement.Center) {
                                     Text(
                                         text = "Maia",
-                                        color = Color(0xFFF8FAFC),
+                                        color = pal.textPrimary,
                                         fontFamily = outfit,
-                                        fontSize = 14.sp,
-                                        lineHeight = 15.sp,
+                                        fontSize = if (isCompactLayout) 12.sp else 13.5.sp,
+                                        lineHeight = 14.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1
                                     )
                                     Text(
                                         text = "$maiaElo1",
                                         style = TextStyle(
-                                            brush = Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFE879F9))),
+                                            brush = Brush.horizontalGradient(listOf(pal.primary, pal.secondary)),
                                             fontFamily = outfit,
-                                            fontSize = 15.sp,
-                                            lineHeight = 16.sp,
+                                            fontSize = if (isCompactLayout) 13.sp else 14.5.sp,
+                                            lineHeight = 15.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         ),
                                         maxLines = 1
@@ -313,54 +415,47 @@ internal fun MaiaCommandPillV2(
                                 }
                             }
 
-                            // Clickable Engine Switcher Pill (Tap to cycle 5M / 23M / 79M-H; Long-press to open Engine settings)
+                            // Clickable Engine Switcher Pill
                             val enginePillAccent = when {
-                                isSwitchingModel -> Color(0xFFFBBF24)
-                                maiaDiagnostics.isLoaded -> Color(0xFF22D3EE)
-                                else -> Color(0xFFF87171)
+                                isSwitchingModel -> pal.warning
+                                maiaDiagnostics.isLoaded -> pal.primary
+                                else -> pal.danger
                             }
                             Row(
                                 modifier = Modifier
-                                    .weight(1.0f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                enginePillAccent.copy(alpha = 0.16f),
-                                                Color(0x99101C36)
-                                            )
-                                        )
-                                    )
-                                    .border(1.dp, enginePillAccent.copy(alpha = 0.48f), RoundedCornerShape(16.dp))
+                                    .weight(1.02f)
+                                    .height(rowHeight)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(pal.elevatedSurface)
+                                    .border(1.dp, enginePillAccent.copy(alpha = 0.50f), RoundedCornerShape(14.dp))
                                     .combinedClickable(
                                         onClick = { onWakeDock(); onCycleSlot() },
                                         onLongClick = { onWakeDock(); onOpenEngineSettings() }
                                     )
-                                    .padding(horizontal = 7.dp),
+                                    .padding(horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Memory,
                                     contentDescription = "Switch engine",
                                     tint = enginePillAccent,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(if (isCompactLayout) 16.dp else 18.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = engineValue,
-                                        color = Color(0xFFF8FAFC),
+                                        color = pal.textPrimary,
                                         fontFamily = outfit,
-                                        fontSize = 15.sp,
-                                        lineHeight = 16.sp,
+                                        fontSize = if (isCompactLayout) 13.sp else 14.5.sp,
+                                        lineHeight = 15.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                     Text(
                                         text = engineSub,
-                                        color = Color(0xFF94A3B8),
+                                        color = pal.textMuted,
                                         fontFamily = outfit,
                                         fontSize = 10.sp,
                                         lineHeight = 12.sp,
@@ -376,25 +471,25 @@ internal fun MaiaCommandPillV2(
                                 )
                             }
 
-                            // Clean Eval Capsule
-                            val evalAccent = if (isMateThreat) Color(0xFFF43F5E) else Color(0xFFA855F7)
+                            // Eval + WDL% Capsule
+                            val evalAccent = if (isMateThreat) pal.danger else pal.secondary
                             Row(
                                 modifier = Modifier
-                                    .weight(0.95f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0x88131B33))
-                                    .border(0.9.dp, evalAccent.copy(alpha = 0.36f), RoundedCornerShape(16.dp))
+                                    .weight(0.96f)
+                                    .height(rowHeight)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(pal.elevatedSurface)
+                                    .border(0.9.dp, evalAccent.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
                                     .clickable { onWakeDock(); onOpenReview() }
                                     .padding(horizontal = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Balance,
                                     contentDescription = null,
                                     tint = evalAccent,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(if (isCompactLayout) 16.dp else 18.dp)
                                 )
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -402,19 +497,24 @@ internal fun MaiaCommandPillV2(
                                 ) {
                                     Text(
                                         text = cleanEvalText,
-                                        color = if (isMateThreat) Color(0xFFFCA5A5) else Color(0xFF22D3EE),
+                                        color = if (isMateThreat) pal.danger else pal.primary,
                                         fontFamily = outfit,
-                                        fontSize = 14.5.sp,
-                                        lineHeight = 16.sp,
+                                        fontSize = if (isCompactLayout) 13.sp else 14.5.sp,
+                                        lineHeight = 15.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         softWrap = false
                                     )
+                                    val subEval = when {
+                                        isPuzzleMode -> "Puzzle"
+                                        detectedTimeControl.isNotBlank() -> "${detectedTimeControl.replace("⚡", "").trim()} · ${whiteWinPct}%"
+                                        else -> "W ${whiteWinPct}%"
+                                    }
                                     Text(
-                                        text = if (isPuzzleMode) "Puzzle" else if (detectedTimeControl.isNotBlank()) detectedTimeControl.replace("⚡", "").trim() else AppStrings.t(LocalAppBn.current, "Eval"),
-                                        color = Color(0xFF94A3B8),
+                                        text = subEval,
+                                        color = pal.textMuted,
                                         fontFamily = outfit,
-                                        fontSize = 9.5.sp,
+                                        fontSize = 9.8.sp,
                                         lineHeight = 11.sp,
                                         maxLines = 1,
                                         softWrap = false
@@ -424,12 +524,12 @@ internal fun MaiaCommandPillV2(
                         }
 
                         val actionItems = listOf(
-                            CommandActionItem("Arrows", Icons.Rounded.NearMe, arrowsEnabled, Color(0xFF22D3EE)) { onToggleArrows() },
-                            CommandActionItem("Flip", Icons.Rounded.SwapHoriz, manualFlipOverride != null, Color(0xFFE2E8F0)) { onToggleFlip() },
-                            CommandActionItem("Sync", Icons.Rounded.Refresh, false, Color(0xFF34D399)) { onForceSync() },
-                            CommandActionItem("Review", Icons.Rounded.BarChart, isReviewOpen, Color(0xFFC084FC)) { onOpenReview() },
-                            CommandActionItem("Controls", Icons.Rounded.Tune, isPanelOpen, Color(0xFFF8FAFC)) { onTogglePanel() },
-                            CommandActionItem("Hide", Icons.Rounded.VisibilityOff, false, Color(0xFFE2E8F0)) {
+                            CommandActionItem("Arrows", Icons.Rounded.NearMe, arrowsEnabled, pal.primary) { onToggleArrows() },
+                            CommandActionItem("Flip", Icons.Rounded.SwapHoriz, manualFlipOverride != null, pal.textPrimary) { onToggleFlip() },
+                            CommandActionItem("Sync", Icons.Rounded.Refresh, false, pal.success) { onForceSync() },
+                            CommandActionItem("Review", Icons.Rounded.BarChart, isReviewOpen, pal.secondary) { onOpenReview() },
+                            CommandActionItem("Controls", Icons.Rounded.Tune, isPanelOpen, pal.textPrimary) { onTogglePanel() },
+                            CommandActionItem("Hide", Icons.Rounded.VisibilityOff, false, pal.textSecondary) {
                                 isCollapsed = true
                                 manualExpandDuringCompact = false
                             }
@@ -445,6 +545,7 @@ internal fun MaiaCommandPillV2(
                                     icon = item.icon,
                                     active = item.active,
                                     accent = item.accent,
+                                    compact = isCompactLayout,
                                     modifier = Modifier.weight(1f),
                                     onClick = { onWakeDock(); item.onClick() }
                                 )
@@ -476,6 +577,7 @@ internal fun BotQuickBar(
     delayProgressFlow: StateFlow<Float>,
     uiLanguageBn: Boolean = false,
     bulletTurbo: Boolean = false,
+    panelMode: FloatingPanelMode = FloatingPanelMode.EXPANDED,
     onToggleBot: () -> Unit,
     onTogglePause: () -> Unit,
     onToggleBulletTurbo: () -> Unit = {},
@@ -483,17 +585,20 @@ internal fun BotQuickBar(
     modifier: Modifier = Modifier,
     lastMoveMs: Long = -1L
 ) {
+    val pal = LocalMvPalette.current
     val clockState by clockFlow.collectAsState()
     val progress by delayProgressFlow.collectAsState()
     val clockMs = clockState.ownMs
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val showExpanded = expanded && panelMode != FloatingPanelMode.MINIMIZED
+    val isCompact = panelMode == FloatingPanelMode.COMPACT
     val accent = when {
-        !enabled -> Color(0xFF94A3B8)
-        paused -> Color(0xFFF59E0B)
-        status == "ERROR" -> Color(0xFFEF4444)
-        else -> Color(0xFF10D98B)
+        !enabled -> pal.textMuted
+        paused -> pal.warning
+        status == "ERROR" -> pal.danger
+        else -> pal.success
     }
-    val turboAccent = if (bulletTurbo) Color(0xFFFBBF24) else Color(0xFF94A3B8)
+    val turboAccent = if (bulletTurbo) pal.warning else pal.textMuted
     val phaseText = when (status) {
         "ANALYZING" -> if (uiLanguageBn) "বিশ্লেষণ" else "ANALYZING"
         "READY" -> if (uiLanguageBn) "প্রস্তুত" else "READY"
@@ -514,33 +619,35 @@ internal fun BotQuickBar(
     }
 
     AnimatedContent(
-        targetState = expanded,
+        targetState = showExpanded,
         transitionSpec = { fadeIn(tween(170)).togetherWith(fadeOut(tween(120))) },
         label = "botQuickBarMorph"
     ) { isExpanded ->
         if (!isExpanded) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xF60C1428),
+                color = pal.pillSurface.copy(alpha = 0.97f),
                 border = BorderStroke(
                     1.dp,
-                    if (bulletTurbo && enabled) Color(0xFFFBBF24).copy(alpha = 0.62f)
-                    else accent.copy(alpha = if (enabled) 0.56f else 0.30f)
+                    if (bulletTurbo && enabled) pal.warning.copy(alpha = 0.68f)
+                    else accent.copy(alpha = if (enabled) 0.56f else 0.34f)
                 ),
                 shadowElevation = 12.dp,
                 modifier = modifier.widthIn(max = CommandDockCardWidth)
             ) {
                 Row(
-                    modifier = Modifier.height(44.dp).padding(horizontal = 5.dp),
+                    modifier = Modifier
+                        .height(if (isCompact) 42.dp else 46.dp)
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(if (isCompact) 32.dp else 36.dp)
                             .clip(CircleShape)
                             .background(accent.copy(alpha = if (enabled) 0.18f else 0.10f))
-                            .border(0.8.dp, accent.copy(alpha = if (enabled) 0.40f else 0.18f), CircleShape)
+                            .border(0.8.dp, accent.copy(alpha = if (enabled) 0.44f else 0.22f), CircleShape)
                             .clickable { onToggleBot() }
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -549,12 +656,12 @@ internal fun BotQuickBar(
                         Icon(
                             imageVector = Icons.Rounded.PowerSettingsNew,
                             contentDescription = if (enabled) "Turn bot off" else "Turn bot on",
-                            tint = if (enabled || paused) accent else Color(0xFFCBD5E1),
-                            modifier = Modifier.size(15.dp)
+                            tint = if (enabled || paused) accent else pal.textSecondary,
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = compactLabel,
-                            color = Color(0xFFF1F5F9),
+                            color = pal.textPrimary,
                             fontFamily = OutfitFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -565,39 +672,39 @@ internal fun BotQuickBar(
                             LinearProgressIndicator(
                                 progress = { progress.coerceIn(0f, 1f) },
                                 modifier = Modifier.width(18.dp).height(3.dp).clip(CircleShape),
-                                color = Color(0xFF38BDF8),
-                                trackColor = Color(0xFF24324B)
+                                color = pal.primary,
+                                trackColor = pal.elevatedSurface
                             )
                         }
                     }
 
                     Row(
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(if (isCompact) 32.dp else 36.dp)
                             .clip(CircleShape)
                             .background(
-                                if (bulletTurbo) Color(0xFFF59E0B).copy(alpha = 0.22f)
-                                else Color(0xFF16223B)
+                                if (bulletTurbo) pal.warning.copy(alpha = 0.22f)
+                                else pal.elevatedSurface
                             )
                             .border(
                                 width = 1.dp,
-                                color = if (bulletTurbo) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color(0x3394A3B8),
+                                color = if (bulletTurbo) pal.warning.copy(alpha = 0.72f) else pal.subtleBorder,
                                 shape = CircleShape
                             )
                             .clickable { onToggleBulletTurbo() }
                             .padding(horizontal = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Bolt,
                             contentDescription = "Toggle Bullet Turbo Mode",
                             tint = turboAccent,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = turboLabel,
-                            color = if (bulletTurbo) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                            color = if (bulletTurbo) pal.warning else pal.textSecondary,
                             fontFamily = OutfitFontFamily,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -611,14 +718,14 @@ internal fun BotQuickBar(
                             modifier = Modifier
                                 .height(26.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF162440))
-                                .border(0.8.dp, Color(0x3338BDF8), CircleShape)
+                                .background(pal.elevatedSurface)
+                                .border(0.8.dp, pal.primary.copy(alpha = 0.30f), CircleShape)
                                 .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = formatPillClockMs(clockMs),
-                                color = if (clockMs < 15000L) Color(0xFFF87171) else Color(0xFF67E8F9),
+                                color = if (clockMs < 15000L) pal.danger else pal.primary,
                                 fontFamily = OutfitFontFamily,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -630,26 +737,30 @@ internal fun BotQuickBar(
                     BotCircleAction(
                         icon = Icons.Rounded.Settings,
                         description = "Bot settings",
-                        tint = if (enabled) Color(0xFF67E8F9) else Color(0xFFCBD5E1),
+                        tint = if (enabled) pal.primary else pal.textSecondary,
+                        diameter = if (isCompact) 32.dp else 36.dp,
                         onClick = onOpenSettings
                     )
-                    BotCircleAction(
-                        icon = Icons.Rounded.KeyboardArrowDown,
-                        description = "Expand bot panel",
-                        tint = Color(0xFFCBD5E1),
-                        onClick = { expanded = true }
-                    )
+                    if (panelMode != FloatingPanelMode.MINIMIZED) {
+                        BotCircleAction(
+                            icon = Icons.Rounded.KeyboardArrowDown,
+                            description = "Expand bot panel",
+                            tint = pal.textSecondary,
+                            diameter = if (isCompact) 32.dp else 36.dp,
+                            onClick = { expanded = true }
+                        )
+                    }
                 }
             }
         } else {
-            val cardShape = RoundedCornerShape(24.dp)
+            val cardShape = RoundedCornerShape(22.dp)
             Surface(
                 shape = cardShape,
-                color = Color.Transparent,
+                color = pal.cardSurfaceBottom,
                 border = BorderStroke(
                     1.1.dp,
                     Brush.horizontalGradient(
-                        listOf(accent.copy(alpha = if (enabled) 0.58f else 0.32f), Color(0xFF38BDF8).copy(alpha = 0.35f))
+                        listOf(accent.copy(alpha = if (enabled) 0.58f else 0.34f), pal.primary.copy(alpha = 0.38f))
                     )
                 ),
                 shadowElevation = 14.dp,
@@ -657,7 +768,7 @@ internal fun BotQuickBar(
             ) {
                 Column(
                     modifier = Modifier
-                        .background(Brush.verticalGradient(listOf(Color(0xFA111C34), Color(0xFC0A1224))))
+                        .background(Brush.verticalGradient(listOf(pal.cardSurface, pal.cardSurfaceBottom)))
                         .padding(11.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -672,7 +783,7 @@ internal fun BotQuickBar(
                                 .height(40.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(accent.copy(alpha = 0.16f))
-                                .border(0.8.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(14.dp))
+                                .border(0.8.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
                                 .clickable { onToggleBot() }
                                 .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -681,12 +792,12 @@ internal fun BotQuickBar(
                             Icon(
                                 imageVector = Icons.Rounded.PowerSettingsNew,
                                 contentDescription = null,
-                                tint = if (enabled) accent else Color(0xFFCBD5E1),
-                                modifier = Modifier.size(17.dp)
+                                tint = if (enabled) accent else pal.textSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = expandedLabel,
-                                color = Color(0xFFF8FAFC),
+                                color = pal.textPrimary,
                                 fontFamily = OutfitFontFamily,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
@@ -699,14 +810,14 @@ internal fun BotQuickBar(
                                 modifier = Modifier
                                     .height(30.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF162440))
-                                    .border(0.8.dp, Color(0x3338BDF8), CircleShape)
+                                    .background(pal.elevatedSurface)
+                                    .border(0.8.dp, pal.primary.copy(alpha = 0.30f), CircleShape)
                                     .padding(horizontal = 9.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = formatPillClockMs(clockMs),
-                                    color = if (clockMs < 15000L) Color(0xFFF87171) else Color(0xFF67E8F9),
+                                    color = if (clockMs < 15000L) pal.danger else pal.primary,
                                     fontFamily = OutfitFontFamily,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
@@ -718,7 +829,7 @@ internal fun BotQuickBar(
                             BotCircleAction(
                                 icon = if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                                 description = if (paused) "Resume bot" else "Pause bot",
-                                tint = Color(0xFFFBBF24),
+                                tint = pal.warning,
                                 diameter = 38.dp,
                                 onClick = onTogglePause
                             )
@@ -726,14 +837,14 @@ internal fun BotQuickBar(
                         BotCircleAction(
                             icon = Icons.Rounded.Settings,
                             description = "Bot settings",
-                            tint = Color(0xFF67E8F9),
+                            tint = pal.primary,
                             diameter = 38.dp,
                             onClick = onOpenSettings
                         )
                         BotCircleAction(
                             icon = Icons.Rounded.KeyboardArrowUp,
                             description = "Collapse bot panel",
-                            tint = Color(0xFFCBD5E1),
+                            tint = pal.textSecondary,
                             diameter = 38.dp,
                             onClick = { expanded = false }
                         )
@@ -743,14 +854,14 @@ internal fun BotQuickBar(
                         LinearProgressIndicator(
                             progress = { progress.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
-                            color = Color(0xFF38BDF8),
-                            trackColor = Color(0xFF1E2C44)
+                            color = pal.primary,
+                            trackColor = pal.elevatedSurface
                         )
                     }
 
                     Text(
                         text = AppStrings.t(uiLanguageBn, detail),
-                        color = Color(0xFFAFC0D8),
+                        color = pal.textSecondary,
                         fontSize = 11.5.sp,
                         lineHeight = 15.sp,
                         maxLines = 2,
@@ -764,7 +875,7 @@ internal fun BotQuickBar(
                     ) {
                         Text(
                             text = AppStrings.localizeConfig(uiLanguageBn, configLabel),
-                            color = MvColors.TextSecondary,
+                            color = pal.textSecondary,
                             fontSize = 10.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -772,12 +883,12 @@ internal fun BotQuickBar(
                         )
                         Row(
                             modifier = Modifier
-                                .height(25.dp)
+                                .height(26.dp)
                                 .clip(CircleShape)
-                                .background(if (bulletTurbo) Color(0xFFF59E0B).copy(alpha = 0.22f) else Color(0xFF17233B))
+                                .background(if (bulletTurbo) pal.warning.copy(alpha = 0.22f) else pal.elevatedSurface)
                                 .border(
                                     1.dp,
-                                    if (bulletTurbo) Color(0xFFFBBF24).copy(alpha = 0.72f) else Color(0x3394A3B8),
+                                    if (bulletTurbo) pal.warning.copy(alpha = 0.72f) else pal.subtleBorder,
                                     CircleShape
                                 )
                                 .clickable { onToggleBulletTurbo() }
@@ -785,16 +896,16 @@ internal fun BotQuickBar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = turboAccent, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = turboAccent, modifier = Modifier.size(14.dp))
                             Text(
                                 text = if (uiLanguageBn) {
                                     if (bulletTurbo) "টার্বো চালু" else "টার্বো বন্ধ"
                                 } else {
                                     if (bulletTurbo) "TURBO ON" else "TURBO OFF"
                                 },
-                                color = if (bulletTurbo) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                                color = if (bulletTurbo) pal.warning else pal.textSecondary,
                                 fontFamily = OutfitFontFamily,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1
                             )
@@ -802,7 +913,7 @@ internal fun BotQuickBar(
                         if (lastMoveMs >= 0L) {
                             Text(
                                 text = "${lastMoveMs}ms",
-                                color = Color(0xFF67E8F9),
+                                color = pal.primary,
                                 fontFamily = OutfitFontFamily,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -824,16 +935,17 @@ private fun BotCircleAction(
     diameter: Dp = 34.dp,
     onClick: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     Box(
         modifier = Modifier
             .size(diameter)
             .clip(CircleShape)
-            .background(Color(0xFF182540))
-            .border(0.8.dp, Color(0x3394A3B8), CircleShape)
+            .background(pal.elevatedSurface)
+            .border(0.8.dp, pal.subtleBorder, CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(16.dp))
+        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -850,44 +962,53 @@ private fun MiniActionButton(
     icon: ImageVector,
     active: Boolean,
     accent: Color,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(15.dp)
-    val buttonAccent = if (label == "Review") Color(0xFFC084FC) else accent
+    val pal = LocalMvPalette.current
+    val shape = RoundedCornerShape(14.dp)
+    val buttonAccent = if (label == "Review") pal.secondary else accent
     val borderCol by animateColorAsState(
-        targetValue = if (active) Color(0xFF38BDF8) else Color(0xFF283652),
+        targetValue = if (active) pal.primary else pal.subtleBorder,
         animationSpec = tween(160),
         label = "miniActionBorder"
     )
     val fgTint by animateColorAsState(
-        targetValue = if (active) Color(0xFF67E8F9) else buttonAccent,
+        targetValue = if (active) pal.primary else buttonAccent,
         animationSpec = tween(160),
         label = "miniActionTint"
     )
     Column(
         modifier = modifier
             .widthIn(min = 44.dp)
-            .height(52.dp)
+            .height(if (compact) 46.dp else 52.dp)
             .clip(shape)
             .background(
-                if (active) Brush.verticalGradient(listOf(Color(0xFF0EA5E9).copy(alpha = 0.28f), Color(0xFF3B82F6).copy(alpha = 0.14f)))
-                else Brush.verticalGradient(listOf(Color(0xFF162038), Color(0xFF0D1528)))
+                if (active) Brush.verticalGradient(
+                    listOf(pal.primary.copy(alpha = 0.24f), pal.primary.copy(alpha = 0.12f))
+                )
+                else Brush.verticalGradient(listOf(pal.elevatedSurface, pal.cardSurfaceBottom))
             )
             .border(1.dp, borderCol, shape)
             .clickable { onClick() }
-            .padding(vertical = 6.dp),
+            .padding(vertical = if (compact) 4.dp else 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = label, tint = if (active) Color(0xFF22D3EE) else fgTint, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.height(4.dp))
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (active) pal.primary else fgTint,
+            modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = AppStrings.t(LocalAppBn.current, label),
-            color = fgTint,
+            color = if (active) pal.textPrimary else fgTint,
             fontFamily = OutfitFontFamily,
-            fontSize = 8.4.sp,
-            lineHeight = 10.sp,
+            fontSize = if (compact) 9.5.sp else 10.sp,
+            lineHeight = 11.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false
@@ -923,17 +1044,19 @@ internal fun VerticalProMoveCard(
     candidatesPill: Boolean = true,
     onToggleCandidatesPill: (() -> Unit)? = null,
     autoCompactTriggered: Boolean = false,
+    panelMode: FloatingPanelMode = FloatingPanelMode.EXPANDED,
     evalHistoryCp: List<Int> = emptyList(),
     onPreviewCandidateMove: ((String, String?) -> Unit)? = null,
     onPlayCandidateMove: ((String) -> Unit)? = null
 ) {
     if (rows.isEmpty()) return
+    val pal = LocalMvPalette.current
     var isMinimized by rememberSaveable { mutableStateOf(false) }
     var manualExpandDuringCompact by remember(autoCompactTriggered) { mutableStateOf(false) }
-    val effectiveMinimized = (isMinimized || autoCompactTriggered) && !manualExpandDuringCompact
-    val visibleRows = rows.take(3)
+    val effectiveMinimized = (isMinimized || autoCompactTriggered || panelMode == FloatingPanelMode.MINIMIZED) && !manualExpandDuringCompact
+    val visibleRows = if (panelMode == FloatingPanelMode.COMPACT) rows.take(2) else rows.take(3)
     val topRow = visibleRows.firstOrNull { !it.isBlunder } ?: visibleRows.first()
-    val topAccent = if (topRow.isBlunder) Color(0xFFEF4444) else topRow.accentColor
+    val topAccent = if (topRow.isBlunder) pal.danger else topRow.accentColor
 
     AnimatedContent(
         targetState = effectiveMinimized,
@@ -943,10 +1066,10 @@ internal fun VerticalProMoveCard(
         if (minimized) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xF40A1124),
+                color = pal.pillSurface.copy(alpha = 0.97f),
                 border = BorderStroke(
                     1.dp,
-                    Brush.horizontalGradient(listOf(Color(0xFF38BDF8), Color(0xFFA855F7)))
+                    Brush.horizontalGradient(listOf(pal.primary.copy(alpha = 0.85f), pal.secondary.copy(alpha = 0.85f)))
                 ),
                 shadowElevation = 12.dp,
                 modifier = modifier.clickable {
@@ -962,21 +1085,21 @@ internal fun VerticalProMoveCard(
                     Box(Modifier.size(7.dp).clip(CircleShape).background(topAccent))
                     Text(
                         text = topRow.ratingBadge.replace("⚡", "").trim(),
-                        color = Color(0xFF94A3B8),
+                        color = pal.textSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                     Text(
                         text = topRow.sanMove,
-                        color = if (topRow.isBlunder) Color(0xFFFCA5A5) else Color.White,
+                        color = if (topRow.isBlunder) pal.danger else pal.textPrimary,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1
                     )
                     Text(
                         text = topRow.evalLabel,
-                        color = Color(0xFF22D3EE),
+                        color = pal.primary,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
@@ -984,7 +1107,7 @@ internal fun VerticalProMoveCard(
                     if (topRow.isRecommendedSafe) {
                         Text(
                             text = "✓ ${AppStrings.t(LocalAppBn.current, "Safe")}",
-                            color = Color(0xFF34D399),
+                            color = pal.success,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -993,23 +1116,23 @@ internal fun VerticalProMoveCard(
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
                         contentDescription = "Expand",
-                        tint = Color(0xFF94A3B8),
-                        modifier = Modifier.size(15.dp)
+                        tint = pal.textSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
         } else {
-            val cardShape = RoundedCornerShape(24.dp)
+            val cardShape = RoundedCornerShape(22.dp)
             Surface(
                 shape = cardShape,
-                color = Color.Transparent,
+                color = pal.cardSurfaceBottom,
                 border = BorderStroke(
                     1.1.dp,
                     Brush.horizontalGradient(
                         listOf(
-                            Color(0xFF38BDF8).copy(alpha = 0.50f),
-                            Color(0xFF6366F1).copy(alpha = 0.35f),
-                            Color(0xFFA855F7).copy(alpha = 0.45f)
+                            pal.primary.copy(alpha = 0.50f),
+                            pal.secondary.copy(alpha = 0.36f),
+                            pal.secondary.copy(alpha = 0.45f)
                         )
                     )
                 ),
@@ -1018,7 +1141,7 @@ internal fun VerticalProMoveCard(
             ) {
                 Column(
                     modifier = Modifier
-                        .background(Brush.verticalGradient(listOf(Color(0xF5111B33), Color(0xFA090F20))))
+                        .background(Brush.verticalGradient(listOf(pal.cardSurface, pal.cardSurfaceBottom)))
                         .padding(horizontal = 11.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -1032,14 +1155,14 @@ internal fun VerticalProMoveCard(
                                 modifier = Modifier
                                     .size(18.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF22D3EE).copy(alpha = 0.16f)),
+                                    .background(pal.primary.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF67E8F9), modifier = Modifier.size(11.dp))
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = pal.primary, modifier = Modifier.size(11.dp))
                             }
                             Text(
                                 text = AppStrings.t(LocalAppBn.current, "Maia Candidates"),
-                                color = Color(0xFFF1F5F9),
+                                color = pal.textPrimary,
                                 fontFamily = OutfitFontFamily,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1047,7 +1170,7 @@ internal fun VerticalProMoveCard(
                             )
                             Text(
                                 text = "· ${visibleRows.size}",
-                                color = MvColors.TextMuted,
+                                color = pal.textMuted,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
@@ -1062,10 +1185,10 @@ internal fun VerticalProMoveCard(
                                 .clip(CircleShape)
                                 .background(
                                     Brush.horizontalGradient(
-                                        listOf(Color(0x2838BDF8), Color(0x2094A3B8))
+                                        listOf(pal.primary.copy(alpha = 0.16f), pal.elevatedSurface)
                                     )
                                 )
-                                .border(0.9.dp, Color(0x4564748B), CircleShape)
+                                .border(0.9.dp, pal.subtleBorder, CircleShape)
                                 .clickable {
                                     isMinimized = true
                                     manualExpandDuringCompact = false
@@ -1077,13 +1200,13 @@ internal fun VerticalProMoveCard(
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "Collapse candidates",
-                                tint = Color(0xFFBAE6FD),
+                                tint = pal.primary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = AppStrings.t(LocalAppBn.current, "Hide"),
-                                color = Color(0xFFE2E8F0),
-                                fontSize = 9.5.sp,
+                                color = pal.textPrimary,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
@@ -1091,9 +1214,14 @@ internal fun VerticalProMoveCard(
                     }
 
                     visibleRows.forEach { row ->
-                        val rowAccent = if (row.isBlunder) Color(0xFFEF4444) else row.accentColor
+                        val rowAccent = if (row.isBlunder) pal.danger else row.accentColor
                         val rowShape = CircleShape
-                        val rowHeight = 36.dp
+                        val rowHeight = if (panelMode == FloatingPanelMode.COMPACT) 33.dp else 36.dp
+                        val animProb by animateFloatAsState(
+                            targetValue = row.probFraction.coerceIn(0.06f, 1.0f),
+                            animationSpec = tween(260),
+                            label = "rowProbFill"
+                        )
                         val interactiveRowModifier = if (row.uci.isNotBlank() && (onPreviewCandidateMove != null || onPlayCandidateMove != null)) {
                             Modifier.combinedClickable(
                                 onClick = { onPreviewCandidateMove?.invoke(row.uci, if (row.isBlunder) row.counterReplyUci else null) },
@@ -1110,18 +1238,18 @@ internal fun VerticalProMoveCard(
                                 .clip(rowShape)
                                 .background(
                                     when {
-                                        row.isBlunder -> Color(0x2CEF4444)
-                                        row.isRecommendedSafe -> Color(0x2410B981)
-                                        row.isTopChoice -> Color(0x2014B8A6)
-                                        else -> Color(0x9E15223B)
+                                        row.isBlunder -> pal.danger.copy(alpha = 0.16f)
+                                        row.isRecommendedSafe -> pal.success.copy(alpha = 0.14f)
+                                        row.isTopChoice -> pal.primary.copy(alpha = 0.12f)
+                                        else -> pal.elevatedSurface
                                     }
                                 )
                                 .border(
                                     width = 1.dp,
                                     color = when {
-                                        row.isBlunder -> rowAccent.copy(alpha = 0.45f)
-                                        row.isRecommendedSafe -> Color(0xFF10B981).copy(alpha = 0.45f)
-                                        else -> Color(0x2694A3B8)
+                                        row.isBlunder -> rowAccent.copy(alpha = 0.48f)
+                                        row.isRecommendedSafe -> pal.success.copy(alpha = 0.48f)
+                                        else -> pal.subtleBorder
                                     },
                                     shape = rowShape
                                 )
@@ -1148,7 +1276,7 @@ internal fun VerticalProMoveCard(
                             ) {
                                 Text(
                                     text = row.ratingBadge.replace("⚡", "").trim(),
-                                    color = if (row.isBlunder) Color(0xFFFCA5A5) else rowAccent,
+                                    color = if (row.isBlunder) pal.danger else rowAccent,
                                     fontFamily = OutfitFontFamily,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
@@ -1158,7 +1286,7 @@ internal fun VerticalProMoveCard(
 
                             Text(
                                 text = row.sanMove,
-                                color = if (row.isBlunder) Color(0xFFFCA5A5) else Color(0xFFF8FAFC),
+                                color = if (row.isBlunder) pal.danger else pal.textPrimary,
                                 fontFamily = OutfitFontFamily,
                                 fontSize = 14.sp,
                                 lineHeight = 17.sp,
@@ -1174,7 +1302,7 @@ internal fun VerticalProMoveCard(
                                 val fullReason = if (!row.counterReplySan.isNullOrBlank()) "$reasonBase → ${row.counterReplySan}" else reasonBase
                                 Text(
                                     text = fullReason,
-                                    color = Color(0xFFFDA4AF),
+                                    color = pal.danger,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -1187,11 +1315,11 @@ internal fun VerticalProMoveCard(
                                         .weight(1f)
                                         .height(5.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .background(pal.subtleBorder.copy(alpha = 0.65f))
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(row.probFraction.coerceIn(0.06f, 1.0f))
+                                            .fillMaxWidth(animProb)
                                             .height(5.dp)
                                             .clip(CircleShape)
                                             .background(Brush.horizontalGradient(listOf(rowAccent.copy(alpha = 0.65f), rowAccent)))
@@ -1205,13 +1333,13 @@ internal fun VerticalProMoveCard(
                                         modifier = Modifier
                                             .height(22.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFEF4444).copy(alpha = 0.16f))
+                                            .background(pal.danger.copy(alpha = 0.16f))
                                             .padding(horizontal = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(11.dp))
-                                        Text(AppStrings.t(LocalAppBn.current, "Avoid"), color = Color(0xFFFCA5A5), fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        Icon(Icons.Rounded.Close, contentDescription = null, tint = pal.danger, modifier = Modifier.size(11.dp))
+                                        Text(AppStrings.t(LocalAppBn.current, "Avoid"), color = pal.danger, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
                                 } else {
                                     Row(
@@ -1220,7 +1348,7 @@ internal fun VerticalProMoveCard(
                                     ) {
                                         Text(
                                             text = row.evalLabel,
-                                            color = if (row.isRecommendedSafe) Color(0xFF6EE7B7) else Color(0xFFE2E8F0),
+                                            color = if (row.isRecommendedSafe) pal.success else pal.textPrimary,
                                             fontFamily = OutfitFontFamily,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
@@ -1233,13 +1361,13 @@ internal fun VerticalProMoveCard(
                                                     modifier = Modifier
                                                         .height(21.dp)
                                                         .clip(CircleShape)
-                                                        .background(Color(0xFF10B981).copy(alpha = 0.16f))
+                                                        .background(pal.success.copy(alpha = 0.16f))
                                                         .padding(horizontal = 5.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
-                                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(10.dp))
-                                                    Text(AppStrings.t(LocalAppBn.current, "Safe"), color = Color(0xFF34D399), fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = pal.success, modifier = Modifier.size(10.dp))
+                                                    Text(AppStrings.t(LocalAppBn.current, "Safe"), color = pal.success, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                                 }
                                             }
                                             row.isTopChoice || row.isConsensus -> {

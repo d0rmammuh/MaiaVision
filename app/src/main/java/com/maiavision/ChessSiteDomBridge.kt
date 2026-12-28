@@ -153,7 +153,15 @@ internal object ChessSiteDomBridge {
             left = obj.optDouble("left", 0.0),
             top = obj.optDouble("top", 0.0),
             right = obj.optDouble("right", 0.0),
-            bottom = obj.optDouble("bottom", 0.0)
+            bottom = obj.optDouble("bottom", 0.0),
+            ownClockLeft = obj.optDouble("ownClockLeft", 0.0),
+            ownClockTop = obj.optDouble("ownClockTop", 0.0),
+            ownClockRight = obj.optDouble("ownClockRight", 0.0),
+            ownClockBottom = obj.optDouble("ownClockBottom", 0.0),
+            oppClockLeft = obj.optDouble("oppClockLeft", 0.0),
+            oppClockTop = obj.optDouble("oppClockTop", 0.0),
+            oppClockRight = obj.optDouble("oppClockRight", 0.0),
+            oppClockBottom = obj.optDouble("oppClockBottom", 0.0)
         )
     } catch (_: Exception) {
         null
@@ -216,7 +224,11 @@ internal object ChessSiteDomBridge {
                 }
                 var ms = parseClockMsFromText(el.textContent || '');
                 if (ms < 0) continue;
-                found.push({ ms: ms, top: r.top + r.height * 0.5 });
+                found.push({
+                  ms: ms,
+                  top: r.top + r.height * 0.5,
+                  rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+                });
               }
             }
             found.sort(function(a, b) { return a.top - b.top; });
@@ -224,15 +236,18 @@ internal object ChessSiteDomBridge {
           }
 
           function resolveOwnAndOppClock(clocks, playerWhite, flipped) {
-            if (!clocks || clocks.length === 0) return { own: 0, opp: 0 };
-            if (clocks.length === 1) return { own: clocks[0].ms, opp: 0 };
-            var topMs = clocks[0].ms;
-            var bottomMs = clocks[clocks.length - 1].ms;
+            var z = { left: 0, top: 0, right: 0, bottom: 0 };
+            if (!clocks || clocks.length === 0) return { own: 0, opp: 0, ownRect: z, oppRect: z };
+            if (clocks.length === 1) return { own: clocks[0].ms, opp: 0, ownRect: clocks[0].rect || z, oppRect: z };
+            var topClk = clocks[0];
+            var botClk = clocks[clocks.length - 1];
             var bottomIsMe = !flipped;
             if (typeof playerWhite === 'boolean' && (playerWhite === !flipped || playerWhite !== !flipped)) {
               bottomIsMe = (playerWhite === !flipped);
             }
-            return bottomIsMe ? { own: bottomMs, opp: topMs } : { own: topMs, opp: bottomMs };
+            return bottomIsMe
+              ? { own: botClk.ms, opp: topClk.ms, ownRect: botClk.rect || z, oppRect: topClk.rect || z }
+              : { own: topClk.ms, opp: botClk.ms, ownRect: topClk.rect || z, oppRect: botClk.rect || z };
           }
 
           function parseOpponentRating(selectors) {
@@ -510,7 +525,11 @@ internal object ChessSiteDomBridge {
                     site: 'Chess.com', fen: finalFen, flipped: flipped, playerWhite: playerWhite,
                     turnSrc: 'API', clockSec: clockSec, clockMs: clockMs, oppClockMs: oppClockMs, oppRating: oppRating,
                     vw: window.innerWidth || 0, vh: window.innerHeight || 0,
-                    left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom
+                    left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+                    ownClockLeft: clocksInfo.ownRect.left, ownClockTop: clocksInfo.ownRect.top,
+                    ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
+                    oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
+                    oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom
                   };
                 }
               }
@@ -576,7 +595,11 @@ internal object ChessSiteDomBridge {
               site: 'Chess.com', fen: buildFen(grid, side), flipped: flipped, playerWhite: playerWhite,
               turnSrc: src, clockSec: clockSec, clockMs: clockMs, oppClockMs: oppClockMs, oppRating: oppRating,
               vw: window.innerWidth || 0, vh: window.innerHeight || 0,
-              left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom
+              left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+              ownClockLeft: clocksInfo.ownRect.left, ownClockTop: clocksInfo.ownRect.top,
+              ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
+              oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
+              oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom
             };
           }
 
@@ -651,7 +674,11 @@ internal object ChessSiteDomBridge {
               site: 'Lichess', fen: buildFen(grid, side), flipped: flipped, playerWhite: playerWhite,
               turnSrc: src, clockSec: clockSec, clockMs: clockMs, oppClockMs: oppClockMs, oppRating: oppRating,
               vw: window.innerWidth || 0, vh: window.innerHeight || 0,
-              left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom
+              left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+              ownClockLeft: clocksInfo.ownRect.left, ownClockTop: clocksInfo.ownRect.top,
+              ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
+              oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
+              oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom
             };
           }
 
@@ -667,7 +694,7 @@ internal object ChessSiteDomBridge {
               }
               var data = extractChessCom() || extractLichess();
               if (data && window.MaiaBridge) {
-                var pKey = data.fen + '|' + data.flipped + '|' + Math.round(data.left) + ',' + Math.round(data.top) + ',' + Math.round(data.right) + '|' + Math.round((data.clockMs || 0) / 250) + '|' + data.oppRating;
+                var pKey = data.fen + '|' + data.flipped + '|' + Math.round(data.left) + ',' + Math.round(data.top) + ',' + Math.round(data.right) + '|' + Math.round((data.clockMs || 0) / 250) + '|' + Math.round(data.ownClockTop || 0) + '|' + data.oppRating;
                 if (force === true || pKey !== window.__maiaLastPayloadKey) {
                   window.__maiaLastPayloadKey = pKey;
                   window.MaiaBridge.onBoardState(JSON.stringify(data));

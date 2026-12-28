@@ -135,6 +135,10 @@ data class OverlayPreferences(
     val showKingEscapeNet: Boolean = true,
     val alertIntensity: Int = 2,
     val showLiveSparkline: Boolean = true,
+    val squareHighlightOpacity: Float = 0.88f,
+    val squareGlowStyle: String = "NEON",
+    val floatingPanelScale: Float = 1.0f,
+    val floatingPanelMode: String = "EXPANDED",
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
@@ -199,6 +203,10 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_KING_ESCAPE_NET = booleanPreferencesKey("show_king_escape_net")
         val ALERT_INTENSITY = intPreferencesKey("alert_intensity")
         val SHOW_LIVE_SPARKLINE = booleanPreferencesKey("show_live_sparkline")
+        val SQUARE_HIGHLIGHT_OPACITY = floatPreferencesKey("square_highlight_opacity")
+        val SQUARE_GLOW_STYLE = stringPreferencesKey("square_glow_style")
+        val FLOATING_PANEL_SCALE = floatPreferencesKey("floating_panel_scale")
+        val FLOATING_PANEL_MODE = stringPreferencesKey("floating_panel_mode")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data.map { prefs ->
@@ -256,7 +264,11 @@ class PreferencesRepository(private val context: Context) {
             showMoveTrailRipple = prefs[Keys.SHOW_MOVE_TRAIL_RIPPLE] ?: true,
             showKingEscapeNet = prefs[Keys.SHOW_KING_ESCAPE_NET] ?: true,
             alertIntensity = (prefs[Keys.ALERT_INTENSITY] ?: 2).coerceIn(0, 3),
-            showLiveSparkline = prefs[Keys.SHOW_LIVE_SPARKLINE] ?: true
+            showLiveSparkline = prefs[Keys.SHOW_LIVE_SPARKLINE] ?: true,
+            squareHighlightOpacity = (prefs[Keys.SQUARE_HIGHLIGHT_OPACITY] ?: 0.88f).coerceIn(0.25f, 1.0f),
+            squareGlowStyle = prefs[Keys.SQUARE_GLOW_STYLE] ?: "NEON",
+            floatingPanelScale = (prefs[Keys.FLOATING_PANEL_SCALE] ?: 1.0f).coerceIn(0.70f, 1.25f),
+            floatingPanelMode = prefs[Keys.FLOATING_PANEL_MODE] ?: "EXPANDED"
         )
     }
 
@@ -323,7 +335,9 @@ class PreferencesRepository(private val context: Context) {
         showMoveTrailRipple: Boolean? = null,
         showKingEscapeNet: Boolean? = null,
         alertIntensity: Int? = null,
-        showLiveSparkline: Boolean? = null
+        showLiveSparkline: Boolean? = null,
+        squareHighlightOpacity: Float? = null,
+        squareGlowStyle: String? = null
     ) {
         context.dataStore.edit { prefs ->
             arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
@@ -350,6 +364,15 @@ class PreferencesRepository(private val context: Context) {
             showKingEscapeNet?.let { prefs[Keys.SHOW_KING_ESCAPE_NET] = it }
             alertIntensity?.let { prefs[Keys.ALERT_INTENSITY] = it.coerceIn(0, 3) }
             showLiveSparkline?.let { prefs[Keys.SHOW_LIVE_SPARKLINE] = it }
+            squareHighlightOpacity?.let { prefs[Keys.SQUARE_HIGHLIGHT_OPACITY] = it.coerceIn(0.25f, 1.0f) }
+            squareGlowStyle?.let { prefs[Keys.SQUARE_GLOW_STYLE] = it }
+        }
+    }
+
+    suspend fun setFloatingPanelConfig(scale: Float, mode: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.FLOATING_PANEL_SCALE] = scale.coerceIn(0.70f, 1.25f)
+            prefs[Keys.FLOATING_PANEL_MODE] = mode
         }
     }
 

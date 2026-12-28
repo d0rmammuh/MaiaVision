@@ -1,27 +1,155 @@
 package com.maiavision
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-internal enum class StudioNeonTheme(
-    val label: String,
-    val primaryHex: Long,
-    val secondaryHex: Long,
-    val surfaceTintHex: Long
-) {
-    COSMIC_NEON("Cosmic", 0xFF22D3EE, 0xFF8B5CF6, 0xFF0A0F24),
-    CYBER_TEAL("Teal", 0xFF2DD4BF, 0xFF0EA5E9, 0xFF071620),
-    ROYAL_VIOLET("Violet", 0xFFA855F7, 0xFFEC4899, 0xFF140B24),
-    AZURE_PULSE("Azure", 0xFF38BDF8, 0xFF3B82F6, 0xFF091426),
-    OBSIDIAN_STEALTH("Obsidian", 0xFF94A3B8, 0xFF10B981, 0xFF0B111C);
-
-    val primary: Color get() = Color(primaryHex)
-    val secondary: Color get() = Color(secondaryHex)
-    val surfaceTint: Color get() = Color(surfaceTintHex)
+/**
+ * Clean 2-theme architecture (Dark Mode default, Light Mode, or optional System Default).
+ * Replaces the legacy 5 neon color-tint themes while keeping Arrow/Premove Color Pickers independent.
+ */
+internal enum class AppThemeMode(val label: String) {
+    DARK("Dark"),
+    LIGHT("Light"),
+    SYSTEM("System");
 
     companion object {
-        fun fromName(name: String?): StudioNeonTheme =
-            entries.firstOrNull { it.name == name } ?: COSMIC_NEON
+        fun fromName(name: String?): AppThemeMode = when {
+            name.equals("LIGHT", ignoreCase = true) -> LIGHT
+            name.equals("SYSTEM", ignoreCase = true) -> SYSTEM
+            else -> DARK
+        }
     }
+}
+
+internal data class MvThemePalette(
+    val isDark: Boolean,
+    val background: Color,
+    val cardSurface: Color,
+    val cardSurfaceBottom: Color,
+    val elevatedSurface: Color,
+    val subtleBorder: Color,
+    val divider: Color,
+    val glassBackdropTop: Color,
+    val glassBackdropBottom: Color,
+    val primary: Color,
+    val secondary: Color,
+    val success: Color,
+    val warning: Color,
+    val danger: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    val switchTrackOff: Color,
+    val scrim: Color,
+    val pillSurface: Color,
+    val pillInactive: Color,
+    val miniBoardLightSq: Color,
+    val miniBoardDarkSq: Color
+)
+
+internal val DarkMvPalette = MvThemePalette(
+    isDark = true,
+    background = Color(0xFF080D1B),
+    cardSurface = Color(0xFF141F36),
+    cardSurfaceBottom = Color(0xFF0E1629),
+    elevatedSurface = Color(0xFF18243E),
+    subtleBorder = Color(0xFF283858),
+    divider = Color(0xFF1E2B45),
+    glassBackdropTop = Color(0xFA111A30),
+    glassBackdropBottom = Color(0xFC070B18),
+    primary = Color(0xFF22D3EE),
+    secondary = Color(0xFFA855F7),
+    success = Color(0xFF10B981),
+    warning = Color(0xFFF59E0B),
+    danger = Color(0xFFEF4444),
+    textPrimary = Color(0xFFF8FAFC),
+    textSecondary = Color(0xFFA3B3C9),
+    textMuted = Color(0xFF7B8CA6),
+    switchTrackOff = Color(0xFF1E2942),
+    scrim = Color(0xC2030712),
+    pillSurface = Color(0xF50B1326),
+    pillInactive = Color(0xFF131D35),
+    miniBoardLightSq = Color(0xFF334155),
+    miniBoardDarkSq = Color(0xFF1E293B)
+)
+
+internal val LightMvPalette = MvThemePalette(
+    isDark = false,
+    background = Color(0xFFF4F7FB),
+    cardSurface = Color(0xFFFFFFFF),
+    cardSurfaceBottom = Color(0xFFF8FAFC),
+    elevatedSurface = Color(0xFFEEF2F8),
+    subtleBorder = Color(0xFFCBD5E1),
+    divider = Color(0xFFE2E8F0),
+    glassBackdropTop = Color(0xFCFFFFFF),
+    glassBackdropBottom = Color(0xFCF1F5F9),
+    primary = Color(0xFF0284C7),
+    secondary = Color(0xFF7C3AED),
+    success = Color(0xFF059669),
+    warning = Color(0xFFD97706),
+    danger = Color(0xFFDC2626),
+    textPrimary = Color(0xFF0F172A),
+    textSecondary = Color(0xFF475569),
+    textMuted = Color(0xFF64748B),
+    switchTrackOff = Color(0xFFCBD5E1),
+    scrim = Color(0x990F172A),
+    pillSurface = Color(0xFAFFFFFF),
+    pillInactive = Color(0xFFE2E8F0),
+    miniBoardLightSq = Color(0xFFE2E8F0),
+    miniBoardDarkSq = Color(0xFF94A3B8)
+)
+
+internal val LocalMvPalette = staticCompositionLocalOf { DarkMvPalette }
+
+@Composable
+internal fun rememberAnimatedMvPalette(isDark: Boolean): MvThemePalette {
+    val target = if (isDark) DarkMvPalette else LightMvPalette
+    val spec = tween<Color>(durationMillis = 220)
+    val bg by animateColorAsState(target.background, spec, label = "mvBg")
+    val card by animateColorAsState(target.cardSurface, spec, label = "mvCard")
+    val cardBot by animateColorAsState(target.cardSurfaceBottom, spec, label = "mvCardBot")
+    val elev by animateColorAsState(target.elevatedSurface, spec, label = "mvElev")
+    val border by animateColorAsState(target.subtleBorder, spec, label = "mvBorder")
+    val div by animateColorAsState(target.divider, spec, label = "mvDiv")
+    val glassTop by animateColorAsState(target.glassBackdropTop, spec, label = "mvGlassTop")
+    val glassBot by animateColorAsState(target.glassBackdropBottom, spec, label = "mvGlassBot")
+    val primary by animateColorAsState(target.primary, spec, label = "mvPrimary")
+    val secondary by animateColorAsState(target.secondary, spec, label = "mvSecondary")
+    val success by animateColorAsState(target.success, spec, label = "mvSuccess")
+    val warning by animateColorAsState(target.warning, spec, label = "mvWarning")
+    val danger by animateColorAsState(target.danger, spec, label = "mvDanger")
+    val textP by animateColorAsState(target.textPrimary, spec, label = "mvTextP")
+    val textS by animateColorAsState(target.textSecondary, spec, label = "mvTextS")
+    val textM by animateColorAsState(target.textMuted, spec, label = "mvTextM")
+    val switchOff by animateColorAsState(target.switchTrackOff, spec, label = "mvSwitchOff")
+    val pillSurf by animateColorAsState(target.pillSurface, spec, label = "mvPillSurf")
+    val pillInact by animateColorAsState(target.pillInactive, spec, label = "mvPillInact")
+
+    return target.copy(
+        background = bg,
+        cardSurface = card,
+        cardSurfaceBottom = cardBot,
+        elevatedSurface = elev,
+        subtleBorder = border,
+        divider = div,
+        glassBackdropTop = glassTop,
+        glassBackdropBottom = glassBot,
+        primary = primary,
+        secondary = secondary,
+        success = success,
+        warning = warning,
+        danger = danger,
+        textPrimary = textP,
+        textSecondary = textS,
+        textMuted = textM,
+        switchTrackOff = switchOff,
+        pillSurface = pillSurf,
+        pillInactive = pillInact
+    )
 }
 
 internal enum class OnnxBannerKind {

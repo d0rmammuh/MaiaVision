@@ -12,11 +12,48 @@ import com.maiavision.data.OverlayPreferences
 import com.maiavision.engine.MaiaDiagnosticsSnapshot
 
 internal data class ArrowColorPalette(
-    val maia1Hex: String = "#10B981",     // Vibrant Emerald (Maia #1)
-    val maia2Hex: String = "#F59E0B",     // Warm Amber Gold (Maia #2 / Alt #2)
-    val maia3Hex: String = "#A855F7",     // Electric Violet (Maia #3 / Alt #3)
-    val threatHex: String = "#EF4444"     // Crimson Red (Opponent Threat)
+    val maia1Hex: String = "#10B981",       // Vibrant Emerald (Maia #1)
+    val maia2Hex: String = "#F59E0B",       // Warm Amber Gold (Maia #2 / Alt #2)
+    val maia3Hex: String = "#A855F7",       // Electric Violet (Maia #3 / Alt #3)
+    val threatHex: String = "#EF4444",      // Crimson Red (Opponent Threat)
+    val trapHex: String = "#EC4899",        // Electric Magenta (Trap / Punish Arrow)
+    val tacticalHex: String = "#38BDF8",    // Sky Cyan (Tactical / Pin / Defense Arrow)
+    val userPreviewHex: String = "#6366F1", // Indigo (User Preview / Analysis Arrow)
+    val premoveHex: String = "#1E293B",     // Slate Charcoal (Customizable Premove Arrow)
+    val premoveOpacity: Float = 0.96f
 )
+
+internal enum class BookPhaseStatus {
+    STARTING,
+    IN_BOOK,
+    OUT_OF_BOOK
+}
+
+internal data class BookMoveHudState(
+    val ecoCode: String = "",
+    val openingName: String = "Starting Position",
+    val variationName: String = "",
+    val phaseStatus: BookPhaseStatus = BookPhaseStatus.STARTING,
+    val lastMoveNumber: Int = 0,
+    val lastMoverIsWhite: Boolean? = null,
+    val lastMoveSan: String = "",
+    val lastMoveWasBook: Boolean = false,
+    val myLastMoveSan: String = "",
+    val myLastMoveInBook: Boolean? = null,
+    val oppLastMoveSan: String = "",
+    val oppLastMoveInBook: Boolean? = null,
+    val outOfBookMoveNumber: Int? = null,
+    val outOfBookByWhite: Boolean? = null
+)
+
+internal data class UiRectPx(
+    val left: Int = 0,
+    val top: Int = 0,
+    val right: Int = 0,
+    val bottom: Int = 0
+) {
+    val isValid: Boolean get() = right - left > 4 && bottom - top > 4
+}
 
 internal val PRESET_ARROW_SWATCHES = listOf(
     "#10B981", // Emerald
@@ -126,6 +163,7 @@ internal data class WebHudUiState(
     val accuracyPct: Int = 0,
     val moveCount: Int = 0,
     val openingName: String = "Starting Position",
+    val bookHud: BookMoveHudState = BookMoveHudState(),
     val mateBanner: String? = null,
     val safetyGuardNote: String? = null,
     val arrowsEnabled: Boolean = true,
@@ -151,13 +189,15 @@ internal data class WebHudUiState(
     val isPuzzleMode: Boolean = false,
     val savedDockX: Float = 0f,
     val savedDockY: Float = 0f,
+    val savedBookBarX: Float = 0f,
+    val savedBookBarY: Float = 0f,
     val savedTelemetryX: Float = 0f,
     val savedTelemetryY: Float = 0f,
     val maiaDiagnostics: MaiaDiagnosticsSnapshot = MaiaDiagnosticsSnapshot(),
     val isImportingMaia: Boolean = false,
     val isTestingMaia: Boolean = false,
     val onnxBanner: OnnxBannerState = OnnxBannerState(),
-    val neonTheme: StudioNeonTheme = StudioNeonTheme.COSMIC_NEON,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val boardInsights: BoardInsights = BoardInsights(),
     val wdlProbs: WdlProbs = WdlProbs(),
     val maiaInsightNote: String? = null,
@@ -177,20 +217,26 @@ internal data class WebHudUiState(
     val rootAntiKillRam: Boolean = false,
     val rootCpuBoost: Boolean = false,
     val rootRefresh144: Boolean = false,
+    val rootEngineProfileOnly: Boolean = false,
+    val rootTelemetry: com.maiavision.engine.RootTelemetrySnapshot = com.maiavision.engine.RootTelemetrySnapshot(),
     val boardLeftPx: Int = 0,
     val boardTopPx: Int = 0,
     val boardRightPx: Int = 0,
     val boardBottomPx: Int = 0,
+    val ownClockRectPx: UiRectPx = UiRectPx(),
+    val oppClockRectPx: UiRectPx = UiRectPx(),
     val uiLanguageBn: Boolean = false,
     val customBotProfiles: List<BotProfileSpec> = emptyList(),
     val trapTendency: Int = 50,
     val candidatesPill: Boolean = true,
     val activeBotPresetId: String = "",
     val ownClockMs: Long = -1L,
+    val oppClockMs: Long = -1L,
     val bestDefenseMoveUci: String? = null,
     val activeThreatSummary: String? = null,
     val antiTiltWarning: String? = null,
-    val botTiltStateNote: String? = null
+    val botTiltStateNote: String? = null,
+    val showBookIndicatorBar: Boolean = true
 )
 
 internal data class BotClockUiState(
@@ -212,5 +258,13 @@ internal data class BoardBridgePayload(
     val left: Double,
     val top: Double,
     val right: Double,
-    val bottom: Double
+    val bottom: Double,
+    val ownClockLeft: Double = 0.0,
+    val ownClockTop: Double = 0.0,
+    val ownClockRight: Double = 0.0,
+    val ownClockBottom: Double = 0.0,
+    val oppClockLeft: Double = 0.0,
+    val oppClockTop: Double = 0.0,
+    val oppClockRight: Double = 0.0,
+    val oppClockBottom: Double = 0.0
 )

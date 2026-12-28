@@ -33,6 +33,8 @@ data class BoardInsights(
     val material: MaterialSnapshot = MaterialSnapshot(),
     val whiteKingSafety: KingSafetyLevel = KingSafetyLevel.SAFE,
     val blackKingSafety: KingSafetyLevel = KingSafetyLevel.SAFE,
+    val whiteInCheck: Boolean = false,
+    val blackInCheck: Boolean = false,
     val passedPawns: List<PassedPawnInfo> = emptyList()
 )
 
@@ -84,6 +86,8 @@ object BoardInsightsAnalyzer {
             material = computeMaterial(board),
             whiteKingSafety = computeKingSafety(board, Color.WHITE),
             blackKingSafety = computeKingSafety(board, Color.BLACK),
+            whiteInCheck = board.isInCheck(Color.WHITE),
+            blackInCheck = board.isInCheck(Color.BLACK),
             passedPawns = findPassedPawns(board)
         )
     }

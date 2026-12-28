@@ -56,15 +56,15 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 internal fun ChangelogModal(
-    theme: StudioNeonTheme,
     uiLanguageBn: Boolean = false,
     onClose: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xC2030712))
+            .background(pal.scrim)
             .pointerInput(Unit) { detectTapGestures(onTap = { onClose() }) },
         contentAlignment = Alignment.Center
     ) {
@@ -73,7 +73,7 @@ internal fun ChangelogModal(
             color = Color.Transparent,
             border = BorderStroke(
                 1.2.dp,
-                Brush.linearGradient(listOf(theme.primary.copy(alpha = 0.85f), theme.secondary.copy(alpha = 0.85f)))
+                Brush.linearGradient(listOf(pal.primary.copy(alpha = 0.75f), pal.secondary.copy(alpha = 0.75f)))
             ),
             shadowElevation = 24.dp,
             modifier = Modifier
@@ -86,7 +86,7 @@ internal fun ChangelogModal(
                 modifier = Modifier
                     .background(
                         Brush.verticalGradient(
-                            listOf(theme.surfaceTint.copy(alpha = 0.98f), Color(0xFC060A17))
+                            listOf(pal.glassBackdropTop, pal.glassBackdropBottom)
                         )
                     )
                     .padding(16.dp),
@@ -105,26 +105,26 @@ internal fun ChangelogModal(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(RoundedCornerShape(11.dp))
-                                .background(theme.primary.copy(alpha = 0.16f))
-                                .border(1.dp, theme.primary.copy(alpha = 0.4f), RoundedCornerShape(11.dp)),
+                                .background(pal.primary.copy(alpha = 0.16f))
+                                .border(1.dp, pal.primary.copy(alpha = 0.4f), RoundedCornerShape(11.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = theme.primary, modifier = Modifier.size(19.dp))
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = pal.primary, modifier = Modifier.size(19.dp))
                         }
                         Column {
-                            Text(if (uiLanguageBn) "v${BuildConfig.VERSION_NAME}-এ নতুন কী" else "What's New in v${BuildConfig.VERSION_NAME}", color = Color.White, fontFamily = OutfitFontFamily, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                            Text("Maia Vision • @Dormammuh", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                            Text(if (uiLanguageBn) "v${BuildConfig.VERSION_NAME}-এ নতুন কী" else "What's New in v${BuildConfig.VERSION_NAME}", color = pal.textPrimary, fontFamily = OutfitFontFamily, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Maia Vision • @Dormammuh", color = pal.textSecondary, fontSize = 11.sp)
                         }
                     }
                     Box(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                            .background(pal.elevatedSurface)
+                            .border(1.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
                     ) {
                         IconButton(onClick = onClose, modifier = Modifier.fillMaxSize()) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color(0xFFCBD5E1), modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = pal.textSecondary, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
@@ -164,14 +164,14 @@ internal fun ChangelogModal(
                         .fillMaxWidth()
                         .height(44.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Brush.horizontalGradient(listOf(theme.primary.copy(alpha = 0.28f), theme.secondary.copy(alpha = 0.24f))))
-                        .border(1.dp, theme.primary.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                        .background(Brush.horizontalGradient(listOf(pal.primary.copy(alpha = 0.22f), pal.secondary.copy(alpha = 0.20f))))
+                        .border(1.dp, pal.primary.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
                         .clickable { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Text(if (uiLanguageBn) "বুঝেছি" else "Got it", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = pal.textPrimary, modifier = Modifier.size(16.dp))
+                        Text(if (uiLanguageBn) "বুঝেছি" else "Got it", color = pal.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -181,6 +181,7 @@ internal fun ChangelogModal(
 
 @Composable
 private fun ChangelogEntry(version: String, details: String, initiallyOpen: Boolean = false) {
+    val pal = LocalMvPalette.current
     var open by remember { mutableStateOf(initiallyOpen) }
     val chevronRot by animateFloatAsState(if (open) 180f else 0f, tween(180), label = "changelogRot")
     val shape = RoundedCornerShape(12.dp)
@@ -188,8 +189,8 @@ private fun ChangelogEntry(version: String, details: String, initiallyOpen: Bool
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (open) Color(0x1438BDF8) else Color.White.copy(alpha = 0.045f))
-            .border(1.dp, if (open) Color(0x4538BDF8) else Color.White.copy(alpha = 0.10f), shape)
+            .background(if (open) pal.primary.copy(alpha = 0.08f) else pal.elevatedSurface.copy(alpha = 0.65f))
+            .border(1.dp, if (open) pal.primary.copy(alpha = 0.35f) else pal.subtleBorder, shape)
             .clickable { open = !open }
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -199,11 +200,11 @@ private fun ChangelogEntry(version: String, details: String, initiallyOpen: Bool
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(version, color = Color(0xFF38BDF8), fontFamily = OutfitFontFamily, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            Text(version, color = pal.primary, fontFamily = OutfitFontFamily, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                tint = Color(0xFF94A3B8),
+                tint = pal.textSecondary,
                 modifier = Modifier.size(16.dp).rotate(chevronRot)
             )
         }
@@ -214,7 +215,7 @@ private fun ChangelogEntry(version: String, details: String, initiallyOpen: Bool
         ) {
             Text(
                 text = details,
-                color = Color(0xFFCBD5E1),
+                color = pal.textPrimary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp
             )
@@ -222,7 +223,7 @@ private fun ChangelogEntry(version: String, details: String, initiallyOpen: Bool
         if (!open) {
             Text(
                 text = details,
-                color = Color(0xFF94A3B8),
+                color = pal.textSecondary,
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
                 maxLines = 1,

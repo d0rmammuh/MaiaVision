@@ -167,13 +167,13 @@ private fun buildCoachTakeaway(summary: GameReviewSummary): String {
 internal fun GameReviewModal(
     summary: GameReviewSummary,
     openingName: String,
-    theme: StudioNeonTheme,
     isFlipped: Boolean,
     uiLanguageBn: Boolean = false,
     onCopyPgn: () -> Unit,
     onJumpToPly: (Int) -> Unit,
     onClose: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     val config = LocalConfiguration.current
     val isTablet = config.screenWidthDp >= 600
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Overview, 1 = Key Moments
@@ -184,17 +184,16 @@ internal fun GameReviewModal(
     val modalShape = RoundedCornerShape(28.dp)
     val outerNeonBorder = Brush.linearGradient(
         colors = listOf(
-            theme.primary.copy(alpha = 0.92f),
-            theme.secondary.copy(alpha = 0.72f),
-            theme.primary.copy(alpha = 0.55f),
-            theme.secondary.copy(alpha = 0.92f)
+            pal.primary.copy(alpha = 0.85f),
+            pal.secondary.copy(alpha = 0.65f),
+            pal.primary.copy(alpha = 0.50f),
+            pal.secondary.copy(alpha = 0.85f)
         )
     )
     val modalBg = Brush.verticalGradient(
         colors = listOf(
-            theme.surfaceTint.copy(alpha = 0.97f),
-            Color(0xFA060B1A),
-            Color(0xFC070B18)
+            pal.glassBackdropTop,
+            pal.glassBackdropBottom
         )
     )
 
@@ -202,7 +201,7 @@ internal fun GameReviewModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB8030712))
+            .background(pal.scrim)
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onClose() })
             },
@@ -222,7 +221,7 @@ internal fun GameReviewModal(
         Surface(
             shape = modalShape,
             color = Color.Transparent,
-            border = BorderStroke(1.6.dp, outerNeonBorder),
+            border = BorderStroke(1.5.dp, outerNeonBorder),
             shadowElevation = 28.dp,
             modifier = sizeModifier
                 .pointerInput(Unit) {
@@ -236,7 +235,7 @@ internal fun GameReviewModal(
                     .background(modalBg)
                     .background(
                         Brush.radialGradient(
-                            colors = listOf(theme.primary.copy(alpha = 0.16f), Color.Transparent),
+                            colors = listOf(pal.primary.copy(alpha = if (pal.isDark) 0.14f else 0.08f), Color.Transparent),
                             center = Offset(180f, 80f),
                             radius = 520f
                         )
@@ -260,18 +259,18 @@ internal fun GameReviewModal(
                                 .background(
                                     Brush.linearGradient(
                                         listOf(
-                                            theme.primary.copy(alpha = 0.25f),
-                                            theme.secondary.copy(alpha = 0.25f)
+                                            pal.primary.copy(alpha = 0.22f),
+                                            pal.secondary.copy(alpha = 0.22f)
                                         )
                                     )
                                 )
-                                .border(1.dp, theme.primary.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+                                .border(1.dp, pal.primary.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Assessment,
                                 contentDescription = null,
-                                tint = theme.primary,
+                                tint = pal.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -283,18 +282,18 @@ internal fun GameReviewModal(
                             ) {
                                 Text(
                                     text = AppStrings.t(LocalAppBn.current, "Game Review"),
-                                    color = Color.White,
+                                    color = pal.textPrimary,
                                     fontSize = 19.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(99.dp),
-                                    color = theme.primary.copy(alpha = 0.18f),
-                                    border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.55f))
+                                    color = pal.primary.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.50f))
                                 ) {
                                     Text(
                                         text = AppStrings.t(LocalAppBn.current, "${summary.moveCount} moves"),
-                                        color = Color(0xFFBAE6FD),
+                                        color = pal.primary,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
@@ -303,7 +302,7 @@ internal fun GameReviewModal(
                             }
                             Text(
                                 text = openingName,
-                                color = Color(0xFF94A3B8),
+                                color = pal.textSecondary,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -312,15 +311,15 @@ internal fun GameReviewModal(
 
                         Surface(
                             shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, theme.secondary.copy(alpha = 0.45f)),
+                            color = pal.elevatedSurface,
+                            border = BorderStroke(1.dp, pal.subtleBorder),
                             modifier = Modifier.size(36.dp)
                         ) {
                             IconButton(onClick = onClose, modifier = Modifier.fillMaxSize()) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Close",
-                                    tint = Color(0xFFE2E8F0),
+                                    tint = pal.textSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -334,8 +333,8 @@ internal fun GameReviewModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(13.dp))
-                            .background(Color(0xFF0E162B))
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(13.dp))
+                            .background(pal.elevatedSurface)
+                            .border(1.dp, pal.subtleBorder, RoundedCornerShape(13.dp))
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -353,8 +352,8 @@ internal fun GameReviewModal(
                                         if (selected) {
                                             Brush.horizontalGradient(
                                                 listOf(
-                                                    theme.primary.copy(alpha = 0.32f),
-                                                    theme.secondary.copy(alpha = 0.36f)
+                                                    pal.primary.copy(alpha = 0.28f),
+                                                    pal.secondary.copy(alpha = 0.26f)
                                                 )
                                             )
                                         } else {
@@ -363,7 +362,7 @@ internal fun GameReviewModal(
                                     )
                                     .border(
                                         width = if (selected) 1.dp else 0.dp,
-                                        color = if (selected) theme.primary.copy(alpha = 0.65f) else Color.Transparent,
+                                        color = if (selected) pal.primary.copy(alpha = 0.65f) else Color.Transparent,
                                         shape = RoundedCornerShape(10.dp)
                                     )
                                     .clickable { activeTab = idx }
@@ -372,7 +371,7 @@ internal fun GameReviewModal(
                             ) {
                                 Text(
                                     text = AppStrings.t(LocalAppBn.current, label),
-                                    color = if (selected) Color.White else Color(0xFF94A3B8),
+                                    color = if (selected) pal.textPrimary else pal.textSecondary,
                                     fontSize = 11.5.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                 )
@@ -398,7 +397,7 @@ internal fun GameReviewModal(
                                     val thumbH = ((viewH / totalH) * viewH).coerceIn(28.dp.toPx(), viewH * 0.6f)
                                     val thumbY = (scrollState.value / maxScroll) * (viewH - thumbH)
                                     drawRoundRect(
-                                        color = theme.primary.copy(alpha = 0.42f),
+                                        color = pal.primary.copy(alpha = 0.42f),
                                         topLeft = Offset(size.width - barW - 1.dp.toPx(), thumbY),
                                         size = Size(barW, thumbH),
                                         cornerRadius = CornerRadius(barW, barW)
@@ -424,7 +423,6 @@ internal fun GameReviewModal(
                                         move = mv,
                                         uciMoves = summary.uciMoves,
                                         isFlipped = isFlipped,
-                                        theme = theme,
                                         allReviewed = summary.reviewedMoves,
                                         onSelectMove = { inspectedMove = it },
                                         onJumpOnSite = { onJumpToPly(mv.plyIndex) },
@@ -445,10 +443,9 @@ internal fun GameReviewModal(
                                             evalHistory = summary.evalHistoryWhiteCp,
                                             reviewedMoves = summary.reviewedMoves,
                                             selectedIndex = selectedGraphIndex,
-                                            theme = theme,
                                             onSelectIndex = { idx ->
                                                 selectedGraphIndex = idx
-                                                summary.reviewedMoves.getOrNull(idx)?.let { rm ->
+                                                summary.reviewedMoves.getOrNull(idx)?.let { _ ->
                                                     // Keep graph selection snappy without forcing board open until tapped
                                                 }
                                             },
@@ -470,9 +467,9 @@ internal fun GameReviewModal(
                                                 glyphOnLeft = true,
                                                 accuracyPct = summary.whiteAccuracyPct,
                                                 estElo = summary.whiteEstElo,
-                                                ringStart = Color(0xFFF8FAFC),
-                                                ringEnd = Color(0xFFCBD5E1),
-                                                borderColor = theme.primary.copy(alpha = 0.45f),
+                                                ringStart = if (pal.isDark) Color(0xFFF8FAFC) else Color(0xFF475569),
+                                                ringEnd = if (pal.isDark) Color(0xFFCBD5E1) else Color(0xFF0F172A),
+                                                borderColor = pal.primary.copy(alpha = 0.45f),
                                                 modifier = Modifier.weight(1f)
                                             )
                                             SideAccuracyGlassCard(
@@ -481,9 +478,9 @@ internal fun GameReviewModal(
                                                 glyphOnLeft = false,
                                                 accuracyPct = summary.blackAccuracyPct,
                                                 estElo = summary.blackEstElo,
-                                                ringStart = theme.primary,
-                                                ringEnd = theme.secondary,
-                                                borderColor = theme.secondary.copy(alpha = 0.55f),
+                                                ringStart = pal.primary,
+                                                ringEnd = pal.secondary,
+                                                borderColor = pal.secondary.copy(alpha = 0.55f),
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
@@ -493,21 +490,20 @@ internal fun GameReviewModal(
                                             GamePhaseBreakdownCard(
                                                 openingPct = summary.openingAccuracyPct,
                                                 middlegamePct = summary.middlegameAccuracyPct,
-                                                endgamePct = summary.endgameAccuracyPct,
-                                                theme = theme
+                                                endgamePct = summary.endgameAccuracyPct
                                             )
                                         }
 
                                         // 1-Line Smart Coach Takeaway
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
-                                            color = theme.primary.copy(alpha = 0.10f),
-                                            border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.30f)),
+                                            color = pal.primary.copy(alpha = 0.10f),
+                                            border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.30f)),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
                                                 text = buildCoachTakeaway(summary),
-                                                color = Color(0xFFE2E8F0),
+                                                color = pal.textPrimary,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
@@ -518,7 +514,6 @@ internal fun GameReviewModal(
                                         MoveQualityBreakdownCard(
                                             summary = summary,
                                             expandedCategory = expandedCategory,
-                                            theme = theme,
                                             onToggleCategory = { cat ->
                                                 expandedCategory = if (expandedCategory == cat) null else cat
                                             },
@@ -527,12 +522,12 @@ internal fun GameReviewModal(
                                             }
                                         )
 
-                                        // Key Moments Teaser Card (matching mockup)
+                                        // Key Moments Teaser Card
                                         if (summary.keyMoments.isNotEmpty()) {
                                             Surface(
                                                 shape = RoundedCornerShape(18.dp),
-                                                color = Color.White.copy(alpha = 0.045f),
-                                                border = BorderStroke(1.dp, theme.secondary.copy(alpha = 0.35f)),
+                                                color = pal.cardSurface,
+                                                border = BorderStroke(1.dp, pal.secondary.copy(alpha = 0.35f)),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Column(
@@ -551,19 +546,19 @@ internal fun GameReviewModal(
                                                             Icon(
                                                                 imageVector = Icons.Rounded.Star,
                                                                 contentDescription = null,
-                                                                tint = theme.secondary,
+                                                                tint = pal.secondary,
                                                                 modifier = Modifier.size(16.dp)
                                                             )
                                                             Text(
                                                                 text = AppStrings.t(LocalAppBn.current, "Key Moments"),
-                                                                color = Color.White,
+                                                                color = pal.textPrimary,
                                                                 fontSize = 12.5.sp,
                                                                 fontWeight = FontWeight.Bold
                                                             )
                                                         }
                                                         Text(
                                                             text = AppStrings.t(LocalAppBn.current, "View All →"),
-                                                            color = theme.primary,
+                                                            color = pal.primary,
                                                             fontSize = 11.5.sp,
                                                             fontWeight = FontWeight.SemiBold,
                                                             modifier = Modifier
@@ -575,7 +570,6 @@ internal fun GameReviewModal(
                                                     val topKm = summary.keyMoments.last()
                                                     KeyMomentItemRow(
                                                         km = topKm,
-                                                        theme = theme,
                                                         onPlay = {
                                                             val matched = summary.reviewedMoves.firstOrNull {
                                                                 it.plyIndex == topKm.plyIndex
@@ -603,8 +597,8 @@ internal fun GameReviewModal(
                                         if (summary.keyMoments.isEmpty()) {
                                             Surface(
                                                 shape = RoundedCornerShape(16.dp),
-                                                color = Color.White.copy(alpha = 0.04f),
-                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                                color = pal.cardSurface,
+                                                border = BorderStroke(1.dp, pal.subtleBorder),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Box(
@@ -615,7 +609,7 @@ internal fun GameReviewModal(
                                                 ) {
                                                     Text(
                                                         text = AppStrings.t(LocalAppBn.current, "No critical Blunders, Mistakes, Misses, or Brilliant moves yet!"),
-                                                        color = Color(0xFF94A3B8),
+                                                        color = pal.textSecondary,
                                                         fontSize = 12.sp
                                                     )
                                                 }
@@ -624,7 +618,6 @@ internal fun GameReviewModal(
                                             summary.keyMoments.forEach { km ->
                                                 KeyMomentItemRow(
                                                     km = km,
-                                                    theme = theme,
                                                     onPlay = {
                                                         val matched = summary.reviewedMoves.firstOrNull {
                                                             it.plyIndex == km.plyIndex
@@ -660,7 +653,7 @@ internal fun GameReviewModal(
                         border = BorderStroke(
                             1.2.dp,
                             Brush.horizontalGradient(
-                                listOf(theme.primary.copy(alpha = 0.9f), theme.secondary.copy(alpha = 0.9f))
+                                listOf(pal.primary.copy(alpha = 0.9f), pal.secondary.copy(alpha = 0.9f))
                             )
                         ),
                         modifier = Modifier
@@ -675,9 +668,9 @@ internal fun GameReviewModal(
                                 .background(
                                     Brush.horizontalGradient(
                                         listOf(
-                                            theme.primary.copy(alpha = 0.72f),
-                                            Color(0xFF2563EB).copy(alpha = 0.78f),
-                                            theme.secondary.copy(alpha = 0.85f)
+                                            pal.primary.copy(alpha = 0.85f),
+                                            Color(0xFF2563EB).copy(alpha = 0.88f),
+                                            pal.secondary.copy(alpha = 0.88f)
                                         )
                                     )
                                 ),
@@ -713,10 +706,10 @@ private fun InteractiveEvalGraphCard(
     evalHistory: List<Int>,
     reviewedMoves: List<ReviewedMove>,
     selectedIndex: Int?,
-    theme: StudioNeonTheme,
     onSelectIndex: (Int) -> Unit,
     onInspectSelected: (Int) -> Unit
 ) {
+    val pal = LocalMvPalette.current
     // Find biggest turning point (largest single-move eval swing)
     val turningPointIdx = remember(evalHistory) {
         if (evalHistory.size < 3) null
@@ -736,8 +729,8 @@ private fun InteractiveEvalGraphCard(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0B1328).copy(alpha = 0.82f),
-        border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.36f)),
+        color = pal.cardSurface,
+        border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.36f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
@@ -750,7 +743,7 @@ private fun InteractiveEvalGraphCard(
                 ) {
                     Text(
                         text = AppStrings.t(LocalAppBn.current, "Play 2+ moves to render Advantage Graph"),
-                        color = Color(0xFF94A3B8),
+                        color = pal.textMuted,
                         fontSize = 11.5.sp
                     )
                 }
@@ -770,9 +763,9 @@ private fun InteractiveEvalGraphCard(
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.End
                     ) {
-                        Text(AppStrings.t(LocalAppBn.current, "+1"), color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
-                        Text(AppStrings.t(LocalAppBn.current, "0"), color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
-                        Text(AppStrings.t(LocalAppBn.current, "-1"), color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                        Text(AppStrings.t(LocalAppBn.current, "+1"), color = pal.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                        Text(AppStrings.t(LocalAppBn.current, "0"), color = pal.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                        Text(AppStrings.t(LocalAppBn.current, "-1"), color = pal.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
                     }
                     Spacer(Modifier.width(6.dp))
 
@@ -806,12 +799,13 @@ private fun InteractiveEvalGraphCard(
                             val midY = h / 2f
                             val stepX = w / (evalHistory.size - 1).coerceAtLeast(1)
                             val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                            val gridCol = pal.textPrimary
 
                             // Subtle Y-axis spine + dashed grid lines
-                            drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, 4f), Offset(0f, h - 4f), 1.2f)
-                            drawLine(Color.White.copy(alpha = 0.12f), Offset(0f, h * 0.22f), Offset(w, h * 0.22f), 1f, pathEffect = dash)
-                            drawLine(Color.White.copy(alpha = 0.24f), Offset(0f, midY), Offset(w, midY), 1.2f, pathEffect = dash)
-                            drawLine(Color.White.copy(alpha = 0.12f), Offset(0f, h * 0.78f), Offset(w, h * 0.78f), 1f, pathEffect = dash)
+                            drawLine(gridCol.copy(alpha = 0.14f), Offset(0f, 4f), Offset(0f, h - 4f), 1.2f)
+                            drawLine(gridCol.copy(alpha = 0.12f), Offset(0f, h * 0.22f), Offset(w, h * 0.22f), 1f, pathEffect = dash)
+                            drawLine(gridCol.copy(alpha = 0.24f), Offset(0f, midY), Offset(w, midY), 1.2f, pathEffect = dash)
+                            drawLine(gridCol.copy(alpha = 0.12f), Offset(0f, h * 0.78f), Offset(w, h * 0.78f), 1f, pathEffect = dash)
 
                             fun yForCp(cp: Int): Float {
                                 val norm = (cp.coerceIn(-600, 600) / 600f)
@@ -830,8 +824,8 @@ private fun InteractiveEvalGraphCard(
                                 path = fillPath,
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        theme.primary.copy(alpha = 0.55f),
-                                        theme.primary.copy(alpha = 0.18f),
+                                        pal.primary.copy(alpha = 0.50f),
+                                        pal.primary.copy(alpha = 0.15f),
                                         Color.Transparent
                                     )
                                 )
@@ -843,30 +837,30 @@ private fun InteractiveEvalGraphCard(
                                 val y = yForCp(cp)
                                 if (idx == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
                             }
-                            drawPath(linePath, color = theme.primary.copy(alpha = 0.35f), style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                            drawPath(linePath, color = Color(0xFF7DD3FC), style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(linePath, color = pal.primary.copy(alpha = 0.35f), style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            drawPath(linePath, color = pal.primary, style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
                             // Turning Point Dot
                             if (turningPointIdx != null && turningPointIdx in evalHistory.indices) {
                                 val tx = turningPointIdx * stepX
                                 val ty = yForCp(evalHistory[turningPointIdx])
-                                drawCircle(Color(0x55F59E0B), radius = 9f, center = Offset(tx, ty))
-                                drawCircle(Color(0xFFFBBF24), radius = 4f, center = Offset(tx, ty))
+                                drawCircle(pal.warning.copy(alpha = 0.35f), radius = 9f, center = Offset(tx, ty))
+                                drawCircle(pal.warning, radius = 4f, center = Offset(tx, ty))
                             }
 
                             // Glowing Live End Dot
                             val endX = (evalHistory.size - 1) * stepX
                             val endY = yForCp(evalHistory.last())
-                            drawCircle(theme.primary.copy(alpha = 0.40f), radius = 9f, center = Offset(endX, endY))
-                            drawCircle(Color.White, radius = 3.8f, center = Offset(endX, endY))
+                            drawCircle(pal.primary.copy(alpha = 0.40f), radius = 9f, center = Offset(endX, endY))
+                            drawCircle(pal.textPrimary, radius = 3.8f, center = Offset(endX, endY))
 
                             // Interactive Selected Scrub Cursor
                             if (selectedIndex != null && selectedIndex in evalHistory.indices) {
                                 val sx = selectedIndex * stepX
                                 val sy = yForCp(evalHistory[selectedIndex])
-                                drawLine(theme.secondary.copy(alpha = 0.85f), Offset(sx, 2f), Offset(sx, h - 2f), 2f)
-                                drawCircle(theme.secondary.copy(alpha = 0.45f), radius = 10f, center = Offset(sx, sy))
-                                drawCircle(Color.White, radius = 4.5f, center = Offset(sx, sy))
+                                drawLine(pal.secondary.copy(alpha = 0.85f), Offset(sx, 2f), Offset(sx, h - 2f), 2f)
+                                drawCircle(pal.secondary.copy(alpha = 0.45f), radius = 10f, center = Offset(sx, sy))
+                                drawCircle(pal.textPrimary, radius = 4.5f, center = Offset(sx, sy))
                             }
                         }
                     }
@@ -887,14 +881,14 @@ private fun InteractiveEvalGraphCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
+                            .background(pal.elevatedSurface)
                             .padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             text = AppStrings.t(LocalAppBn.current, label),
-                            color = Color(0xFFE2E8F0),
+                            color = pal.textPrimary,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -904,7 +898,7 @@ private fun InteractiveEvalGraphCard(
                         if (rm != null) {
                             Text(
                                 text = AppStrings.t(LocalAppBn.current, "Inspect ▶"),
-                                color = theme.primary,
+                                color = pal.primary,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
@@ -932,9 +926,10 @@ private fun SideAccuracyGlassCard(
     borderColor: Color,
     modifier: Modifier
 ) {
+    val pal = LocalMvPalette.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0E1832).copy(alpha = 0.78f),
+        color = pal.cardSurface,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
     ) {
@@ -945,7 +940,7 @@ private fun SideAccuracyGlassCard(
         ) {
             Text(
                 text = AppStrings.t(LocalAppBn.current, label),
-                color = Color(0xFFCBD5E1),
+                color = pal.textSecondary,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
@@ -957,7 +952,7 @@ private fun SideAccuracyGlassCard(
                 if (glyphOnLeft) {
                     Text(
                         text = knightGlyph,
-                        color = Color(0xFFF1F5F9),
+                        color = pal.textPrimary,
                         fontSize = 30.sp
                     )
                 }
@@ -968,7 +963,7 @@ private fun SideAccuracyGlassCard(
                         val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
                         val topLeft = Offset(inset, inset)
                         drawArc(
-                            color = Color.White.copy(alpha = 0.12f),
+                            color = pal.subtleBorder.copy(alpha = 0.45f),
                             startAngle = -90f,
                             sweepAngle = 360f,
                             useCenter = false,
@@ -989,7 +984,7 @@ private fun SideAccuracyGlassCard(
                     }
                     Text(
                         text = AppStrings.t(LocalAppBn.current, "${accuracyPct}%"),
-                        color = Color.White,
+                        color = pal.textPrimary,
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -997,14 +992,14 @@ private fun SideAccuracyGlassCard(
                 if (!glyphOnLeft) {
                     Text(
                         text = knightGlyph,
-                        color = Color(0xFF94A3B8),
+                        color = pal.textMuted,
                         fontSize = 30.sp
                     )
                 }
             }
             Text(
                 text = AppStrings.t(LocalAppBn.current, "Est. $estElo"),
-                color = Color(0xFFCBD5E1),
+                color = pal.textSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1016,13 +1011,13 @@ private fun SideAccuracyGlassCard(
 private fun GamePhaseBreakdownCard(
     openingPct: Int?,
     middlegamePct: Int?,
-    endgamePct: Int?,
-    theme: StudioNeonTheme
+    endgamePct: Int?
 ) {
+    val pal = LocalMvPalette.current
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color.White.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        color = pal.cardSurface,
+        border = BorderStroke(1.dp, pal.subtleBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1031,9 +1026,9 @@ private fun GamePhaseBreakdownCard(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            PhaseMiniStat("Opening", openingPct, theme.primary, Modifier.weight(1f))
-            PhaseMiniStat("Middlegame", middlegamePct, theme.secondary, Modifier.weight(1f))
-            PhaseMiniStat("Endgame", endgamePct, Color(0xFF34D399), Modifier.weight(1f))
+            PhaseMiniStat("Opening", openingPct, pal.primary, Modifier.weight(1f))
+            PhaseMiniStat("Middlegame", middlegamePct, pal.secondary, Modifier.weight(1f))
+            PhaseMiniStat("Endgame", endgamePct, pal.success, Modifier.weight(1f))
         }
     }
 }
@@ -1045,16 +1040,17 @@ private fun PhaseMiniStat(
     accent: Color,
     modifier: Modifier
 ) {
+    val pal = LocalMvPalette.current
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(title, color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = pal.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 text = if (pct != null) "$pct%" else "—",
-                color = if (pct != null) Color.White else Color(0xFF475569),
+                color = if (pct != null) pal.textPrimary else pal.textMuted,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -1064,7 +1060,7 @@ private fun PhaseMiniStat(
                 .fillMaxWidth()
                 .height(4.dp)
                 .clip(RoundedCornerShape(99.dp))
-                .background(Color.White.copy(alpha = 0.10f))
+                .background(pal.subtleBorder.copy(alpha = 0.55f))
         ) {
             if (pct != null) {
                 Box(
@@ -1083,10 +1079,10 @@ private fun PhaseMiniStat(
 private fun MoveQualityBreakdownCard(
     summary: GameReviewSummary,
     expandedCategory: MoveClassification?,
-    theme: StudioNeonTheme,
     onToggleCategory: (MoveClassification) -> Unit,
     onPlayMove: (ReviewedMove) -> Unit
 ) {
+    val pal = LocalMvPalette.current
     val wc = summary.whiteCounts
     val bc = summary.blackCounts
     val rows = listOf(
@@ -1104,8 +1100,8 @@ private fun MoveQualityBreakdownCard(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0A1226).copy(alpha = 0.80f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        color = pal.cardSurface,
+        border = BorderStroke(1.dp, pal.subtleBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1118,7 +1114,7 @@ private fun MoveQualityBreakdownCard(
                 val isExpanded = expandedCategory == cls
                 val rowBg = when {
                     isExpanded -> accent.copy(alpha = 0.14f)
-                    idx % 2 == 1 -> Color.White.copy(alpha = 0.03f)
+                    idx % 2 == 1 -> pal.elevatedSurface.copy(alpha = 0.55f)
                     else -> Color.Transparent
                 }
 
@@ -1138,7 +1134,7 @@ private fun MoveQualityBreakdownCard(
                         Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.CenterStart) {
                             Text(
                                 text = AppStrings.t(LocalAppBn.current, "$whiteCount"),
-                                color = if (whiteCount > 0) accent else Color(0xFF475569),
+                                color = if (whiteCount > 0) accent else pal.textMuted,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1158,7 +1154,7 @@ private fun MoveQualityBreakdownCard(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = AppStrings.t(LocalAppBn.current, cls.label),
-                                color = Color(0xFFE2E8F0),
+                                color = pal.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -1167,7 +1163,7 @@ private fun MoveQualityBreakdownCard(
                                 Icon(
                                     imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                     contentDescription = null,
-                                    tint = Color(0xFF64748B),
+                                    tint = pal.textMuted,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -1175,7 +1171,7 @@ private fun MoveQualityBreakdownCard(
                         Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.CenterEnd) {
                             Text(
                                 text = AppStrings.t(LocalAppBn.current, "$blackCount"),
-                                color = if (blackCount > 0) accent else Color(0xFF475569),
+                                color = if (blackCount > 0) accent else pal.textMuted,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1198,7 +1194,7 @@ private fun MoveQualityBreakdownCard(
                             if (filtered.isEmpty()) {
                                 Text(
                                     text = AppStrings.t(LocalAppBn.current, "Move details recorded for recent moves only."),
-                                    color = Color(0xFF94A3B8),
+                                    color = pal.textMuted,
                                     fontSize = 10.sp,
                                     modifier = Modifier.padding(horizontal = 4.dp)
                                 )
@@ -1210,17 +1206,17 @@ private fun MoveQualityBreakdownCard(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("#", color = Color(0xFF64748B), fontSize = 9.sp, modifier = Modifier.width(26.dp))
-                                    Text("Grade", color = Color(0xFF64748B), fontSize = 9.sp, modifier = Modifier.width(74.dp))
-                                    Text("Move", color = Color(0xFF64748B), fontSize = 9.sp, modifier = Modifier.width(58.dp))
-                                    Text("Best", color = Color(0xFF64748B), fontSize = 9.sp, modifier = Modifier.width(50.dp))
+                                    Text("#", color = pal.textMuted, fontSize = 9.sp, modifier = Modifier.width(26.dp))
+                                    Text("Grade", color = pal.textMuted, fontSize = 9.sp, modifier = Modifier.width(74.dp))
+                                    Text("Move", color = pal.textMuted, fontSize = 9.sp, modifier = Modifier.width(58.dp))
+                                    Text("Best", color = pal.textMuted, fontSize = 9.sp, modifier = Modifier.width(50.dp))
                                 }
                                 filtered.forEach { rm ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF0B1328))
+                                            .background(pal.elevatedSurface)
                                             .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
                                             .clickable { onPlayMove(rm) }
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1229,7 +1225,7 @@ private fun MoveQualityBreakdownCard(
                                     ) {
                                         Text(
                                             text = if (rm.movedByWhite) "${rm.moveNumber}." else "${rm.moveNumber}…",
-                                            color = Color(0xFF94A3B8), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
+                                            color = pal.textMuted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
                                             maxLines = 1, modifier = Modifier.width(26.dp)
                                         )
                                         Box(
@@ -1244,16 +1240,16 @@ private fun MoveQualityBreakdownCard(
                                             )
                                         }
                                         Text(
-                                            text = rm.playedUci, color = Color.White, fontSize = 11.5.sp,
+                                            text = rm.playedUci, color = pal.textPrimary, fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(58.dp)
                                         )
                                         Box(modifier = Modifier.width(50.dp)) {
                                             if (!rm.bestUci.isNullOrBlank() && rm.bestUci != rm.playedUci) {
-                                                Text(rm.bestUci, color = Color(0xFF34D399), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                Text(rm.bestUci, color = pal.success, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                             }
                                         }
                                         Spacer(modifier = Modifier.weight(1f))
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Inspect Move", tint = theme.primary, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Inspect Move", tint = pal.primary, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -1268,9 +1264,9 @@ private fun MoveQualityBreakdownCard(
 @Composable
 private fun KeyMomentItemRow(
     km: KeyMoment,
-    theme: StudioNeonTheme,
     onPlay: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     val badgeCol = Color(AndroidColor.parseColor(km.classification.colorHex))
     val sideTag = if (km.movedByWhite) "W" else "B"
     Surface(
@@ -1301,14 +1297,14 @@ private fun KeyMomentItemRow(
                 ) {
                     Text(
                         text = AppStrings.t(LocalAppBn.current, "M${km.moveNumber} ($sideTag) ${km.playedUci}"),
-                        color = Color.White,
+                        color = pal.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                     if (!km.bestUci.isNullOrBlank() && km.bestUci != km.playedUci) {
                         Text(
                             text = AppStrings.t(LocalAppBn.current, "– Best ${km.bestUci}"),
-                            color = Color(0xFF34D399),
+                            color = pal.success,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -1319,7 +1315,7 @@ private fun KeyMomentItemRow(
                 if (km.evalBeforeCp != 0 || km.evalAfterCp != 0) {
                     Text(
                         text = AppStrings.t(LocalAppBn.current, "${km.classification.label} • ${formatCpScore(km.evalBeforeCp)} → ${formatCpScore(km.evalAfterCp)}"),
-                        color = Color(0xFF94A3B8),
+                        color = pal.textMuted,
                         fontSize = 10.sp
                     )
                 }
@@ -1328,14 +1324,14 @@ private fun KeyMomentItemRow(
                 modifier = Modifier
                     .size(30.dp)
                     .clip(CircleShape)
-                    .background(theme.primary.copy(alpha = 0.18f))
-                    .border(1.dp, theme.primary.copy(alpha = 0.65f), CircleShape),
+                    .background(pal.primary.copy(alpha = 0.16f))
+                    .border(1.dp, pal.primary.copy(alpha = 0.65f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Play Move",
-                    tint = Color.White,
+                    tint = pal.primary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1348,12 +1344,12 @@ private fun MiniBoardReplayCard(
     move: ReviewedMove,
     uciMoves: List<String>,
     isFlipped: Boolean,
-    theme: StudioNeonTheme,
     allReviewed: List<ReviewedMove>,
     onSelectMove: (ReviewedMove) -> Unit,
     onJumpOnSite: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     val boardBefore = remember(uciMoves, move.plyIndex) {
         reconstructBoardBeforePly(uciMoves, move.plyIndex)
     }
@@ -1365,8 +1361,8 @@ private fun MiniBoardReplayCard(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0A1329),
-        border = BorderStroke(1.2.dp, theme.primary.copy(alpha = 0.55f)),
+        color = pal.cardSurface,
+        border = BorderStroke(1.2.dp, pal.primary.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1393,7 +1389,7 @@ private fun MiniBoardReplayCard(
                     Column {
                         Text(
                             text = AppStrings.t(LocalAppBn.current, "Move ${move.moveNumber} ($sideTag) • ${move.classification.label}"),
-                            color = Color.White,
+                            color = pal.textPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1406,7 +1402,7 @@ private fun MiniBoardReplayCard(
                     }
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close Preview", tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = "Close Preview", tint = pal.textMuted, modifier = Modifier.size(16.dp))
                 }
             }
 
@@ -1417,13 +1413,13 @@ private fun MiniBoardReplayCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0x28EF4444),
-                    border = BorderStroke(1.dp, Color(0x77EF4444)),
+                    color = pal.danger.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, pal.danger.copy(alpha = 0.45f)),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = AppStrings.t(LocalAppBn.current, "Played: ${move.playedUci}"),
-                        color = Color(0xFFFCA5A5),
+                        color = pal.danger,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -1432,13 +1428,13 @@ private fun MiniBoardReplayCard(
                 if (!move.bestUci.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0x2810B981),
-                        border = BorderStroke(1.dp, Color(0x7710B981)),
+                        color = pal.success.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, pal.success.copy(alpha = 0.45f)),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = AppStrings.t(LocalAppBn.current, "Best: ${move.bestUci}"),
-                            color = Color(0xFF6EE7B7),
+                            color = pal.success,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -1454,12 +1450,12 @@ private fun MiniBoardReplayCard(
                     .aspectRatio(1f)
                     .align(Alignment.CenterHorizontally)
                     .clip(RoundedCornerShape(10.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                    .border(1.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val sq = size.width / 8f
-                    val lightSq = Color(0xFF334155)
-                    val darkSq = Color(0xFF1E293B)
+                    val lightSq = pal.miniBoardLightSq
+                    val darkSq = pal.miniBoardDarkSq
 
                     for (vRow in 0..7) {
                         for (vCol in 0..7) {
@@ -1547,7 +1543,8 @@ private fun MiniBoardReplayCard(
                 val hasNext = currentListIdx in 0 until (allReviewed.size - 1)
                 Surface(
                     shape = RoundedCornerShape(9.dp),
-                    color = Color.White.copy(alpha = if (hasPrev) 0.09f else 0.03f),
+                    color = if (hasPrev) pal.elevatedSurface else pal.cardSurfaceBottom,
+                    border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = if (hasPrev) 0.7f else 0.3f)),
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
@@ -1558,13 +1555,14 @@ private fun MiniBoardReplayCard(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = if (hasPrev) Color.White else Color(0xFF475569), modifier = Modifier.size(16.dp))
-                        Text(AppStrings.t(LocalAppBn.current, "Prev"), color = if (hasPrev) Color.White else Color(0xFF475569), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = if (hasPrev) pal.textPrimary else pal.textMuted, modifier = Modifier.size(16.dp))
+                        Text(AppStrings.t(LocalAppBn.current, "Prev"), color = if (hasPrev) pal.textPrimary else pal.textMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Surface(
                     shape = RoundedCornerShape(9.dp),
-                    color = Color.White.copy(alpha = if (hasNext) 0.09f else 0.03f),
+                    color = if (hasNext) pal.elevatedSurface else pal.cardSurfaceBottom,
+                    border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = if (hasNext) 0.7f else 0.3f)),
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
@@ -1575,14 +1573,14 @@ private fun MiniBoardReplayCard(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(AppStrings.t(LocalAppBn.current, "Next"), color = if (hasNext) Color.White else Color(0xFF475569), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = if (hasNext) Color.White else Color(0xFF475569), modifier = Modifier.size(16.dp))
+                        Text(AppStrings.t(LocalAppBn.current, "Next"), color = if (hasNext) pal.textPrimary else pal.textMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = if (hasNext) pal.textPrimary else pal.textMuted, modifier = Modifier.size(16.dp))
                     }
                 }
                 Surface(
                     shape = RoundedCornerShape(9.dp),
-                    color = theme.primary.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.55f)),
+                    color = pal.primary.copy(alpha = 0.20f),
+                    border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .weight(1.25f)
                         .clip(RoundedCornerShape(9.dp))
@@ -1593,9 +1591,9 @@ private fun MiniBoardReplayCard(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = theme.primary, modifier = Modifier.size(13.dp))
+                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = pal.primary, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(AppStrings.t(LocalAppBn.current, "Jump Site"), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text(AppStrings.t(LocalAppBn.current, "Jump Site"), color = pal.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

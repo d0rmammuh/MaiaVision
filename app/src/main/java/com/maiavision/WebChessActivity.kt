@@ -63,6 +63,9 @@ import com.maiavision.chess.OpeningTrapBook
 import com.maiavision.chess.PieceType
 import com.maiavision.chess.Square
 import com.maiavision.chess.TacticalMotif
+import com.maiavision.chess.TrapGuidanceAlert
+import com.maiavision.chess.TrapGuidanceAnalyzer
+import com.maiavision.chess.TrapThreatLevel
 import com.maiavision.chess.TacticalScanner
 import com.maiavision.chess.TrackedBoardResolver
 import com.maiavision.chess.WdlProbs
@@ -155,6 +158,7 @@ class WebChessActivity : ComponentActivity() {
     @Volatile private var rootAntiKillRam: Boolean = false
     @Volatile private var rootCpuBoost: Boolean = false
     @Volatile private var rootRefresh144: Boolean = false
+    @Volatile private var rootEngineProfileOnly: Boolean = false
     private var preferredMaiaSlot: MaiaModelSlot = MaiaModelSlot.BALANCED
     private var pendingImportSlot: MaiaModelSlot = MaiaModelSlot.BALANCED
     private var modelDownloadJob: Job? = null
@@ -311,6 +315,9 @@ class WebChessActivity : ComponentActivity() {
     private var immediateThreats: List<ImmediateThreat> = emptyList()
     private var kingEscapeInfos: List<KingEscapeInfo> = emptyList()
     private var activeOpeningTrap: OpeningTrapAlert? = null
+    private var activeTrapGuidance: TrapGuidanceAlert? = null
+    private var lastEvalGainForTrapCp: Int = 0
+    private var currentBookHud: BookMoveHudState = BookMoveHudState()
     private var tacticalMotifs: List<TacticalMotif> = emptyList()
 
     private val historyBuffer = ArrayDeque<ChessBoard>()
@@ -332,9 +339,12 @@ class WebChessActivity : ComponentActivity() {
         val initialCustomProfiles = BotProfiles.loadCustom(studioSp)
         val savedDockX = studioSp.getFloat("dock_offset_x", 0f)
         val savedDockY = studioSp.getFloat("dock_offset_y", 0f)
+        val savedBookBarX = studioSp.getFloat("book_bar_x", 0f)
+        val savedBookBarY = studioSp.getFloat("book_bar_y", 0f)
+        val initialShowBookBar = studioSp.getBoolean("show_book_indicator_bar", true)
         val savedTelemetryX = studioSp.getFloat("telemetry_offset_x", 0f)
         val savedTelemetryY = studioSp.getFloat("telemetry_offset_y", 0f)
-        val savedTheme = StudioNeonTheme.fromName(studioSp.getString("studio_neon_theme", null))
+        val savedThemeMode = AppThemeMode.fromName(studioSp.getString("theme_mode", null))
         soundAlertsEnabled = studioSp.getBoolean("sound_alerts", true)
         showPassedPawns = studioSp.getBoolean("show_passed_pawns", true)
         dockedPanelMode = studioSp.getBoolean("docked_panel_mode", false)
@@ -343,6 +353,7 @@ class WebChessActivity : ComponentActivity() {
         rootAntiKillRam = studioSp.getBoolean("root_anti_kill_ram", false)
         rootCpuBoost = studioSp.getBoolean("root_cpu_boost", false)
         rootRefresh144 = studioSp.getBoolean("root_refresh_144", false)
+        rootEngineProfileOnly = studioSp.getBoolean("root_engine_profile_only", false)
         preferredMaiaSlot = MaiaModelSlot.fromKey(studioSp.getString("preferred_maia_slot", null))
         arrowPalette = loadArrowPalette()
         hudState = hudState.copy(
@@ -351,9 +362,12 @@ class WebChessActivity : ComponentActivity() {
             zenMode = zenMode,
             savedDockX = savedDockX,
             savedDockY = savedDockY,
+            savedBookBarX = savedBookBarX,
+            savedBookBarY = savedBookBarY,
+            showBookIndicatorBar = initialShowBookBar,
             savedTelemetryX = savedTelemetryX,
             savedTelemetryY = savedTelemetryY,
-            neonTheme = savedTheme,
+            themeMode = savedThemeMode,
             soundAlertsEnabled = soundAlertsEnabled,
             showPassedPawns = showPassedPawns,
             dockedPanelMode = dockedPanelMode,
@@ -362,19 +376,32 @@ class WebChessActivity : ComponentActivity() {
             rootAntiKillRam = rootAntiKillRam,
             rootCpuBoost = rootCpuBoost,
             rootRefresh144 = rootRefresh144,
+            rootEngineProfileOnly = rootEngineProfileOnly,
             uiLanguageBn = initialUiLanguageBn,
             customBotProfiles = initialCustomProfiles,
             trapTendency = trapTendency,
             candidatesPill = initialCandidatesPill
         )
+        applySystemBarTheme(savedThemeMode)
+        if (rootRefresh144) {
+            @Suppress("DEPRECATION")
+            RootTurboManager.applyWindowPreferredRefreshRate(window, windowManager?.defaultDisplay, true)
+        }
         lifecycleScope.launch(Dispatchers.IO) {
             val hasRoot = RootTurboManager.checkRootAvailable()
             runOnUiThread { hudState = hudState.copy(rootAvailable = hasRoot) }
             if (hasRoot) {
                 if (rootAntiKillRam) RootTurboManager.applyAntiKillRamLock(true)
-                if (rootCpuBoost) RootTurboManager.applyCpuPerformanceBoost(true)
-                if (rootRefresh144) RootTurboManager.applyRefreshRate144Lock(true)
+                if (rootCpuBoost && !rootEngineProfileOnly) {
+                    RootTurboManager.applyCpuPerformanceBoost(true, readBatteryTempC())
+                }
+                if (rootRefresh144) {
+                    @Suppress("DEPRECATION")
+                    val maxHz = RootTurboManager.resolveMaxRefreshRateHz(windowManager?.defaultDisplay)
+                    RootTurboManager.applyRefreshRate144Lock(true, maxHz)
+                }
             }
+            refreshRootTelemetryAsync()
         }
         modelManager = ModelManager(applicationContext)
         engineCoordinator = EngineCoordinator(applicationContext, modelManager, lifecycleScope)
@@ -621,8 +648,9 @@ class WebChessActivity : ComponentActivity() {
                         onRemoveMaiaModel = { removeMaiaModel() },
                         onRunMaiaSelfTest = { runMaiaSelfTest() },
                         onDismissOnnxBanner = { hudState = hudState.copy(onnxBanner = OnnxBannerState()) },
-                        onSelectNeonTheme = { selectNeonTheme(it) },
+                        onSelectThemeMode = { selectThemeMode(it) },
                         onSaveDockOffset = { dx, dy -> saveDockOffset(dx, dy) },
+                        onSaveFloatingPanelConfig = { scale, mode -> saveFloatingPanelConfig(scale, mode) },
                         onToggleLanguage = { toggleUiLanguage() },
                         onSaveTelemetryOffset = { dx, dy -> saveTelemetryOffset(dx, dy) },
                         onCheckAppUpdate = { checkForGitHubUpdate() },
@@ -649,6 +677,8 @@ class WebChessActivity : ComponentActivity() {
                         onToggleRootAntiKillRam = { toggleRootAntiKillRam() },
                         onToggleRootCpuBoost = { toggleRootCpuBoost() },
                         onToggleRootRefresh144 = { toggleRootRefresh144() },
+                        onToggleRootEngineProfileOnly = { toggleRootEngineProfileOnly() },
+                        onRefreshRootTelemetry = { refreshRootTelemetryAsync() },
                         onToggleBot = { toggleBotEnabled() },
                         onToggleBotPause = { toggleBotPause() },
                         onOpenBotSettings = { openBotSettings() },
@@ -711,8 +741,11 @@ class WebChessActivity : ComponentActivity() {
                             hudState = hudState.copy(trapTendency = v)
                             if (v == 0) {
                                 activeOpeningTrap = null
-                                pushCanvasState()
+                                activeTrapGuidance = null
+                            } else {
+                                recomputeTrapGuidance(lastBoard, lastAnalysis)
                             }
+                            pushCanvasState()
                         },
                         onToggleCandidatesPill = {
                             val next = !hudState.candidatesPill
@@ -722,7 +755,10 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onPreviewCandidateMove = { uci, counterUci -> previewCandidateOnBoard(uci, counterUci) },
                         onPlayCandidateMove = { uci -> playCandidateFromCard(uci) },
-                        onResetDisplaySettings = { resetDisplaySettingsToDefault() }
+                        onResetDisplaySettings = { resetDisplaySettingsToDefault() },
+                        onSaveBookBarOffset = { dx, dy -> saveBookBarOffset(dx, dy) },
+                        onResetBookBarOffset = { resetBookBarOffset() },
+                        onToggleBookIndicatorBar = { toggleBookIndicatorBar() }
                     )
                 }
             }
@@ -800,9 +836,24 @@ class WebChessActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            var lastBoostAnalyzingState: Boolean? = null
             engineCoordinator.analysisResult.collect { res ->
                 val matchesBoard = res.fen.isEmpty() || res.fen == lastFen
                 if (matchesBoard) lastAnalysis = res
+                if (lastBoostAnalyzingState != res.isAnalyzing && rootCpuBoost && hudState.rootAvailable == true) {
+                    lastBoostAnalyzingState = res.isAnalyzing
+                    if (rootEngineProfileOnly || !res.isAnalyzing) {
+                        val tempC = readBatteryTempC()
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            RootTurboManager.applyEngineActiveProfile(
+                                isAnalyzing = res.isAnalyzing,
+                                boostEnabled = rootCpuBoost,
+                                engineOnlyMode = rootEngineProfileOnly,
+                                batteryTempC = tempC
+                            )
+                        }
+                    }
+                }
                 val signature = listOf(
                     res.fen, res.isAnalyzing, res.stageOneReady,
                     res.maiaTopMoves.joinToString(",") { "${it.move.toUci()}:${it.tagText}:${it.centipawns}" },
@@ -812,6 +863,7 @@ class WebChessActivity : ComponentActivity() {
                 if (matchesBoard && signature != lastHudAnalysisSignature) {
                     lastHudAnalysisSignature = signature
                     handleIncomingEvaluation(res)
+                    recomputeTrapGuidance(lastBoard, res)
                     updateHudFromAnalysis(res)
                     pushCanvasState()
                 }
@@ -825,11 +877,17 @@ class WebChessActivity : ComponentActivity() {
 
     private fun loadArrowPalette(): ArrowColorPalette {
         val sp = getSharedPreferences("maia_arrow_palette", Context.MODE_PRIVATE)
+        val def = ArrowColorPalette()
         return ArrowColorPalette(
-            maia1Hex = sp.getString("maia1", "#10B981") ?: "#10B981",
-            maia2Hex = sp.getString("maia2", "#F59E0B") ?: "#F59E0B",
-            maia3Hex = sp.getString("maia3", "#A855F7") ?: "#A855F7",
-            threatHex = sp.getString("threat", "#EF4444") ?: "#EF4444"
+            maia1Hex = sp.getString("maia1", def.maia1Hex) ?: def.maia1Hex,
+            maia2Hex = sp.getString("maia2", def.maia2Hex) ?: def.maia2Hex,
+            maia3Hex = sp.getString("maia3", def.maia3Hex) ?: def.maia3Hex,
+            threatHex = sp.getString("threat", def.threatHex) ?: def.threatHex,
+            trapHex = sp.getString("trap", def.trapHex) ?: def.trapHex,
+            tacticalHex = sp.getString("tactical", def.tacticalHex) ?: def.tacticalHex,
+            userPreviewHex = sp.getString("user_preview", def.userPreviewHex) ?: def.userPreviewHex,
+            premoveHex = sp.getString("premove", def.premoveHex) ?: def.premoveHex,
+            premoveOpacity = sp.getFloat("premove_opacity", def.premoveOpacity).coerceIn(0.25f, 1.0f)
         )
     }
 
@@ -840,6 +898,11 @@ class WebChessActivity : ComponentActivity() {
             .putString("maia2", updated.maia2Hex)
             .putString("maia3", updated.maia3Hex)
             .putString("threat", updated.threatHex)
+            .putString("trap", updated.trapHex)
+            .putString("tactical", updated.tacticalHex)
+            .putString("user_preview", updated.userPreviewHex)
+            .putString("premove", updated.premoveHex)
+            .putFloat("premove_opacity", updated.premoveOpacity.coerceIn(0.25f, 1.0f))
             .apply()
         hudState = hudState.copy(palette = updated)
         pushCanvasState()
@@ -1118,6 +1181,34 @@ class WebChessActivity : ComponentActivity() {
         )
     }
 
+    private fun recomputeTrapGuidance(board: ChessBoard?, analysis: AnalysisResult) {
+        if (trapTendency <= 0 || board == null) {
+            activeOpeningTrap = null
+            activeTrapGuidance = null
+            return
+        }
+        val moveCountPlies = gameReview.summary().moveCount
+        activeOpeningTrap = OpeningTrapBook.detect(board, moveCountPlies)
+        val viewerColor = if (lastPlayerIsWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
+        val prevCp = evalBeforePendingMoveCp
+        val curCp = analysis.evalWhiteCp
+        val evalGainCp = if (prevCp != null && curCp != null) {
+            val delta = curCp - prevCp
+            if (viewerColor == com.maiavision.chess.Color.WHITE) delta else -delta
+        } else 0
+        lastEvalGainForTrapCp = evalGainCp
+        activeTrapGuidance = TrapGuidanceAnalyzer.analyze(
+            board = board,
+            viewerColor = viewerColor,
+            trapTendency = trapTendency,
+            moveCountPlies = moveCountPlies,
+            analysis = analysis,
+            hangingOpponentPieces = hangingPieces,
+            motifs = tacticalMotifs,
+            evalGainFromPrevMoveCp = evalGainCp
+        )
+    }
+
     private fun pushCanvasState() {
         val board = lastBoard
         val maiaThreatCandidate = lastAnalysis.threatMove
@@ -1148,6 +1239,7 @@ class WebChessActivity : ComponentActivity() {
         }
 
         val trap = activeOpeningTrap
+        val trapGuide = activeTrapGuidance
         val topThreat = effectiveThreats.firstOrNull()
         val topDanger = combinedDanger.firstOrNull()
         val topFreeHanging = hangingPieces.firstOrNull { it.netGainPawns >= 3 }
@@ -1155,6 +1247,8 @@ class WebChessActivity : ComponentActivity() {
         // Feature #11: Priority Alert Queue across Mate -> Trap -> Blunder -> Immediate Threat -> Danger Piece -> Safety -> Free Piece
         val (alertText, alertKind) = when {
             hudState.mateBanner != null -> hudState.mateBanner to 1
+            trapGuide != null && trapGuide.isDefense -> "⚠ ${trapGuide.title}: ${trapGuide.hint}" to 4
+            trapGuide != null && !trapGuide.isDefense -> "🎯 ${trapGuide.title}: ${trapGuide.hint}" to 5
             trap != null && trap.isDefense -> "⚠ ${trap.name}: ${trap.hint}" to 4
             trap != null && !trap.isDefense -> "🎯 ${trap.name}: ${trap.hint}" to 5
             hudState.opponentBlunderBanner != null -> hudState.opponentBlunderBanner to 2
@@ -1209,7 +1303,8 @@ class WebChessActivity : ComponentActivity() {
             premoveArrow = premoveSession.blackArrowMove(),
             premoveBranches = premoveBranches,
             kingEscapeInfos = kingEscapeInfos,
-            hasDefenseAction = bestDefUci != null
+            hasDefenseAction = bestDefUci != null,
+            trapGuidance = trapGuide
         )
     }
 
@@ -1256,6 +1351,9 @@ class WebChessActivity : ComponentActivity() {
         immediateThreats = emptyList()
         kingEscapeInfos = emptyList()
         activeOpeningTrap = null
+        activeTrapGuidance = null
+        lastEvalGainForTrapCp = 0
+        currentBookHud = BookMoveHudState()
         tacticalMotifs = emptyList()
         historyBuffer.clear()
         if (currentPrefs.botOpeningVariety) openingVarietyMemory.commitFinishedGame(gameReview.getUciMoves())
@@ -1270,6 +1368,7 @@ class WebChessActivity : ComponentActivity() {
             manualFlipOverride = null,
             manualTurnOverride = null,
             openingName = "Starting Position",
+            bookHud = currentBookHud,
             opponentBlunderBanner = null,
             mateBanner = null,
             maiaInsightNote = null,
@@ -1309,6 +1408,9 @@ class WebChessActivity : ComponentActivity() {
         immediateThreats = emptyList()
         kingEscapeInfos = emptyList()
         activeOpeningTrap = null
+        activeTrapGuidance = null
+        lastEvalGainForTrapCp = 0
+        currentBookHud = BookMoveHudState()
         tacticalMotifs = emptyList()
         historyBuffer.clear()
         if (currentPrefs.botOpeningVariety) openingVarietyMemory.commitFinishedGame(gameReview.getUciMoves())
@@ -1321,6 +1423,7 @@ class WebChessActivity : ComponentActivity() {
             manualTurnOverride = null,
             manualFlipOverride = null,
             openingName = "Starting Position",
+            bookHud = currentBookHud,
             lastBadge = null,
             preMovePreviews = emptyList(),
             mateBanner = null,
@@ -1365,8 +1468,8 @@ class WebChessActivity : ComponentActivity() {
         hangingPieces = TacticalScanner.findHangingOpponentPieces(effective, viewSide)
         dangerPieces = TacticalScanner.findDangerFriendlyPieces(effective, viewSide)
         immediateThreats = TacticalScanner.findOpponentThreats(effective, viewSide, maxThreats = 2)
-        activeOpeningTrap = OpeningTrapBook.detect(effective, gameReview.summary().moveCount)
         tacticalMotifs = TacticalScanner.findTacticalMotifs(effective, viewSide)
+        recomputeTrapGuidance(effective, lastAnalysis)
         kingEscapeInfos = TacticalScanner.findKingEscapeInfo(effective, viewSide, BoardInsightsAnalyzer.analyze(effective))
         updateArrowCanvasVisibility()
         pushCanvasState()
@@ -1465,7 +1568,9 @@ class WebChessActivity : ComponentActivity() {
                 showMoveTrailRipple = snapshot.showMoveTrailRipple,
                 showKingEscapeNet = snapshot.showKingEscapeNet,
                 alertIntensity = snapshot.alertIntensity,
-                showLiveSparkline = snapshot.showLiveSparkline
+                showLiveSparkline = snapshot.showLiveSparkline,
+                squareHighlightOpacity = snapshot.squareHighlightOpacity,
+                squareGlowStyle = snapshot.squareGlowStyle
             )
         }
     }
@@ -2844,12 +2949,14 @@ class WebChessActivity : ComponentActivity() {
         val container = rootContainerRef
         val density = resources.displayMetrics.density
         val (cx, cy) = if (container != null && container.width > 0 && container.height > 0) {
-            DockGeometry.clampOffset(
+            val scale = currentPrefs.floatingPanelScale.coerceIn(0.70f, 1.25f)
+            DockGeometry.clampStrictScreenAndClockOffset(
                 dx, dy, container.width, container.height,
-                (366f * density).roundToInt(), (280f * density).roundToInt()
+                (366f * scale * density).roundToInt(), (260f * scale * density).roundToInt(),
+                hudState.ownClockRectPx, hudState.oppClockRectPx
             )
         } else {
-            dx.coerceIn(-600f, 600f) to dy.coerceIn(-900f, 900f)
+            dx.coerceIn(-600f, 0f) to dy.coerceIn(-900f, 0f)
         }
         getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
             .putFloat("dock_offset_x", cx)
@@ -2858,6 +2965,17 @@ class WebChessActivity : ComponentActivity() {
         if (hudState.savedDockX != cx || hudState.savedDockY != cy) {
             hudState = hudState.copy(savedDockX = cx, savedDockY = cy)
         }
+    }
+
+    private fun saveFloatingPanelConfig(scale: Float, mode: String) {
+        val clampedScale = scale.coerceIn(0.70f, 1.25f)
+        val normalizedMode = FloatingPanelMode.fromString(mode).name
+        currentPrefs = currentPrefs.copy(
+            floatingPanelScale = clampedScale,
+            floatingPanelMode = normalizedMode
+        )
+        hudState = hudState.copy(prefs = currentPrefs)
+        lifecycleScope.launch { prefsRepo.setFloatingPanelConfig(clampedScale, normalizedMode) }
     }
 
     private fun toggleUiLanguage() {
@@ -3042,7 +3160,9 @@ class WebChessActivity : ComponentActivity() {
             showMoveTrailRipple = d.showMoveTrailRipple,
             showKingEscapeNet = d.showKingEscapeNet,
             alertIntensity = d.alertIntensity,
-            showLiveSparkline = d.showLiveSparkline
+            showLiveSparkline = d.showLiveSparkline,
+            squareHighlightOpacity = d.squareHighlightOpacity,
+            squareGlowStyle = d.squareGlowStyle
         )
         currentPrefs = reset
         val defaultPalette = ArrowColorPalette()
@@ -3052,6 +3172,11 @@ class WebChessActivity : ComponentActivity() {
             .putString("maia2", defaultPalette.maia2Hex)
             .putString("maia3", defaultPalette.maia3Hex)
             .putString("threat", defaultPalette.threatHex)
+            .putString("trap", defaultPalette.trapHex)
+            .putString("tactical", defaultPalette.tacticalHex)
+            .putString("user_preview", defaultPalette.userPreviewHex)
+            .putString("premove", defaultPalette.premoveHex)
+            .putFloat("premove_opacity", defaultPalette.premoveOpacity)
             .apply()
         getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
             .putBoolean("candidates_pill", true)
@@ -3083,7 +3208,9 @@ class WebChessActivity : ComponentActivity() {
                 showMoveTrailRipple = reset.showMoveTrailRipple,
                 showKingEscapeNet = reset.showKingEscapeNet,
                 alertIntensity = reset.alertIntensity,
-                showLiveSparkline = reset.showLiveSparkline
+                showLiveSparkline = reset.showLiveSparkline,
+                squareHighlightOpacity = reset.squareHighlightOpacity,
+                squareGlowStyle = reset.squareGlowStyle
             )
         }
         Toast.makeText(this, botUiText("Display defaults restored", "ডিসপ্লে সেটিংস ডিফল্টে ফিরেছে"), Toast.LENGTH_SHORT).show()
@@ -3111,11 +3238,46 @@ class WebChessActivity : ComponentActivity() {
             .apply()
     }
 
-    private fun selectNeonTheme(theme: StudioNeonTheme) {
-        hudState = hudState.copy(neonTheme = theme)
+    private fun saveBookBarOffset(dx: Float, dy: Float) {
         getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
-            .putString("studio_neon_theme", theme.name)
+            .putFloat("book_bar_x", dx)
+            .putFloat("book_bar_y", dy)
             .apply()
+        hudState = hudState.copy(savedBookBarX = dx, savedBookBarY = dy)
+    }
+
+    private fun resetBookBarOffset() {
+        saveBookBarOffset(0f, 0f)
+        Toast.makeText(this, botUiText("Book bar reset below board", "বুক বার বোর্ডের নিচে ফিরেছে"), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun toggleBookIndicatorBar() {
+        val next = !hudState.showBookIndicatorBar
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putBoolean("show_book_indicator_bar", next)
+            .apply()
+        hudState = hudState.copy(showBookIndicatorBar = next)
+    }
+
+    private fun selectThemeMode(mode: AppThemeMode) {
+        hudState = hudState.copy(themeMode = mode)
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putString("theme_mode", mode.name)
+            .apply()
+        applySystemBarTheme(mode)
+    }
+
+    private fun applySystemBarTheme(mode: AppThemeMode) {
+        val systemDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val isDark = when (mode) {
+            AppThemeMode.DARK -> true
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.SYSTEM -> systemDark
+        }
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.parseColor(if (isDark) "#080D1B" else "#F4F7FB")
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
     }
 
     private fun removeMaiaModel() {
@@ -3411,8 +3573,53 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
+    private fun readBatteryTempC(): Float {
+        return try {
+            val intent = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            val tenths = intent?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+            if (tenths > 0) tenths / 10f else -1f
+        } catch (_: Exception) {
+            -1f
+        }
+    }
+
+    private fun refreshRootTelemetryAsync() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            @Suppress("DEPRECATION")
+            val display = windowManager?.defaultDisplay
+            val maxHz = RootTurboManager.resolveMaxRefreshRateHz(display)
+            val curHz = display?.refreshRate ?: maxHz
+            val snap = RootTurboManager.readTelemetrySnapshot(
+                batteryTempC = readBatteryTempC(),
+                maxSupportedHz = maxHz,
+                currentAppliedHz = curHz
+            )
+            runOnUiThread {
+                if (!isDestroyed) hudState = hudState.copy(rootTelemetry = snap)
+            }
+        }
+    }
+
+    private fun toggleRootEngineProfileOnly() {
+        val next = !rootEngineProfileOnly
+        rootEngineProfileOnly = next
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putBoolean("root_engine_profile_only", next).apply()
+        hudState = hudState.copy(rootEngineProfileOnly = next)
+        lifecycleScope.launch(Dispatchers.IO) {
+            RootTurboManager.applyEngineActiveProfile(
+                isAnalyzing = lastAnalysis.isAnalyzing,
+                boostEnabled = rootCpuBoost,
+                engineOnlyMode = next,
+                batteryTempC = readBatteryTempC()
+            )
+            refreshRootTelemetryAsync()
+        }
+    }
+
     private fun toggleRootCpuBoost() {
         val next = !rootCpuBoost
+        val tempC = readBatteryTempC()
         lifecycleScope.launch(Dispatchers.IO) {
             val hasRoot = RootTurboManager.checkRootAvailable(forceRecheck = hudState.rootAvailable != true)
             if (!hasRoot) {
@@ -3420,10 +3627,19 @@ class WebChessActivity : ComponentActivity() {
                     hudState = hudState.copy(rootAvailable = false, rootCpuBoost = false)
                     Toast.makeText(this@WebChessActivity, "Root (su) permission not granted", Toast.LENGTH_SHORT).show()
                 }
+                refreshRootTelemetryAsync()
                 return@launch
             }
-            val ok = RootTurboManager.applyCpuPerformanceBoost(next)
-            if (ok || !next) {
+            if (next && RootTurboManager.thermalGuardShouldThrottle(tempC)) {
+                runOnUiThread {
+                    Toast.makeText(this@WebChessActivity, "Thermal Guard (${tempC.toInt()}°C): Boost paused for safety", Toast.LENGTH_SHORT).show()
+                }
+                refreshRootTelemetryAsync()
+                return@launch
+            }
+            val applyNow = next && (!rootEngineProfileOnly || lastAnalysis.isAnalyzing)
+            val ok = RootTurboManager.applyCpuPerformanceBoost(applyNow, tempC)
+            if (ok || !applyNow) {
                 rootCpuBoost = next
                 getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
                     .putBoolean("root_cpu_boost", next).apply()
@@ -3431,26 +3647,43 @@ class WebChessActivity : ComponentActivity() {
                     hudState = hudState.copy(rootAvailable = true, rootCpuBoost = next)
                     Toast.makeText(
                         this@WebChessActivity,
-                        if (next) "Prime-Core CPU Boost ON" else "Prime-Core CPU Boost OFF",
+                        when {
+                            !next -> "Prime-Core CPU Boost OFF"
+                            rootEngineProfileOnly -> "Engine-Active TID Boost ON"
+                            else -> "Prime-Core TID Boost ON"
+                        },
                         Toast.LENGTH_SHORT
                     ).show()
                 }
+                refreshRootTelemetryAsync()
             }
         }
     }
 
     private fun toggleRootRefresh144() {
         val next = !rootRefresh144
+        @Suppress("DEPRECATION")
+        val display = windowManager?.defaultDisplay
+        val maxHz = RootTurboManager.resolveMaxRefreshRateHz(display)
+        RootTurboManager.applyWindowPreferredRefreshRate(window, display, next)
         lifecycleScope.launch(Dispatchers.IO) {
             val hasRoot = RootTurboManager.checkRootAvailable(forceRecheck = hudState.rootAvailable != true)
             if (!hasRoot) {
+                rootRefresh144 = next
+                getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+                    .putBoolean("root_refresh_144", next).apply()
                 runOnUiThread {
-                    hudState = hudState.copy(rootAvailable = false, rootRefresh144 = false)
-                    Toast.makeText(this@WebChessActivity, "Root (su) permission not granted", Toast.LENGTH_SHORT).show()
+                    hudState = hudState.copy(rootAvailable = false, rootRefresh144 = next)
+                    Toast.makeText(
+                        this@WebChessActivity,
+                        if (next) "Window Max Refresh (${maxHz.toInt()}Hz) Hint ON" else "Window Refresh Restored",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
+                refreshRootTelemetryAsync()
                 return@launch
             }
-            val ok = RootTurboManager.applyRefreshRate144Lock(next)
+            val ok = RootTurboManager.applyRefreshRate144Lock(next, maxHz)
             if (ok || !next) {
                 rootRefresh144 = next
                 getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
@@ -3459,10 +3692,11 @@ class WebChessActivity : ComponentActivity() {
                     hudState = hudState.copy(rootAvailable = true, rootRefresh144 = next)
                     Toast.makeText(
                         this@WebChessActivity,
-                        if (next) "144Hz Refresh Rate Locked (auto-restores on exit)" else "Refresh Rate restored",
+                        if (next) "${maxHz.toInt()}Hz Refresh Locked (auto-restores on exit)" else "Refresh Rate restored",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
+                refreshRootTelemetryAsync()
             }
         }
     }
@@ -3656,8 +3890,8 @@ class WebChessActivity : ComponentActivity() {
             if (nowTick - lastClockHudUpdateAtMs >= 300L || lowNow != lowPrev) {
                 lastClockHudUpdateAtMs = nowTick
                 botClockFlow.value = BotClockUiState(ownClockMs, oppClockMsVal)
-                if (lowNow != lowPrev || hudState.ownClockMs <= 0L) {
-                    hudState = hudState.copy(ownClockMs = ownClockMs)
+                if (lowNow != lowPrev || hudState.ownClockMs <= 0L || (oppClockMsVal > 0L && hudState.oppClockMs != oppClockMsVal)) {
+                    hudState = hudState.copy(ownClockMs = ownClockMs, oppClockMs = oppClockMsVal)
                 }
             }
         }
@@ -3684,6 +3918,23 @@ class WebChessActivity : ComponentActivity() {
         val bottom = (rawBottom * uniformScale).toInt()
         if (fen.isEmpty() || right - left < 80 || bottom - top < 80) return
 
+        val ownClockRect = if (p.ownClockRight > p.ownClockLeft && p.ownClockBottom > p.ownClockTop) {
+            UiRectPx(
+                (p.ownClockLeft * uniformScale).toInt(),
+                (p.ownClockTop * uniformScale).toInt(),
+                (p.ownClockRight * uniformScale).toInt(),
+                (p.ownClockBottom * uniformScale).toInt()
+            )
+        } else UiRectPx()
+        val oppClockRect = if (p.oppClockRight > p.oppClockLeft && p.oppClockBottom > p.oppClockTop) {
+            UiRectPx(
+                (p.oppClockLeft * uniformScale).toInt(),
+                (p.oppClockTop * uniformScale).toInt(),
+                (p.oppClockRight * uniformScale).toInt(),
+                (p.oppClockBottom * uniformScale).toInt()
+            )
+        } else UiRectPx()
+
         val boardRect = Rect(left, top, right, bottom)
         lastSiteBoardRect = boardRect
         lastSiteBoardFlipped = flipped
@@ -3695,7 +3946,9 @@ class WebChessActivity : ComponentActivity() {
         val rectChanged = hudState.boardLeftPx != boardRect.left ||
             hudState.boardTopPx != boardRect.top ||
             hudState.boardRightPx != boardRect.right ||
-            hudState.boardBottomPx != boardRect.bottom
+            hudState.boardBottomPx != boardRect.bottom ||
+            hudState.ownClockRectPx != ownClockRect ||
+            hudState.oppClockRectPx != oppClockRect
         if (rectChanged || hudState.isFlipped != effectiveFlipped || (oppRating != null && hudState.opponentRating != oppRating)) {
             hudState = hudState.copy(
                 isFlipped = effectiveFlipped,
@@ -3703,7 +3956,9 @@ class WebChessActivity : ComponentActivity() {
                 boardLeftPx = boardRect.left,
                 boardTopPx = boardRect.top,
                 boardRightPx = boardRect.right,
-                boardBottomPx = boardRect.bottom
+                boardBottomPx = boardRect.bottom,
+                ownClockRectPx = ownClockRect,
+                oppClockRectPx = oppClockRect
             )
         }
 
@@ -3805,11 +4060,52 @@ class WebChessActivity : ComponentActivity() {
                 lastBestBeforeMove = prevBestMoveUci
                 gameReview.recordMove(uci)
                 lastMoveMatchedBest = (prevBestMoveUci != null && prevBestMoveUci == uci)
-                val op = OpeningBook.lookup(gameReview.getUciMoves())
+                val uciMoves = gameReview.getUciMoves()
+                val bookMatch = OpeningBook.lookupMatch(uciMoves, parsed)
+                val op = bookMatch?.let { "${it.eco} • ${it.fullName}" } ?: OpeningBook.lookup(uciMoves)
                 if (op != null) {
                     lastOpeningName = op
-                    if (gameReview.getUciMoves().size <= 12) lastMoveWasBook = true
                 }
+                val inBookNow = OpeningBook.isPositionInBook(uciMoves, parsed)
+                if (inBookNow && uciMoves.size <= 12) {
+                    lastMoveWasBook = true
+                }
+                val moveNumber = (uciMoves.size + 1) / 2
+                val moverIsWhite = (lastMovedByColor == com.maiavision.chess.Color.WHITE)
+                val movedByViewer = (lastMovedByColor == viewerColor)
+                val san = try {
+                    BoardInsightsAnalyzer.moveToSan(prevBoard, transitionMove)
+                } catch (_: Exception) {
+                    uci
+                }
+                val prevHud = currentBookHud
+                val wasOut = prevHud.phaseStatus == BookPhaseStatus.OUT_OF_BOOK
+                val newPhase = when {
+                    wasOut && bookMatch == null -> BookPhaseStatus.OUT_OF_BOOK
+                    inBookNow -> BookPhaseStatus.IN_BOOK
+                    else -> BookPhaseStatus.OUT_OF_BOOK
+                }
+                currentBookHud = prevHud.copy(
+                    ecoCode = bookMatch?.eco ?: prevHud.ecoCode,
+                    openingName = bookMatch?.opening ?: (lastOpeningName ?: prevHud.openingName),
+                    variationName = bookMatch?.variation ?: prevHud.variationName,
+                    phaseStatus = newPhase,
+                    lastMoveNumber = moveNumber,
+                    lastMoverIsWhite = moverIsWhite,
+                    lastMoveSan = san,
+                    lastMoveWasBook = inBookNow,
+                    myLastMoveSan = if (movedByViewer) san else prevHud.myLastMoveSan,
+                    myLastMoveInBook = if (movedByViewer) inBookNow else prevHud.myLastMoveInBook,
+                    oppLastMoveSan = if (!movedByViewer) san else prevHud.oppLastMoveSan,
+                    oppLastMoveInBook = if (!movedByViewer) inBookNow else prevHud.oppLastMoveInBook,
+                    outOfBookMoveNumber = if (newPhase == BookPhaseStatus.OUT_OF_BOOK) {
+                        prevHud.outOfBookMoveNumber ?: moveNumber
+                    } else null,
+                    outOfBookByWhite = if (newPhase == BookPhaseStatus.OUT_OF_BOOK) {
+                        prevHud.outOfBookByWhite ?: moverIsWhite
+                    } else null
+                )
+
                 val movedPiece = parsed.pieceAt(transitionMove.to)
                 val capturedPiece = prevBoard.pieceAt(transitionMove.to)
                 val movedVal = pieceVal(movedPiece?.type)
@@ -3843,8 +4139,9 @@ class WebChessActivity : ComponentActivity() {
         hangingPieces = TacticalScanner.findHangingOpponentPieces(parsed, viewerColor)
         dangerPieces = TacticalScanner.findDangerFriendlyPieces(parsed, viewerColor)
         immediateThreats = TacticalScanner.findOpponentThreats(parsed, viewerColor, maxThreats = 2)
-        activeOpeningTrap = OpeningTrapBook.detect(parsed, gameReview.summary().moveCount)
         tacticalMotifs = TacticalScanner.findTacticalMotifs(parsed, viewerColor)
+        val matchingAnalysis = if (lastAnalysis.fen == positionKey) lastAnalysis else com.maiavision.engine.AnalysisResult()
+        recomputeTrapGuidance(parsed, matchingAnalysis)
         val insights = BoardInsightsAnalyzer.analyze(parsed)
         kingEscapeInfos = TacticalScanner.findKingEscapeInfo(parsed, viewerColor, insights)
 
@@ -3859,6 +4156,7 @@ class WebChessActivity : ComponentActivity() {
             turnLabel = if (parsed.sideToMove == com.maiavision.chess.Color.WHITE) "W" else "B",
             turnSource = turnSrc,
             openingName = lastOpeningName ?: "Live Game",
+            bookHud = currentBookHud,
             lastBadge = activeMoveBadge,
             opponentRating = oppRating ?: hudState.opponentRating,
             boardInsights = insights
@@ -3900,11 +4198,18 @@ class WebChessActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyKeepScreenOn()
-        if (rootRefresh144 && hudState.rootAvailable == true) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                RootTurboManager.applyRefreshRate144Lock(true)
+        if (rootRefresh144) {
+            @Suppress("DEPRECATION")
+            val activeDisplay = windowManager?.defaultDisplay
+            val appliedHz = RootTurboManager.applyWindowPreferredRefreshRate(window, activeDisplay, true)
+            if (hudState.rootAvailable == true) {
+                val maxHz = RootTurboManager.resolveMaxRefreshRateHz(activeDisplay).coerceAtLeast(appliedHz)
+                lifecycleScope.launch(Dispatchers.IO) {
+                    RootTurboManager.applyRefreshRate144Lock(true, maxHz)
+                }
             }
         }
+        refreshRootTelemetryAsync()
     }
 
     override fun onPause() {
@@ -3913,9 +4218,11 @@ class WebChessActivity : ComponentActivity() {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        if (rootRefresh144) {
+        if (rootRefresh144 || RootTurboManager.isCpuBoostCurrentlyApplied) {
+            @Suppress("DEPRECATION")
+            RootTurboManager.applyWindowPreferredRefreshRate(window, windowManager?.defaultDisplay, false)
             kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                RootTurboManager.restoreRefreshRateIfLocked()
+                RootTurboManager.revertAllBoosts()
             }
         }
         super.onPause()
@@ -3942,9 +4249,9 @@ class WebChessActivity : ComponentActivity() {
         botSession.invalidateTurn(clearPendingMove = true)
         webMoveHandler.removeCallbacksAndMessages(webMoveCallbackToken)
         arrowCanvas.onArrowTap = null
-        if (rootRefresh144) {
+        if (rootRefresh144 || RootTurboManager.isCpuBoostCurrentlyApplied) {
             kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                RootTurboManager.restoreRefreshRateIfLocked()
+                RootTurboManager.revertAllBoosts()
             }
         }
         engineCoordinator.close()

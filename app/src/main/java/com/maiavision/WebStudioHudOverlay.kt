@@ -14,7 +14,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
@@ -54,7 +57,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -70,6 +75,7 @@ import com.maiavision.data.OverlayPreferences
 import com.maiavision.data.SpeedPreset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -113,8 +119,9 @@ internal fun WebStudioHudOverlay(
     onRemoveMaiaModel: () -> Unit,
     onRunMaiaSelfTest: () -> Unit,
     onDismissOnnxBanner: () -> Unit,
-    onSelectNeonTheme: (StudioNeonTheme) -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     onSaveDockOffset: (Float, Float) -> Unit,
+    onSaveFloatingPanelConfig: (Float, String) -> Unit,
     onToggleLanguage: () -> Unit,
     onSaveTelemetryOffset: (Float, Float) -> Unit,
     onCheckAppUpdate: () -> Unit,
@@ -134,6 +141,8 @@ internal fun WebStudioHudOverlay(
     onToggleRootAntiKillRam: () -> Unit,
     onToggleRootCpuBoost: () -> Unit,
     onToggleRootRefresh144: () -> Unit,
+    onToggleRootEngineProfileOnly: () -> Unit,
+    onRefreshRootTelemetry: () -> Unit,
     onToggleBot: () -> Unit,
     onToggleBotPause: () -> Unit,
     onOpenBotSettings: () -> Unit,
@@ -159,16 +168,34 @@ internal fun WebStudioHudOverlay(
     onToggleCandidatesPill: () -> Unit,
     onPreviewCandidateMove: (String, String?) -> Unit,
     onPlayCandidateMove: (String) -> Unit,
-    onResetDisplaySettings: () -> Unit
+    onResetDisplaySettings: () -> Unit,
+    onSaveBookBarOffset: (Float, Float) -> Unit,
+    onResetBookBarOffset: () -> Unit,
+    onToggleBookIndicatorBar: () -> Unit
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
+    var panelScale by remember(state.prefs.floatingPanelScale) {
+        mutableFloatStateOf(state.prefs.floatingPanelScale.coerceIn(0.70f, 1.25f))
+    }
+    var panelMode by remember(state.prefs.floatingPanelMode) {
+        mutableStateOf(FloatingPanelMode.fromString(state.prefs.floatingPanelMode))
+    }
+    val animPanelScale by animateFloatAsState(
+        targetValue = panelScale,
+        animationSpec = tween(durationMillis = 150),
+        label = "floatingPanelScale"
+    )
     var overlaySize by remember { mutableStateOf(IntSize.Zero) }
     var dockSize by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(state.savedDockX, state.savedDockY, overlaySize, dockSize) {
-        val (cx, cy) = DockGeometry.clampOffset(
+    LaunchedEffect(
+        state.savedDockX, state.savedDockY, overlaySize, dockSize,
+        state.ownClockRectPx, state.oppClockRectPx
+    ) {
+        val (cx, cy) = DockGeometry.clampStrictScreenAndClockOffset(
             state.savedDockX, state.savedDockY,
-            overlaySize.width, overlaySize.height, dockSize.width, dockSize.height
+            overlaySize.width, overlaySize.height, dockSize.width, dockSize.height,
+            state.ownClockRectPx, state.oppClockRectPx
         )
         dockOffsetX = cx
         dockOffsetY = cy
@@ -195,7 +222,17 @@ internal fun WebStudioHudOverlay(
         isDimmed = false
     }
 
-    CompositionLocalProvider(LocalAppBn provides state.uiLanguageBn) {
+    val isDark = when (state.themeMode) {
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    val mvPalette = rememberAnimatedMvPalette(isDark)
+
+    CompositionLocalProvider(
+        LocalAppBn provides state.uiLanguageBn,
+        LocalMvPalette provides mvPalette
+    ) {
         Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlaySize = it }) {
             val boardW = state.boardRightPx - state.boardLeftPx
             val boardH = state.boardBottomPx - state.boardTopPx
@@ -219,6 +256,27 @@ internal fun WebStudioHudOverlay(
                 )
             }
 
+            if (state.showBookIndicatorBar && !state.zenMode && !state.isPanelOpen && !state.isReviewOpen && boardW >= 120) {
+                MovableBookIndicatorBar(
+                    bookHud = state.bookHud,
+                    savedOffsetX = state.savedBookBarX,
+                    savedOffsetY = state.savedBookBarY,
+                    overlaySize = overlaySize,
+                    boardLeftPx = state.boardLeftPx,
+                    boardTopPx = state.boardTopPx,
+                    boardRightPx = state.boardRightPx,
+                    boardBottomPx = state.boardBottomPx,
+                    ownClockRect = state.ownClockRectPx,
+                    oppClockRect = state.oppClockRectPx,
+                    uiLanguageBn = state.uiLanguageBn,
+                    onSaveOffset = onSaveBookBarOffset,
+                    onResetOffset = onResetBookBarOffset,
+                    onOpenPlayTab = {
+                        if (!state.isPanelOpen) onTogglePanel()
+                    }
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -230,18 +288,54 @@ internal fun WebStudioHudOverlay(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
+                        .widthIn(
+                            min = 210.dp,
+                            max = CommandDockCardWidth * animPanelScale.coerceIn(0.74f, 1.18f)
+                        )
                         .onSizeChanged { dockSize = it }
                         .offset { IntOffset(dockOffsetX.roundToInt(), dockOffsetY.roundToInt()) }
                         .alpha(dockAlpha)
-                        .pointerInput(dockSize, overlaySize) {
+                        .pointerInput(overlaySize, dockSize, state.ownClockRectPx, state.oppClockRectPx) {
+                            awaitPointerEventScope {
+                                var wasPinching = false
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.size >= 2) {
+                                        wasPinching = true
+                                        val zoom = event.calculateZoom()
+                                        if (abs(zoom - 1f) > 0.004f) {
+                                            wakeDock()
+                                            val nextScale = (panelScale * zoom).coerceIn(0.70f, 1.25f)
+                                            panelScale = nextScale
+                                            panelMode = FloatingPanelMode.fromScale(nextScale)
+                                            pressed.forEach { if (it.positionChanged()) it.consume() }
+                                        }
+                                    } else if (wasPinching) {
+                                        wasPinching = false
+                                        val (cx, cy) = DockGeometry.clampStrictScreenAndClockOffset(
+                                            dockOffsetX, dockOffsetY,
+                                            overlaySize.width, overlaySize.height, dockSize.width, dockSize.height,
+                                            state.ownClockRectPx, state.oppClockRectPx
+                                        )
+                                        dockOffsetX = cx
+                                        dockOffsetY = cy
+                                        onSaveFloatingPanelConfig(panelScale, panelMode.name)
+                                        onSaveDockOffset(cx, cy)
+                                    }
+                                }
+                            }
+                        }
+                        .pointerInput(dockSize, overlaySize, state.ownClockRectPx, state.oppClockRectPx) {
                             detectDragGestures(
                                 onDragStart = { wakeDock() },
                                 onDragEnd = { onSaveDockOffset(dockOffsetX, dockOffsetY) },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    val (nx, ny) = DockGeometry.clampOffset(
+                                    val (nx, ny) = DockGeometry.clampStrictScreenAndClockOffset(
                                         dockOffsetX + dragAmount.x, dockOffsetY + dragAmount.y,
-                                        overlaySize.width, overlaySize.height, dockSize.width, dockSize.height
+                                        overlaySize.width, overlaySize.height, dockSize.width, dockSize.height,
+                                        state.ownClockRectPx, state.oppClockRectPx
                                     )
                                     dockOffsetX = nx
                                     dockOffsetY = ny
@@ -249,19 +343,47 @@ internal fun WebStudioHudOverlay(
                             )
                         },
                     horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (!state.isPanelOpen && !state.isReviewOpen) {
+                        FloatingPanelDragHandle(
+                            mode = panelMode,
+                            scale = animPanelScale,
+                            onCycleMode = {
+                                wakeDock()
+                                val nextMode = when (panelMode) {
+                                    FloatingPanelMode.EXPANDED -> FloatingPanelMode.COMPACT
+                                    FloatingPanelMode.COMPACT -> FloatingPanelMode.MINIMIZED
+                                    FloatingPanelMode.MINIMIZED -> FloatingPanelMode.EXPANDED
+                                }
+                                val nextScale = nextMode.defaultScale()
+                                panelMode = nextMode
+                                panelScale = nextScale
+                                onSaveFloatingPanelConfig(nextScale, nextMode.name)
+                            },
+                            onResetPosition = {
+                                wakeDock()
+                                dockOffsetX = 0f
+                                dockOffsetY = 0f
+                                panelMode = FloatingPanelMode.EXPANDED
+                                panelScale = 1.0f
+                                onSaveDockOffset(0f, 0f)
+                                onSaveFloatingPanelConfig(1.0f, FloatingPanelMode.EXPANDED.name)
+                            }
+                        )
+                    }
+
                     // Feature #7: Compact Time-Trouble Anti-Tilt & Safety Guard Pill
                     if (state.antiTiltWarning != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
                         Surface(
                             shape = CircleShape,
-                            color = ComposeColor(0xF07F1D1D),
-                            border = BorderStroke(1.dp, ComposeColor(0xFFFBBF24)),
+                            color = mvPalette.danger.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, mvPalette.warning),
                             shadowElevation = 8.dp
                         ) {
                             Text(
                                 text = state.antiTiltWarning,
-                                color = ComposeColor(0xFFFEF3C7),
+                                color = ComposeColor.White,
                                 fontFamily = OutfitFontFamily,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -274,18 +396,18 @@ internal fun WebStudioHudOverlay(
                     if (state.continuationLine != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
                         Surface(
                             shape = CircleShape,
-                            color = ComposeColor(0xEB0A1226),
+                            color = mvPalette.pillSurface.copy(alpha = 0.96f),
                             border = BorderStroke(
                                 0.9.dp,
                                 Brush.horizontalGradient(
-                                    listOf(ComposeColor(0x5538BDF8), ComposeColor(0x45A855F7))
+                                    listOf(mvPalette.primary.copy(alpha = 0.48f), mvPalette.secondary.copy(alpha = 0.42f))
                                 )
                             ),
                             shadowElevation = 6.dp
                         ) {
                             Text(
                                 text = state.continuationLine,
-                                color = ComposeColor(0xFFCBD5E1),
+                                color = mvPalette.textPrimary,
                                 fontFamily = OutfitFontFamily,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -300,6 +422,7 @@ internal fun WebStudioHudOverlay(
                             candidatesPill = state.candidatesPill,
                             onToggleCandidatesPill = onToggleCandidatesPill,
                             autoCompactTriggered = lowClockCompact,
+                            panelMode = panelMode,
                             evalHistoryCp = if (state.prefs.showLiveSparkline) state.reviewSummary.evalHistoryWhiteCp else emptyList(),
                             onPreviewCandidateMove = { uci, counterUci -> onPreviewCandidateMove(uci, counterUci) },
                             onPlayCandidateMove = onPlayCandidateMove,
@@ -334,6 +457,7 @@ internal fun WebStudioHudOverlay(
                         delayProgressFlow = delayProgressFlow,
                         uiLanguageBn = state.uiLanguageBn,
                         bulletTurbo = state.prefs.bulletTurboMode,
+                        panelMode = panelMode,
                         onToggleBot = onToggleBot,
                         onTogglePause = onToggleBotPause,
                         onToggleBulletTurbo = onToggleBulletTurbo,
@@ -353,7 +477,6 @@ internal fun WebStudioHudOverlay(
                         isPanelOpen = state.isPanelOpen,
                         isReviewOpen = state.isReviewOpen,
                         manualFlipOverride = state.manualFlipOverride,
-                        theme = state.neonTheme,
                         onWakeDock = { wakeDock() },
                         onCycleSlot = onCycleSlot,
                         onOpenEngineSettings = {
@@ -366,7 +489,15 @@ internal fun WebStudioHudOverlay(
                         onOpenReview = onOpenReview,
                         onTogglePanel = onTogglePanel,
                         gestureLayerEnabled = state.prefs.gestureLayerEnabled,
-                        forceCompact = lowClockCompact
+                        forceCompact = lowClockCompact,
+                        panelMode = panelMode,
+                        whiteWinPct = state.whiteWinPct,
+                        lookaheadActive = state.prefs.maiaHumanLookahead,
+                        onExpandFromMini = {
+                            panelMode = FloatingPanelMode.EXPANDED
+                            panelScale = 1.0f
+                            onSaveFloatingPanelConfig(1.0f, FloatingPanelMode.EXPANDED.name)
+                        }
                     )
                 }
 
@@ -428,7 +559,9 @@ internal fun WebStudioHudOverlay(
                         onToggleRootAntiKillRam = onToggleRootAntiKillRam,
                         onToggleRootCpuBoost = onToggleRootCpuBoost,
                         onToggleRootRefresh144 = onToggleRootRefresh144,
-                        onSelectNeonTheme = onSelectNeonTheme,
+                        onToggleRootEngineProfileOnly = onToggleRootEngineProfileOnly,
+                        onRefreshRootTelemetry = onRefreshRootTelemetry,
+                        onSelectThemeMode = onSelectThemeMode,
                         onUpdatePalette = onUpdatePalette,
                         onCheckAppUpdate = onCheckAppUpdate,
                         selectedTab = selectedSettingsTab,
@@ -455,7 +588,11 @@ internal fun WebStudioHudOverlay(
                         onResetBotSettings = onResetBotSettings,
                         onSetTrapTendency = onSetTrapTendency,
                         onToggleCandidatesPill = onToggleCandidatesPill,
-                        onResetDisplaySettings = onResetDisplaySettings
+                        onResetDisplaySettings = onResetDisplaySettings,
+                        onToggleFlip = onToggleFlip,
+                        onForceSync = onForceSync,
+                        onToggleBookIndicatorBar = onToggleBookIndicatorBar,
+                        onResetBookBarOffset = onResetBookBarOffset
                     )
                 }
 
@@ -468,7 +605,6 @@ internal fun WebStudioHudOverlay(
                     GameReviewModal(
                         summary = state.reviewSummary,
                         openingName = state.openingName,
-                        theme = state.neonTheme,
                         isFlipped = state.isFlipped,
                         uiLanguageBn = state.uiLanguageBn,
                         onCopyPgn = onCopyPgn,
@@ -484,7 +620,6 @@ internal fun WebStudioHudOverlay(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     ChangelogModal(
-                        theme = state.neonTheme,
                         uiLanguageBn = state.uiLanguageBn,
                         onClose = onCloseChangelog
                     )

@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,13 +32,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +52,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.maiavision.assets.ModelManager
 
 /**
@@ -62,34 +65,55 @@ class MainActivity : ComponentActivity() {
         val stats = SessionStatsStore.read(applicationContext)
         val modelManager = ModelManager(applicationContext).also { it.refreshStatus() }
         val installedSlots = modelManager.getAllSlotStatuses().count { it.isInstalled }
-        val uiBn = getSharedPreferences("maia_studio_lite", MODE_PRIVATE).getBoolean("ui_language_bn", false)
+        val sp = getSharedPreferences("maia_studio_lite", MODE_PRIVATE)
+        val uiBn = sp.getBoolean("ui_language_bn", false)
+        val themeMode = AppThemeMode.fromName(sp.getString("theme_mode", AppThemeMode.DARK.name))
 
         setContent {
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (themeMode) {
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.SYSTEM -> systemDark
+            }
+            val pal = rememberAnimatedMvPalette(isDark)
+            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFF22D3EE),
-                    secondary = Color(0xFF8B5CF6),
-                    background = Color(0xFF070B18),
-                    surface = Color(0xFF10182E)
-                )
+                colorScheme = if (isDark) {
+                    darkColorScheme(
+                        primary = pal.primary,
+                        secondary = pal.secondary,
+                        background = pal.background,
+                        surface = pal.cardSurface
+                    )
+                } else {
+                    lightColorScheme(
+                        primary = pal.primary,
+                        secondary = pal.secondary,
+                        background = pal.background,
+                        surface = pal.cardSurface
+                    )
+                }
             ) {
-                LiteHubScreen(
-                    stats = stats,
-                    installedModels = installedSlots,
-                    uiBn = uiBn,
-                    onOpenChessCom = {
-                        WebChessActivity.launch(this, ChessSiteDomBridge.URL_CHESS_COM)
-                        finish()
-                    },
-                    onOpenLichess = {
-                        WebChessActivity.launch(this, ChessSiteDomBridge.URL_LICHESS)
-                        finish()
-                    },
-                    onOpenLumichess = {
-                        WebChessActivity.launch(this, ChessSiteDomBridge.URL_LUMICHESS)
-                        finish()
-                    }
-                )
+                CompositionLocalProvider(LocalMvPalette provides pal) {
+                    LiteHubScreen(
+                        stats = stats,
+                        installedModels = installedSlots,
+                        uiBn = uiBn,
+                        onOpenChessCom = {
+                            WebChessActivity.launch(this, ChessSiteDomBridge.URL_CHESS_COM)
+                            finish()
+                        },
+                        onOpenLichess = {
+                            WebChessActivity.launch(this, ChessSiteDomBridge.URL_LICHESS)
+                            finish()
+                        },
+                        onOpenLumichess = {
+                            WebChessActivity.launch(this, ChessSiteDomBridge.URL_LUMICHESS)
+                            finish()
+                        }
+                    )
+                }
             }
         }
     }
@@ -104,24 +128,25 @@ private fun LiteHubScreen(
     onOpenLichess: () -> Unit,
     onOpenLumichess: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF070B18), Color(0xFF0B1328), Color(0xFF060A14))
+                    listOf(pal.background, pal.cardSurfaceBottom, pal.background)
                 )
             )
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0x2822D3EE), Color.Transparent),
+                    colors = listOf(pal.primary.copy(alpha = if (pal.isDark) 0.16f else 0.10f), Color.Transparent),
                     center = Offset(240f, 220f),
                     radius = 720f
                 )
             )
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0x22A855F7), Color.Transparent),
+                    colors = listOf(pal.secondary.copy(alpha = if (pal.isDark) 0.14f else 0.08f), Color.Transparent),
                     center = Offset(860f, 1280f),
                     radius = 780f
                 )
@@ -143,10 +168,10 @@ private fun LiteHubScreen(
                 modifier = Modifier
                     .size(88.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF0E1D3A), Color(0xFF28124D))))
+                    .background(Brush.linearGradient(listOf(pal.elevatedSurface, pal.cardSurface)))
                     .border(
                         1.5.dp,
-                        Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFFA855F7))),
+                        Brush.linearGradient(listOf(pal.primary, pal.secondary)),
                         RoundedCornerShape(24.dp)
                     )
                     .padding(6.dp),
@@ -168,7 +193,7 @@ private fun LiteHubScreen(
                 Text(
                     text = "Maia Vision",
                     style = TextStyle(
-                        brush = Brush.horizontalGradient(listOf(Color(0xFFF8FAFC), Color(0xFF7DD3FC), Color(0xFFD8B4FE))),
+                        brush = Brush.horizontalGradient(listOf(pal.textPrimary, pal.primary, pal.secondary)),
                         fontFamily = OutfitFontFamily,
                         fontSize = 27.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -176,12 +201,12 @@ private fun LiteHubScreen(
                 )
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFF22D3EE).copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.45f))
+                    color = pal.primary.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.45f))
                 ) {
                     Text(
                         text = "v${BuildConfig.VERSION_NAME}",
-                        color = Color(0xFF67E8F9),
+                        color = pal.primary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
@@ -191,7 +216,7 @@ private fun LiteHubScreen(
             Spacer(Modifier.height(5.dp))
             Text(
                 text = "Human-Like Neural Chess AI Studio • @Dormammuh",
-                color = Color(0xFF94A3B8),
+                color = pal.textSecondary,
                 fontSize = 12.sp
             )
             Spacer(Modifier.height(14.dp))
@@ -204,10 +229,10 @@ private fun LiteHubScreen(
                 HubSpecChip(
                     icon = if (installedModels > 0) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
                     label = if (installedModels > 0) "$installedModels/3 ONNX Ready" else "Download Model",
-                    accent = if (installedModels > 0) Color(0xFF34D399) else Color(0xFFF59E0B)
+                    accent = if (installedModels > 0) pal.success else pal.warning
                 )
-                HubSpecChip(Icons.Rounded.AutoAwesome, "Tactical v2", Color(0xFF38BDF8))
-                HubSpecChip(Icons.Rounded.Bolt, "Human Flow", Color(0xFFA855F7))
+                HubSpecChip(Icons.Rounded.AutoAwesome, "Tactical v2", pal.primary)
+                HubSpecChip(Icons.Rounded.Bolt, "Human Flow", pal.secondary)
             }
 
             Spacer(Modifier.height(14.dp))
@@ -215,8 +240,8 @@ private fun LiteHubScreen(
             // Feature #14: Daily Session Stats Card
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF0E172C),
-                border = BorderStroke(1.dp, Color(0xFF243454)),
+                color = pal.cardSurface,
+                border = BorderStroke(1.dp, pal.subtleBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -228,17 +253,17 @@ private fun LiteHubScreen(
                     HubStatCell(
                         label = if (uiBn) "আজকের গেম" else "Games Today",
                         value = "${stats.gamesPlayedToday}",
-                        color = Color(0xFF38BDF8)
+                        color = pal.primary
                     )
                     HubStatCell(
                         label = if (uiBn) "গড় অ্যাকুরেসি" else "Avg Accuracy",
                         value = if (stats.gamesPlayedToday > 0) "${stats.avgAccuracyPct}%" else "—",
-                        color = Color(0xFF34D399)
+                        color = pal.success
                     )
                     HubStatCell(
                         label = if (uiBn) "মোট চাল" else "Moves",
                         value = "${stats.movesReviewedToday}",
-                        color = Color(0xFFC084FC)
+                        color = pal.secondary
                     )
                 }
             }
@@ -248,7 +273,7 @@ private fun LiteHubScreen(
             HubLaunchCard(
                 title = "Chess.com Studio",
                 subtitle = if (uiBn) "ফুল লাইভ অ্যারো, বট ও CAPS রিভিউ" else "Full Live Arrows, Bot & CAPS Review",
-                accent = Color(0xFF10B981),
+                accent = pal.success,
                 recommended = stats.lastSiteName.equals("Chess.com", ignoreCase = true),
                 onClick = onOpenChessCom
             )
@@ -256,7 +281,7 @@ private fun LiteHubScreen(
             HubLaunchCard(
                 title = "Lichess Studio",
                 subtitle = if (uiBn) "অ্যাটমিক ট্যাপ ও প্রিমুভ শিল্ড" else "Atomic Tap Transport & Premove Shield",
-                accent = Color(0xFF38BDF8),
+                accent = pal.primary,
                 recommended = stats.lastSiteName.equals("Lichess", ignoreCase = true),
                 onClick = onOpenLichess
             )
@@ -264,7 +289,7 @@ private fun LiteHubScreen(
             HubLaunchCard(
                 title = "Lumichess Studio",
                 subtitle = if (uiBn) "ক্ল্যাসিক ও অ্যারেনা নিউরাল ওভারলে" else "Classic & Arena Neural Overlay",
-                accent = Color(0xFFA855F7),
+                accent = pal.secondary,
                 recommended = stats.lastSiteName.equals("Lumichess", ignoreCase = true),
                 onClick = onOpenLumichess
             )
@@ -274,6 +299,7 @@ private fun LiteHubScreen(
 
 @Composable
 private fun HubStatCell(label: String, value: String, color: Color) {
+    val pal = LocalMvPalette.current
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = value,
@@ -284,7 +310,7 @@ private fun HubStatCell(label: String, value: String, color: Color) {
         )
         Text(
             text = label,
-            color = Color(0xFF94A3B8),
+            color = pal.textSecondary,
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium
         )
@@ -293,17 +319,18 @@ private fun HubStatCell(label: String, value: String, color: Color) {
 
 @Composable
 private fun HubSpecChip(icon: ImageVector, label: String, accent: Color) {
+    val pal = LocalMvPalette.current
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(accent.copy(alpha = 0.10f))
-            .border(1.dp, accent.copy(alpha = 0.28f), CircleShape)
+            .background(accent.copy(alpha = 0.11f))
+            .border(1.dp, accent.copy(alpha = 0.30f), CircleShape)
             .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(12.dp))
-        Text(label, color = Color(0xFFE2E8F0), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -315,12 +342,13 @@ private fun HubLaunchCard(
     recommended: Boolean = false,
     onClick: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     val shape = RoundedCornerShape(18.dp)
     Surface(
         shape = shape,
         color = Color.Transparent,
         border = BorderStroke(1.dp, accent.copy(alpha = if (recommended) 0.72f else 0.45f)),
-        shadowElevation = 10.dp,
+        shadowElevation = if (pal.isDark) 10.dp else 4.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -330,7 +358,7 @@ private fun HubLaunchCard(
             modifier = Modifier
                 .background(
                     Brush.horizontalGradient(
-                        listOf(accent.copy(alpha = 0.18f), Color(0xFF101930))
+                        listOf(accent.copy(alpha = if (pal.isDark) 0.18f else 0.12f), pal.cardSurface)
                     )
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -347,7 +375,7 @@ private fun HubLaunchCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = title,
-                        color = Color(0xFFF8FAFC),
+                        color = pal.textPrimary,
                         fontFamily = OutfitFontFamily,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -363,7 +391,7 @@ private fun HubLaunchCard(
                 }
                 Text(
                     text = subtitle,
-                    color = Color(0xFF94A3B8),
+                    color = pal.textSecondary,
                     fontSize = 11.5.sp
                 )
             }

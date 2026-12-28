@@ -54,6 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bolt
@@ -84,6 +85,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tv
@@ -148,19 +150,19 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 
 /** Single source of truth for Studio colors and sizes (shared by all UI files). */
 internal object MvColors {
-    val Background = ComposeColor(0xFF080D1B)
-    val CardSurface = ComposeColor(0xFF111A2E)
-    val ElevatedSurface = ComposeColor(0xFF18243E)
-    val SubtleBorder = ComposeColor(0xFF283858)
-    val Divider = ComposeColor(0xFF1E2B45)
-    val PrimaryCyan = ComposeColor(0xFF22D3EE)
-    val SecondaryPurple = ComposeColor(0xFFA855F7)
-    val SuccessGreen = ComposeColor(0xFF10B981)
-    val WarningYellow = ComposeColor(0xFFF59E0B)
-    val DangerRed = ComposeColor(0xFFEF4444)
-    val TextPrimary = ComposeColor(0xFFF8FAFC)
-    val TextSecondary = ComposeColor(0xFFA3B3C9)
-    val TextMuted = ComposeColor(0xFF7B8CA6)
+    val Background: ComposeColor @Composable get() = LocalMvPalette.current.background
+    val CardSurface: ComposeColor @Composable get() = LocalMvPalette.current.cardSurface
+    val ElevatedSurface: ComposeColor @Composable get() = LocalMvPalette.current.elevatedSurface
+    val SubtleBorder: ComposeColor @Composable get() = LocalMvPalette.current.subtleBorder
+    val Divider: ComposeColor @Composable get() = LocalMvPalette.current.divider
+    val PrimaryCyan: ComposeColor @Composable get() = LocalMvPalette.current.primary
+    val SecondaryPurple: ComposeColor @Composable get() = LocalMvPalette.current.secondary
+    val SuccessGreen: ComposeColor @Composable get() = LocalMvPalette.current.success
+    val WarningYellow: ComposeColor @Composable get() = LocalMvPalette.current.warning
+    val DangerRed: ComposeColor @Composable get() = LocalMvPalette.current.danger
+    val TextPrimary: ComposeColor @Composable get() = LocalMvPalette.current.textPrimary
+    val TextSecondary: ComposeColor @Composable get() = LocalMvPalette.current.textSecondary
+    val TextMuted: ComposeColor @Composable get() = LocalMvPalette.current.textMuted
 }
 
 internal object MvDimens {
@@ -178,6 +180,7 @@ internal fun MvCard(
     contentPadding: PaddingValues = PaddingValues(MvDimens.CardPadding),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val pal = LocalMvPalette.current
     val shape = RoundedCornerShape(MvDimens.CardRadius)
     Column(
         modifier = modifier
@@ -185,13 +188,13 @@ internal fun MvCard(
             .clip(shape)
             .background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(ComposeColor(0xFF141F36), ComposeColor(0xFF0E1629))
+                    listOf(pal.cardSurface, pal.cardSurfaceBottom)
                 )
             )
             .border(
                 1.dp,
                 androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(ComposeColor(0xFF31446B), MvColors.SubtleBorder.copy(alpha = 0.72f))
+                    listOf(pal.subtleBorder, pal.subtleBorder.copy(alpha = 0.72f))
                 ),
                 shape
             )
@@ -221,12 +224,6 @@ private enum class ProSubScreen {
     MODEL_MANAGER,
     ROOT_TURBO
 }
-
-private data class ColorPickerTarget(
-    val title: String,
-    val currentHex: String,
-    val onSelect: (String) -> Unit
-)
 
 @Composable
 internal fun ProSettingsDrawer(
@@ -272,7 +269,9 @@ internal fun ProSettingsDrawer(
     onToggleRootAntiKillRam: () -> Unit,
     onToggleRootCpuBoost: () -> Unit,
     onToggleRootRefresh144: () -> Unit,
-    onSelectNeonTheme: (StudioNeonTheme) -> Unit,
+    onToggleRootEngineProfileOnly: () -> Unit,
+    onRefreshRootTelemetry: () -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     onUpdatePalette: (ArrowColorPalette) -> Unit,
     onCheckAppUpdate: () -> Unit,
     selectedTab: Int,
@@ -299,15 +298,20 @@ internal fun ProSettingsDrawer(
     onResetBotSettings: () -> Unit,
     onSetTrapTendency: (Int) -> Unit,
     onToggleCandidatesPill: () -> Unit,
-    onResetDisplaySettings: () -> Unit
+    onResetDisplaySettings: () -> Unit,
+    onToggleFlip: () -> Unit,
+    onForceSync: () -> Unit,
+    onToggleBookIndicatorBar: () -> Unit,
+    onResetBookBarOffset: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     var activeSubScreen by remember { mutableStateOf(ProSubScreen.MAIN) }
     LaunchedEffect(selectedTab) {
         if (activeSubScreen != ProSubScreen.MAIN) {
             activeSubScreen = ProSubScreen.MAIN
         }
     }
-    var activeColorPicker by remember { mutableStateOf<ColorPickerTarget?>(null) }
+    var activeColorPicker by remember { mutableStateOf<UniversalColorPickerTarget?>(null) }
     var pendingDeleteSlot by remember { mutableStateOf<MaiaModelSlot?>(null) }
 
     val drawerShape = when {
@@ -335,13 +339,13 @@ internal fun ProSettingsDrawer(
                 .clip(drawerShape)
                 .background(
                     androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(ComposeColor(0xFC0E162B), ComposeColor(0xFC070B18))
+                        listOf(pal.glassBackdropTop, pal.glassBackdropBottom)
                     )
                 )
                 .border(
                     1.1.dp,
                     androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(MvColors.PrimaryCyan.copy(alpha = 0.42f), MvColors.SubtleBorder.copy(alpha = 0.72f))
+                        listOf(pal.primary.copy(alpha = 0.42f), pal.subtleBorder.copy(alpha = 0.72f))
                     ),
                     drawerShape
                 )
@@ -375,7 +379,7 @@ internal fun ProSettingsDrawer(
                                     .fillMaxWidth()
                                     .background(
                                         androidx.compose.ui.graphics.Brush.verticalGradient(
-                                            listOf(ComposeColor(0xFF0E172E), ComposeColor(0xFF0A1020))
+                                            listOf(pal.cardSurface, pal.cardSurfaceBottom)
                                         )
                                     )
                                     .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
@@ -391,7 +395,7 @@ internal fun ProSettingsDrawer(
                                         modifier = Modifier
                                             .size(34.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(ComposeColor(0xFF132244))
+                                            .background(pal.elevatedSurface)
                                             .border(1.dp, MvColors.PrimaryCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                                             .padding(2.dp)
                                     ) {
@@ -529,12 +533,16 @@ internal fun ProSettingsDrawer(
                                         when (tab) {
                                             0 -> ProPlayTab(
                                                 state = state,
+                                                clockFlow = clockFlow,
                                                 onSelectSpeed = onSelectSpeed,
                                                 onToggleMyTurn = onToggleMyTurn,
                                                 onToggleTurnOverride = onToggleTurnOverride,
                                                 onLoadSite = onLoadSite,
                                                 onOpenReview = onOpenReview,
-                                                onCopyPgn = onCopyPgn
+                                                onCopyPgn = onCopyPgn,
+                                                onToggleFlip = onToggleFlip,
+                                                onForceSync = onForceSync,
+                                                onToggleBookIndicatorBar = onToggleBookIndicatorBar
                                             )
 
                                             1 -> ProEngineTab(
@@ -573,7 +581,9 @@ internal fun ProSettingsDrawer(
                                                 onDeleteCustomBotPreset = onDeleteCustomBotPreset,
                                                 onResetBotSettings = onResetBotSettings,
                                                 onTogglePref = onTogglePref,
-                                                onSetTrapTendency = onSetTrapTendency
+                                                onSetTrapTendency = onSetTrapTendency,
+                                                onPickArrowColor = { activeColorPicker = it },
+                                                onUpdatePalette = onUpdatePalette
                                             )
 
                                             else -> ProDisplayTab(
@@ -592,13 +602,15 @@ internal fun ProSettingsDrawer(
                                                 onToggleDockedPanel = onToggleDockedPanel,
                                                 onOpacityChange = onOpacityChange,
                                                 onOpacityCommit = onOpacityCommit,
-                                                onSelectNeonTheme = onSelectNeonTheme,
+                                                onSelectThemeMode = onSelectThemeMode,
                                                 onPickArrowColor = { activeColorPicker = it },
                                                 onUpdatePalette = onUpdatePalette,
                                                 onCheckAppUpdate = onCheckAppUpdate,
                                                 onResetDockOffset = onResetDockOffset,
                                                 onToggleCandidatesPill = onToggleCandidatesPill,
-                                                onResetDisplaySettings = onResetDisplaySettings
+                                                onResetDisplaySettings = onResetDisplaySettings,
+                                                onToggleBookIndicatorBar = onToggleBookIndicatorBar,
+                                                onResetBookBarOffset = onResetBookBarOffset
                                             )
                                         }
                                     }
@@ -632,9 +644,13 @@ internal fun ProSettingsDrawer(
                                     antiKillRam = state.rootAntiKillRam,
                                     cpuBoost = state.rootCpuBoost,
                                     refresh144 = state.rootRefresh144,
+                                    engineProfileOnly = state.rootEngineProfileOnly,
+                                    telemetry = state.rootTelemetry,
                                     onToggleAntiKill = onToggleRootAntiKillRam,
                                     onToggleCpuBoost = onToggleRootCpuBoost,
-                                    onToggleRefresh144 = onToggleRootRefresh144
+                                    onToggleRefresh144 = onToggleRootRefresh144,
+                                    onToggleEngineProfileOnly = onToggleRootEngineProfileOnly,
+                                    onRefreshTelemetry = onRefreshRootTelemetry
                                 )
                             }
                         }
@@ -659,15 +675,10 @@ internal fun ProSettingsDrawer(
         }
     }
 
-    // Collapsed Arrow Color Picker Dialog
+    // Universal Arrow & Premove Color Picker Dialog
     activeColorPicker?.let { target ->
-        ProColorPickerDialog(
-            title = target.title,
-            selectedHex = target.currentHex,
-            onSelect = { hex ->
-                target.onSelect(hex)
-                activeColorPicker = null
-            },
+        UniversalColorPickerDialog(
+            target = target,
             onDismiss = { activeColorPicker = null }
         )
     }
@@ -705,35 +716,281 @@ internal fun ProSettingsDrawer(
 @Composable
 private fun ProPlayTab(
     state: WebHudUiState,
+    clockFlow: StateFlow<BotClockUiState>,
     onSelectSpeed: (SpeedPreset) -> Unit,
     onToggleMyTurn: () -> Unit,
     onToggleTurnOverride: () -> Unit,
     onLoadSite: (String) -> Unit,
     onOpenReview: () -> Unit,
-    onCopyPgn: () -> Unit
+    onCopyPgn: () -> Unit,
+    onToggleFlip: () -> Unit,
+    onForceSync: () -> Unit,
+    onToggleBookIndicatorBar: () -> Unit
 ) {
-    // 1. Game status (opening book line lives in the same card)
+    val pal = LocalMvPalette.current
+    val bn = LocalAppBn.current
+    val clockState by clockFlow.collectAsState()
+    val bh = state.bookHud
+    val phaseAccent = when (bh.phaseStatus) {
+        BookPhaseStatus.IN_BOOK -> pal.success
+        BookPhaseStatus.OUT_OF_BOOK -> pal.warning
+        BookPhaseStatus.STARTING -> pal.primary
+    }
+    val phaseLabel = when (bh.phaseStatus) {
+        BookPhaseStatus.IN_BOOK -> if (bn) "বুক থিওরি" else "IN BOOK"
+        BookPhaseStatus.OUT_OF_BOOK -> if (bn) "বুকের বাইরে" else "OUT OF BOOK"
+        BookPhaseStatus.STARTING -> if (bn) "প্রস্তুত" else "LIVE"
+    }
+
+    // 1. Opening & Book Tracker Hero Card
     MvCard {
-        ProStatusRow(
-            icon = Icons.Rounded.GpsFixed,
-            tint = MvColors.PrimaryCyan,
-            title = state.openingName,
-            subtitle = if (state.moveCount >= 2) {
-                "Live Accuracy: ${state.accuracyPct}% · ${state.moveCount} moves"
-            } else {
-                "Ready for live move tracking"
-            },
-            trailing = {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(MvColors.SuccessGreen))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(phaseAccent.copy(alpha = 0.14f))
+                    .border(1.dp, phaseAccent.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.AutoStories, contentDescription = null, tint = phaseAccent, modifier = Modifier.size(18.dp))
             }
-        )
-        if (state.openingBookStrip != null) {
-            HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
-            Text(state.openingBookStrip, color = MvColors.SuccessGreen, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (bh.ecoCode.isNotBlank()) {
+                        Text(
+                            text = bh.ecoCode,
+                            color = phaseAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(phaseAccent.copy(alpha = 0.16f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Text(
+                        text = bh.openingName.ifBlank { state.openingName },
+                        color = pal.textPrimary,
+                        fontFamily = OutfitFontFamily,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val variationOrMove = buildString {
+                    if (bh.variationName.isNotBlank()) {
+                        append(bh.variationName)
+                    } else if (state.moveCount >= 2) {
+                        append(if (bn) "একুরেসি ${state.accuracyPct}% · ${state.moveCount} চাল" else "Accuracy ${state.accuracyPct}% · ${state.moveCount} plies")
+                    } else {
+                        append(if (bn) "লাইভ মুভ ট্র্যাকিং চালু" else "Ready for live opening detection")
+                    }
+                    if (bh.lastMoveNumber > 0) {
+                        val colorStr = if (bh.lastMoverIsWhite == true) (if (bn) "সাদা" else "White") else (if (bn) "কালো" else "Black")
+                        append(" · M${bh.lastMoveNumber} ($colorStr)")
+                    }
+                }
+                Text(
+                    text = variationOrMove,
+                    color = pal.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            MvBadge(phaseLabel, phaseAccent)
+        }
+
+        // Separate My Move vs Opponent Move Book Detection Chips
+        if (bh.myLastMoveSan.isNotBlank() || bh.oppLastMoveSan.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PlayBookSideTile(
+                    roleLabel = if (bn) "আমার শেষ চাল" else "Your Move",
+                    moveSan = bh.myLastMoveSan.ifBlank { "—" },
+                    inBook = bh.myLastMoveInBook,
+                    accentWhenBook = pal.primary,
+                    bn = bn,
+                    modifier = Modifier.weight(1f)
+                )
+                PlayBookSideTile(
+                    roleLabel = if (bn) "প্রতিপক্ষের চাল" else "Opponent Move",
+                    moveSan = bh.oppLastMoveSan.ifBlank { "—" },
+                    inBook = bh.oppLastMoveInBook,
+                    accentWhenBook = pal.secondary,
+                    bn = bn,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (bh.phaseStatus == BookPhaseStatus.OUT_OF_BOOK && bh.outOfBookMoveNumber != null) {
+            val sideTxt = if (bh.outOfBookByWhite == true) (if (bn) "সাদা" else "White") else (if (bn) "কালো" else "Black")
+            Text(
+                text = if (bn) "মুভ ${bh.outOfBookMoveNumber} ($sideTxt)-এ ওপেনিং বুক থেকে বের হয়েছে।" else "Left Opening Book at Move ${bh.outOfBookMoveNumber} ($sideTxt).",
+                color = pal.warning,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        if (!state.openingBookStrip.isNullOrBlank()) {
+            HorizontalDivider(color = pal.divider, thickness = 1.dp)
+            Text(state.openingBookStrip, color = pal.success, fontSize = 11.sp, fontWeight = FontWeight.Medium)
         }
     }
 
-    // 2. Platform + pace + turn
+    // 2. Match Telemetry: Clock Differential, WDL%, Material + Captured Pieces, King Safety
+    ProSectionCard(heading = "Match Telemetry") {
+        // Clocks + Opponent Rating
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val ownClkText = formatBotClockMs(clockState.ownMs.takeIf { it > 0L } ?: state.ownClockMs)
+            val oppClkText = formatBotClockMs(clockState.oppMs.takeIf { it > 0L } ?: state.oppClockMs)
+            PlayTelemetryChip(
+                label = if (bn) "আমার ঘড়ি" else "You",
+                value = ownClkText,
+                accent = if (state.ownClockMs in 1L..15000L) pal.danger else pal.primary,
+                modifier = Modifier.weight(1f)
+            )
+            PlayTelemetryChip(
+                label = if (bn) "প্রতিপক্ষ" else "Opponent",
+                value = oppClkText,
+                accent = pal.secondary,
+                modifier = Modifier.weight(1f)
+            )
+            PlayTelemetryChip(
+                label = if (bn) "প্রতিপক্ষ ELO" else "Opp ELO",
+                value = state.opponentRating?.toString() ?: "—",
+                accent = pal.warning,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Live WDL Bar
+        val wdl = state.wdlProbs
+        val wFrac = (wdl.whitePct / 100f).coerceIn(0.05f, 0.90f)
+        val dFrac = (wdl.drawPct / 100f).coerceIn(0.04f, 0.90f)
+        val bFrac = (wdl.blackPct / 100f).coerceIn(0.05f, 0.90f)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("W ${wdl.whitePct}%", color = pal.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                Text("D ${wdl.drawPct}%", color = pal.textMuted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("B ${wdl.blackPct}%", color = pal.textSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .border(0.8.dp, pal.subtleBorder, RoundedCornerShape(99.dp))
+            ) {
+                Box(Modifier.weight(wFrac).fillMaxSize().background(pal.textPrimary.copy(alpha = 0.88f)))
+                Box(Modifier.weight(dFrac).fillMaxSize().background(pal.textMuted.copy(alpha = 0.65f)))
+                Box(Modifier.weight(bFrac).fillMaxSize().background(pal.cardSurfaceBottom))
+            }
+        }
+
+        // Material Balance + Captured Pieces
+        val mat = state.boardInsights.material
+        val whiteCapStr = mat.whiteCaptured.joinToString("") {
+            com.maiavision.chess.BoardInsightsAnalyzer.pieceGlyph(it, isWhite = false)
+        }
+        val blackCapStr = mat.blackCaptured.joinToString("") {
+            com.maiavision.chess.BoardInsightsAnalyzer.pieceGlyph(it, isWhite = true)
+        }
+        val advText = when {
+            mat.whiteAdvPawns > 0 -> "+${mat.whiteAdvPawns} White"
+            mat.whiteAdvPawns < 0 -> "+${kotlin.math.abs(mat.whiteAdvPawns)} Black"
+            else -> if (bn) "সমান" else "Even"
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(pal.elevatedSurface)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (bn) "ম্যাটেরিয়াল ($advText)" else "Material: $advText",
+                    color = pal.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                if (whiteCapStr.isNotEmpty() || blackCapStr.isNotEmpty()) {
+                    Text(
+                        text = buildString {
+                            if (whiteCapStr.isNotEmpty()) append("W: $whiteCapStr  ")
+                            if (blackCapStr.isNotEmpty()) append("B: $blackCapStr")
+                        },
+                        color = pal.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            // King Safety Summary Badges
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                val wkCol = when {
+                    state.boardInsights.whiteInCheck -> pal.danger
+                    state.boardInsights.whiteKingSafety == com.maiavision.chess.KingSafetyLevel.DANGER -> pal.danger
+                    state.boardInsights.whiteKingSafety == com.maiavision.chess.KingSafetyLevel.EXPOSED -> pal.warning
+                    else -> pal.success
+                }
+                val bkCol = when {
+                    state.boardInsights.blackInCheck -> pal.danger
+                    state.boardInsights.blackKingSafety == com.maiavision.chess.KingSafetyLevel.DANGER -> pal.danger
+                    state.boardInsights.blackKingSafety == com.maiavision.chess.KingSafetyLevel.EXPOSED -> pal.warning
+                    else -> pal.success
+                }
+                MvBadge("♔ ${if (state.boardInsights.whiteInCheck) "Chk" else state.boardInsights.whiteKingSafety.label}", wkCol)
+                MvBadge("♚ ${if (state.boardInsights.blackInCheck) "Chk" else state.boardInsights.blackKingSafety.label}", bkCol)
+            }
+        }
+    }
+
+    // 3. Quick Actions Grid
+    ProSectionCard(heading = "Quick Actions") {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProButton("Review", Modifier.weight(1f), icon = Icons.Rounded.BarChart, onClick = onOpenReview)
+            ProButton("Copy PGN", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy, accent = MvColors.TextPrimary, onClick = onCopyPgn)
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProButton("Flip Board", Modifier.weight(1f), icon = Icons.Rounded.SwapHoriz, accent = pal.secondary, onClick = onToggleFlip)
+            ProButton("Sync Board", Modifier.weight(1f), icon = Icons.Rounded.Refresh, accent = pal.success, onClick = onForceSync)
+        }
+        ProSettingRow(
+            title = "Movable Book HUD Bar",
+            description = "Floating pill under board showing own vs opponent book moves",
+            icon = Icons.Rounded.AutoStories,
+            iconTint = pal.primary,
+            checked = state.showBookIndicatorBar,
+            onToggle = onToggleBookIndicatorBar
+        )
+    }
+
+    // 4. Platform + pace + turn
     ProSectionCard(heading = "Game Setup") {
         ProMiniLabel("Platform")
         ProSegmentedControl(
@@ -781,11 +1038,66 @@ private fun ProPlayTab(
             )
         }
     }
+}
 
-    // 4. Equal action buttons
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ProButton("Review", Modifier.weight(1f), icon = Icons.Rounded.BarChart, onClick = onOpenReview)
-        ProButton("Copy PGN", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy, accent = MvColors.TextPrimary, onClick = onCopyPgn)
+@Composable
+private fun PlayBookSideTile(
+    roleLabel: String,
+    moveSan: String,
+    inBook: Boolean?,
+    accentWhenBook: ComposeColor,
+    bn: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalMvPalette.current
+    val statusColor = when (inBook) {
+        true -> accentWhenBook
+        false -> pal.warning
+        null -> pal.textMuted
+    }
+    val statusTag = when (inBook) {
+        true -> if (bn) "বুক ✓" else "Book ✓"
+        false -> if (bn) "বাইরে ×" else "Out ×"
+        null -> "—"
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(pal.elevatedSurface)
+            .border(1.dp, statusColor.copy(alpha = 0.42f), RoundedCornerShape(11.dp))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(roleLabel, color = pal.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(moveSan, color = pal.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+            Text(statusTag, color = statusColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun PlayTelemetryChip(
+    label: String,
+    value: String,
+    accent: ComposeColor,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalMvPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(pal.elevatedSurface)
+            .border(1.dp, pal.subtleBorder.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, color = pal.textMuted, fontSize = 9.5.sp, maxLines = 1)
+        Text(value, color = accent, fontFamily = OutfitFontFamily, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
     }
 }
 
@@ -1220,16 +1532,128 @@ private fun ProRootTurboScreen(
     antiKillRam: Boolean,
     cpuBoost: Boolean,
     refresh144: Boolean,
+    engineProfileOnly: Boolean,
+    telemetry: com.maiavision.engine.RootTelemetrySnapshot,
     onToggleAntiKill: () -> Unit,
     onToggleCpuBoost: () -> Unit,
-    onToggleRefresh144: () -> Unit
+    onToggleRefresh144: () -> Unit,
+    onToggleEngineProfileOnly: () -> Unit,
+    onRefreshTelemetry: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
+    val bn = LocalAppBn.current
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        onRefreshTelemetry()
+    }
+
+    MvCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                MvBadge(
+                    text = when (rootAvailable) {
+                        true -> if (bn) "রুট সক্রিয় (su)" else "Root Granted (su)"
+                        false -> if (bn) "নন-রুট মোড" else "Non-Root Mode"
+                        null -> if (bn) "যাচাই হচ্ছে" else "Checking su..."
+                    },
+                    color = when (rootAvailable) {
+                        true -> pal.success
+                        false -> pal.warning
+                        null -> pal.textSecondary
+                    }
+                )
+                if (telemetry.thermalThrottled) {
+                    MvBadge(
+                        text = if (bn) "থার্মাল গার্ড সক্রিয়" else "Thermal Guard Active",
+                        color = pal.danger
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(pal.elevatedSurface)
+                    .border(1.dp, pal.subtleBorder, CircleShape)
+                    .clickable { onRefreshTelemetry() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh telemetry", tint = pal.primary, modifier = Modifier.size(14.dp))
+                Text(
+                    text = AppStrings.t(bn, "Refresh"),
+                    color = pal.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    ProSectionCard(heading = "Hardware Telemetry") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RootMetricTile(
+                label = AppStrings.t(bn, "Thermal Sensor"),
+                value = if (telemetry.deviceTempC > 0f) "${telemetry.deviceTempC.toInt()}°C" else "--°C",
+                sub = if (telemetry.thermalThrottled) {
+                    if (bn) "সুরক্ষা সীমা >=75°C" else "Throttled >=75°C"
+                } else {
+                    if (bn) "নিরাপদ (<75°C)" else "Safe (<75°C)"
+                },
+                accent = if (telemetry.thermalThrottled) pal.danger else pal.success,
+                modifier = Modifier.weight(1f)
+            )
+            RootMetricTile(
+                label = AppStrings.t(bn, "CPU Peak Clock"),
+                value = if (telemetry.cpuMaxMhz > 0) "${telemetry.cpuMaxMhz} MHz" else "-- MHz",
+                sub = telemetry.activeBoostLabel,
+                accent = pal.primary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RootMetricTile(
+                label = AppStrings.t(bn, "RAM & App OOM"),
+                value = if (telemetry.ramTotalMb > 0) "${telemetry.ramAvailableMb}/${telemetry.ramTotalMb} MB" else "-- MB",
+                sub = "RSS ${telemetry.appRssMb} MB · OOM ${telemetry.oomScoreAdj}",
+                accent = pal.secondary,
+                modifier = Modifier.weight(1f)
+            )
+            RootMetricTile(
+                label = AppStrings.t(bn, "Display Refresh"),
+                value = if (telemetry.currentAppliedHz > 0f) "${telemetry.currentAppliedHz.toInt()} Hz" else "60 Hz",
+                sub = if (telemetry.maxSupportedHz > 0f) {
+                    "Panel max ${telemetry.maxSupportedHz.toInt()} Hz"
+                } else {
+                    "Standard panel"
+                },
+                accent = pal.warning,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
     ProSectionCard(heading = "Performance Optimization") {
         ProSettingRow(
             title = "Anti-Kill RAM Lock",
-            description = "Keep ONNX model alive in RAM",
+            description = "Keep ONNX model alive in RAM (oom_score_adj -500)",
             icon = Icons.Rounded.Security,
-            iconTint = MvColors.SuccessGreen,
+            iconTint = pal.success,
             checked = antiKillRam,
             guide = SettingGuideInfo(
                 howItWorks = "Root (su) দিয়ে প্রসেসের oom_score_adj = -500 সেট করে যাতে Android ব্যাকগ্রাউন্ডে 79M মডেল কিল না করে।",
@@ -1238,44 +1662,116 @@ private fun ProRootTurboScreen(
             ),
             onToggle = onToggleAntiKill
         )
-        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        HorizontalDivider(color = pal.divider, thickness = 1.dp)
         ProSettingRow(
             title = "Prime-Core CPU Boost",
-            description = "Pin ONNX threads to performance cores",
+            description = "Boost /proc TIDs (renice -12, perf cores, ionice)",
             icon = Icons.Rounded.Memory,
-            iconTint = MvColors.PrimaryCyan,
+            iconTint = pal.primary,
             checked = cpuBoost,
             guide = SettingGuideInfo(
-                howItWorks = "taskset + renice -n -10 দিয়ে ONNX থ্রেডগুলোকে হাই-পারফরম্যান্স কোরে চালায়।",
+                howItWorks = "প্রতিটি থ্রেডের TID-এ taskset + renice -n -12 + ionice দিয়ে ONNX ইনফারেন্স দ্রুত করে। ৭৫°C ছাড়ালে Thermal Guard অটো-বন্ধ করে।",
                 bestSetting = "বুলেট গেমে দ্রুত ইনফারেন্সের জন্য ON রাখুন।",
-                avoidSetting = "ব্যাটারি সেভ করতে চাইলে OFF রাখতে পারেন।"
+                avoidSetting = "ব্যাটারি সেভ করতে চাইলে Engine-Active মোড চালু রাখুন।"
             ),
             onToggle = onToggleCpuBoost
         )
-        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        HorizontalDivider(color = pal.divider, thickness = 1.dp)
         ProSettingRow(
-            title = "144Hz Refresh Rate Lock",
-            description = "Lock max display FPS while playing",
+            title = "Engine-Active Profile",
+            description = "Boost CPU only while analyzing; stock priority when idle",
+            icon = Icons.Rounded.Eco,
+            iconTint = pal.secondary,
+            checked = engineProfileOnly,
+            guide = SettingGuideInfo(
+                howItWorks = "শুধুমাত্র ONNX মডেল বিশ্লেষণ চলাকালে CPU Boost চালায় এবং ইঞ্জিন অলস হলে সাথে সাথে স্বাভাবিক প্রোফাইলে ফেরত নেয়।",
+                bestSetting = "তাপ ও ব্যাটারি বাঁচাতে ON রাখুন।",
+                avoidSetting = "সবসময় ফুল স্পিড চাইলে OFF রাখুন।"
+            ),
+            onToggle = onToggleEngineProfileOnly
+        )
+        HorizontalDivider(color = pal.divider, thickness = 1.dp)
+        ProSettingRow(
+            title = "Adaptive Max Refresh Rate",
+            description = "Lock device max Hz (Display.supportedModes + auto-restore)",
             icon = Icons.Rounded.Bolt,
-            iconTint = MvColors.WarningYellow,
+            iconTint = pal.warning,
             checked = refresh144,
             guide = SettingGuideInfo(
-                howItWorks = "গেম চলাকালীন ডিসপ্লে 144Hz-এ লক রাখে এবং অ্যাপ থেকে বের হলে অটোমেটিক রিস্টোর করে।",
-                bestSetting = "OnePlus Pad 4-এ স্মুথ অ্যারো অ্যানিমেশনের জন্য ON রাখুন।",
+                howItWorks = "ডিভাইসের সর্বোচ্চ supported refresh rate (যেমন 120Hz/144Hz) সেট করে এবং অ্যাপ থেকে বের হলে অটোমেটিক রিস্টোর করে।",
+                bestSetting = "স্মুথ অ্যারো অ্যানিমেশনের জন্য ON রাখুন।",
                 avoidSetting = "ব্যাটারি বাঁচাতে চাইলে OFF রাখুন।"
             ),
             onToggle = onToggleRefresh144
         )
     }
 
-    if (rootAvailable == false) {
-        MvCard {
+    MvCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (telemetry.thermalThrottled) Icons.Rounded.Warning else Icons.Rounded.Shield,
+                contentDescription = null,
+                tint = if (telemetry.thermalThrottled) pal.danger else pal.primary,
+                modifier = Modifier.size(18.dp).padding(top = 1.dp)
+            )
             Text(
-                text = AppStrings.t(LocalAppBn.current, "Root Unavailable — KernelSU / Magisk su permission not detected. All other Maia Vision features work normally without root."),
-                color = MvColors.TextSecondary,
-                fontSize = 11.5.sp
+                text = if (bn) {
+                    "নিরাপত্তা নীতি: Thermal Protection কখনো বন্ধ করা হয় না (৭৫°C+ হলে অটো ডাউন-স্কেল), কোনো Overclock/Voltage পরিবর্তন করা হয় না, এবং অ্যাপ Pause/Exit হলে সব Boost স্বয়ংক্রিয়ভাবে Rollback হয়।"
+                } else {
+                    "Safety Policy: Vendor thermal protection is never disabled (auto-steps down at >=75°C). No unsafe overclocking is used, and pausing or exiting automatically rolls back TID priority and display refresh."
+                },
+                color = pal.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp
             )
         }
+    }
+}
+
+@Composable
+private fun RootMetricTile(
+    label: String,
+    value: String,
+    sub: String,
+    accent: ComposeColor,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalMvPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(pal.elevatedSurface)
+            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            color = pal.textMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+        Text(
+            text = value,
+            color = pal.textPrimary,
+            fontFamily = OutfitFontFamily,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1
+        )
+        Text(
+            text = sub,
+            color = accent,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1300,13 +1796,15 @@ private fun ProDisplayTab(
     onToggleDockedPanel: () -> Unit,
     onOpacityChange: (Float) -> Unit,
     onOpacityCommit: () -> Unit,
-    onSelectNeonTheme: (StudioNeonTheme) -> Unit,
-    onPickArrowColor: (ColorPickerTarget) -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onPickArrowColor: (UniversalColorPickerTarget) -> Unit,
     onUpdatePalette: (ArrowColorPalette) -> Unit,
     onCheckAppUpdate: () -> Unit,
     onResetDockOffset: () -> Unit,
     onToggleCandidatesPill: () -> Unit,
-    onResetDisplaySettings: () -> Unit
+    onResetDisplaySettings: () -> Unit,
+    onToggleBookIndicatorBar: () -> Unit,
+    onResetBookBarOffset: () -> Unit
 ) {
     // A. Display Preset
     ProSectionCard(heading = "Display Preset") {
@@ -1633,33 +2131,23 @@ private fun ProDisplayTab(
         second = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ProSectionCard(heading = "Board Appearance") {
-                    ProMiniLabel("Theme & Style")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StudioNeonTheme.entries.forEach { t ->
-                            val selected = state.neonTheme == t
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(t.primary)
-                                    .border(
-                                        width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) ComposeColor.White else MvColors.SubtleBorder,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { onSelectNeonTheme(t) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (selected) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = MvColors.Background, modifier = Modifier.size(16.dp))
-                                }
+                    ProMiniLabel("Theme Mode")
+                    ProSegmentedControl(
+                        options = listOf("Dark", "Light", "System"),
+                        selectedIndex = when (state.themeMode) {
+                            AppThemeMode.DARK -> 0
+                            AppThemeMode.LIGHT -> 1
+                            AppThemeMode.SYSTEM -> 2
+                        },
+                        onSelect = { idx ->
+                            val next = when (idx) {
+                                1 -> AppThemeMode.LIGHT
+                                2 -> AppThemeMode.SYSTEM
+                                else -> AppThemeMode.DARK
                             }
+                            onSelectThemeMode(next)
                         }
-                    }
+                    )
                     ProCompactSlider(
                         label = "Arrow Opacity",
                         value = (state.prefs.arrowOpacity * 100f).roundToInt().coerceIn(45, 100),
@@ -1669,6 +2157,24 @@ private fun ProDisplayTab(
                         valueSuffix = "%",
                         onValueChange = { pct -> onOpacityChange(pct / 100f) },
                         onFinished = onOpacityCommit
+                    )
+                    ProCompactSlider(
+                        label = "Square Highlight Opacity",
+                        value = (state.prefs.squareHighlightOpacity * 100f).roundToInt().coerceIn(30, 100),
+                        minValue = 30,
+                        maxValue = 100,
+                        step = 5,
+                        valueSuffix = "%",
+                        onValueChange = { pct -> onTogglePref { it.copy(squareHighlightOpacity = pct / 100f) } },
+                        onFinished = {}
+                    )
+                    ProMiniLabel("Square Glow Style")
+                    ProSegmentedControl(
+                        options = listOf("Subtle", "Neon"),
+                        selectedIndex = if (state.prefs.squareGlowStyle == "SUBTLE") 0 else 1,
+                        onSelect = { idx ->
+                            onTogglePref { it.copy(squareGlowStyle = if (idx == 0) "SUBTLE" else "NEON") }
+                        }
                     )
                     ProRowDivider()
                     ProSettingRow(
@@ -1681,20 +2187,54 @@ private fun ProDisplayTab(
                     )
                 }
 
-                // Arrow colors as an even 2 x 2 grid
+                // Universal Arrow & Annotation Colors (all 8 types)
                 ProSectionCard(heading = "Arrow Colors") {
+                    val defaults = remember { ArrowColorPalette() }
                     val categories = listOf(
-                        ColorPickerTarget("Maia #1 (Human)", state.palette.maia1Hex) { hex ->
-                            onUpdatePalette(state.palette.copy(maia1Hex = hex))
-                        },
-                        ColorPickerTarget("Maia #2 / Alt #2", state.palette.maia2Hex) { hex ->
-                            onUpdatePalette(state.palette.copy(maia2Hex = hex))
-                        },
-                        ColorPickerTarget("Maia #3 / Alt #3", state.palette.maia3Hex) { hex ->
-                            onUpdatePalette(state.palette.copy(maia3Hex = hex))
-                        },
-                        ColorPickerTarget("Threat Arrow", state.palette.threatHex) { hex ->
-                            onUpdatePalette(state.palette.copy(threatHex = hex))
+                        UniversalColorPickerTarget(
+                            title = "Maia #1 (Human)",
+                            currentHex = state.palette.maia1Hex,
+                            defaultHex = defaults.maia1Hex
+                        ) { hex, _ -> onUpdatePalette(state.palette.copy(maia1Hex = hex)) },
+                        UniversalColorPickerTarget(
+                            title = "Maia #2 / Alt #2",
+                            currentHex = state.palette.maia2Hex,
+                            defaultHex = defaults.maia2Hex
+                        ) { hex, _ -> onUpdatePalette(state.palette.copy(maia2Hex = hex)) },
+                        UniversalColorPickerTarget(
+                            title = "Maia #3 / Alt #3",
+                            currentHex = state.palette.maia3Hex,
+                            defaultHex = defaults.maia3Hex
+                        ) { hex, _ -> onUpdatePalette(state.palette.copy(maia3Hex = hex)) },
+                        UniversalColorPickerTarget(
+                            title = "Threat Arrow",
+                            currentHex = state.palette.threatHex,
+                            defaultHex = defaults.threatHex
+                        ) { hex, _ -> onUpdatePalette(state.palette.copy(threatHex = hex)) },
+                        UniversalColorPickerTarget(
+                            title = "Trap Arrow",
+                            currentHex = state.palette.trapHex,
+                            defaultHex = defaults.trapHex
+                        ) { hex, _ -> onUpdatePalette(state.palette.copy(trapHex = hex)) },
+                        UniversalColorPickerTarget(
+                            title = "Tactical Arrow",
+                            currentHex = state.palette.tacticalHex,
+                            defaultHex = defaults.tacticalHex
+                        ) { hex, _ -> onUpdatePalette(state.palette.copy(tacticalHex = hex)) },
+                        UniversalColorPickerTarget(
+                            title = "User Preview",
+                            currentHex = state.palette.userPreviewHex,
+                            defaultHex = defaults.userPreviewHex
+                        ) { hex, _ -> onUpdatePalette(state.palette.copy(userPreviewHex = hex)) },
+                        UniversalColorPickerTarget(
+                            title = "Premove Arrow",
+                            currentHex = state.palette.premoveHex,
+                            defaultHex = defaults.premoveHex,
+                            showOpacity = true,
+                            currentOpacity = state.palette.premoveOpacity,
+                            defaultOpacity = defaults.premoveOpacity
+                        ) { hex, opacity ->
+                            onUpdatePalette(state.palette.copy(premoveHex = hex, premoveOpacity = opacity))
                         }
                     )
                     categories.chunked(2).forEach { pair ->
@@ -1706,6 +2246,7 @@ private fun ProDisplayTab(
                                         .height(MvDimens.ControlHeight)
                                         .clip(RoundedCornerShape(MvDimens.ControlRadius))
                                         .background(MvColors.ElevatedSurface)
+                                        .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.7f), RoundedCornerShape(MvDimens.ControlRadius))
                                         .clickable { onPickArrowColor(item) }
                                         .padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1715,11 +2256,11 @@ private fun ProDisplayTab(
                                         modifier = Modifier
                                             .size(16.dp)
                                             .clip(CircleShape)
-                                            .background(ComposeColor(Color.parseColor(item.currentHex)))
-                                            .border(1.dp, ComposeColor.White.copy(alpha = 0.65f), CircleShape)
+                                            .background(parseHexColorSafe(item.currentHex))
+                                            .border(1.dp, MvColors.TextPrimary.copy(alpha = 0.55f), CircleShape)
                                     )
                                     Text(
-                                        text = item.title,
+                                        text = AppStrings.t(LocalAppBn.current, item.title),
                                         color = MvColors.TextPrimary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
@@ -1730,6 +2271,13 @@ private fun ProDisplayTab(
                             }
                         }
                     }
+                    ProButton(
+                        label = "Restore Default Colors",
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = Icons.Rounded.RestartAlt,
+                        accent = MvColors.TextSecondary,
+                        onClick = { onUpdatePalette(ArrowColorPalette()) }
+                    )
                 }
             }
         }
@@ -1777,6 +2325,15 @@ private fun ProDisplayTab(
             checked = state.adBlockEnabled,
             onToggle = onToggleAdBlock
         )
+        ProRowDivider()
+        ProSettingRow(
+            title = "Movable Book HUD Bar",
+            description = "Floating pill below board showing own vs opponent book moves",
+            icon = Icons.Rounded.AutoStories,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.showBookIndicatorBar,
+            onToggle = onToggleBookIndicatorBar
+        )
     }
 
     ProSectionCard(heading = "Maintenance") {
@@ -1791,6 +2348,13 @@ private fun ProDisplayTab(
             text = AppStrings.t(LocalAppBn.current, "Restores the floating dock to bottom-right if dragged off-screen."),
             color = MvColors.TextSecondary,
             fontSize = 11.sp
+        )
+        ProButton(
+            label = "Reset Book Bar Position",
+            modifier = Modifier.fillMaxWidth(),
+            icon = Icons.Rounded.AutoStories,
+            accent = MvColors.PrimaryCyan,
+            onClick = onResetBookBarOffset
         )
         ProButton(
             label = "Reset Display Settings",
@@ -1888,7 +2452,9 @@ private fun ProBotTab(
     onDeleteCustomBotPreset: (String) -> Unit,
     onResetBotSettings: () -> Unit,
     onTogglePref: ((OverlayPreferences) -> OverlayPreferences) -> Unit,
-    onSetTrapTendency: (Int) -> Unit
+    onSetTrapTendency: (Int) -> Unit,
+    onPickArrowColor: (UniversalColorPickerTarget) -> Unit,
+    onUpdatePalette: (ArrowColorPalette) -> Unit
 ) {
     val clockState by clockFlow.collectAsState()
     val botProgress by delayProgressFlow.collectAsState()
@@ -2081,24 +2647,59 @@ private fun ProBotTab(
     }
 
     // Premove card: Smart Auto (Maia prediction) and Manual (native site premove via touch drag).
-    ProSectionCard(heading = if (bn) "প্রিমুভ — কালো অ্যারো (Premove)" else "Premove — Black Arrow") {
+    ProSectionCard(heading = if (bn) "প্রিমুভ অ্যারো (Premove)" else "Premove Arrow") {
+        val premoveCol = parseHexColorSafe(state.palette.premoveHex, ComposeColor(0xFF1E293B))
+        val premoveOpacityPct = (state.palette.premoveOpacity * 100f).roundToInt().coerceIn(25, 100)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(MvDimens.ControlRadius))
+                .background(MvColors.ElevatedSurface)
+                .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.72f), RoundedCornerShape(MvDimens.ControlRadius))
+                .clickable {
+                    val def = ArrowColorPalette()
+                    onPickArrowColor(
+                        UniversalColorPickerTarget(
+                            title = "Premove Arrow",
+                            currentHex = state.palette.premoveHex,
+                            defaultHex = def.premoveHex,
+                            showOpacity = true,
+                            currentOpacity = state.palette.premoveOpacity,
+                            defaultOpacity = def.premoveOpacity
+                        ) { hex, opacity ->
+                            onUpdatePalette(state.palette.copy(premoveHex = hex, premoveOpacity = opacity))
+                        }
+                    )
+                }
+                .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(15.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(ComposeColor(0xFF000000))
-                    .border(1.5.dp, ComposeColor.White, RoundedCornerShape(3.dp))
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(premoveCol.copy(alpha = state.palette.premoveOpacity.coerceIn(0.25f, 1f)))
+                    .border(1.5.dp, MvColors.TextPrimary.copy(alpha = 0.65f), CircleShape)
             )
-            Text(
-                text = if (bn) "অ্যারো রঙ: কালো (Black)" else "Premove arrow color: Solid Black",
-                color = MvColors.TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (bn) "প্রিমুভ অ্যারো রঙ (${state.palette.premoveHex})" else "Premove Color (${state.palette.premoveHex})",
+                    color = MvColors.TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (bn) "স্বচ্ছতা: ${premoveOpacityPct}% · পরিবর্তন করতে ট্যাপ করুন" else "Opacity: ${premoveOpacityPct}% · Tap to customize",
+                    color = MvColors.TextSecondary,
+                    fontSize = 10.5.sp
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.Palette,
+                contentDescription = "Pick Premove Color",
+                tint = MvColors.PrimaryCyan,
+                modifier = Modifier.size(18.dp)
             )
         }
         ProSegmentedControl(
@@ -2440,7 +3041,7 @@ private fun ProTabBar(
             .fillMaxWidth()
             .height(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(ComposeColor(0xFF0C1326))
+            .background(LocalMvPalette.current.cardSurfaceBottom)
             .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.78f), RoundedCornerShape(14.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -2687,7 +3288,7 @@ private fun ProSwitch(
     onToggle: () -> Unit
 ) {
     val trackColor by animateColorAsState(
-        targetValue = if (checked) MvColors.PrimaryCyan else ComposeColor(0xFF1E2942),
+        targetValue = if (checked) MvColors.PrimaryCyan else LocalMvPalette.current.switchTrackOff,
         animationSpec = tween(170),
         label = "proSwitchTrack"
     )
@@ -2956,7 +3557,7 @@ private fun ProSegmentedControl(
             .fillMaxWidth()
             .height(38.dp)
             .clip(RoundedCornerShape(11.dp))
-            .background(ComposeColor(0xFF0A1020))
+            .background(LocalMvPalette.current.cardSurfaceBottom)
             .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.78f), RoundedCornerShape(11.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -3009,6 +3610,7 @@ private fun ProTogglePill(
     icon: ImageVector? = null,
     onClick: () -> Unit
 ) {
+    val pal = LocalMvPalette.current
     val shape = RoundedCornerShape(12.dp)
     val tint = if (active) MvColors.PrimaryCyan else MvColors.TextSecondary
     Box(
@@ -3022,7 +3624,7 @@ private fun ProTogglePill(
                     )
                 } else {
                     androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(ComposeColor(0xFF0E172B), ComposeColor(0xFF091020))
+                        listOf(pal.cardSurface, pal.cardSurfaceBottom)
                     )
                 }
             )
@@ -3078,63 +3680,6 @@ private fun ProNavCard(
             }
         )
     }
-}
-
-@Composable
-private fun ProColorPickerDialog(
-    title: String,
-    selectedHex: String,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MvColors.CardSurface,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.Palette, contentDescription = null, tint = MvColors.PrimaryCyan, modifier = Modifier.size(18.dp))
-                Text(title, color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(AppStrings.t(LocalAppBn.current, "Select an arrow color:"), color = MvColors.TextSecondary, fontSize = 12.sp)
-                val rows = PRESET_ARROW_SWATCHES.chunked(4)
-                rows.forEach { rowHexes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        rowHexes.forEach { hex ->
-                            val isSelected = selectedHex.equals(hex, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(ComposeColor(Color.parseColor(hex)))
-                                    .border(
-                                        width = if (isSelected) 2.5.dp else 1.dp,
-                                        color = if (isSelected) ComposeColor.White else MvColors.SubtleBorder,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { onSelect(hex) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isSelected) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = MvColors.Background, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(AppStrings.t(LocalAppBn.current, "Done"), color = MvColors.PrimaryCyan, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    )
 }
 
 @Composable

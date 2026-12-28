@@ -430,7 +430,42 @@ internal object AppStrings {
         "Soft" to "হালকা",
         "Normal" to "স্বাভাবিক",
         "Strong" to "জোরালো",
-        "RECENT" to "সাম্প্রতিক"
+        "RECENT" to "সাম্প্রতিক",
+
+        // Wave 1 Theme, Square Glow & Color Picker
+        "Theme Mode" to "থিম মোড",
+        "Dark" to "ডার্ক",
+        "Light" to "লাইট",
+        "System" to "সিস্টেম",
+        "Square Highlight Opacity" to "ঘরের হাইলাইট স্বচ্ছতা",
+        "Square Glow Style" to "ঘরের গ্লো স্টাইল",
+        "Subtle" to "হালকা",
+        "Neon" to "নিওন",
+        "Trap Arrow" to "ট্র্যাপ অ্যারো",
+        "Tactical Arrow" to "ট্যাকটিক্যাল অ্যারো",
+        "User Preview" to "ইউজার প্রিভিউ",
+        "Premove Arrow" to "প্রিমুভ অ্যারো",
+        "Restore Default Colors" to "ডিফল্ট রঙ ফিরিয়ে আনুন",
+        "Restore Default" to "ডিফল্ট",
+        "Apply" to "প্রয়োগ",
+        "Opacity" to "স্বচ্ছতা",
+        "HEX Color" to "HEX রঙ",
+        "Live Board Preview" to "লাইভ বোর্ড প্রিভিউ",
+        "Opening & Book Theory" to "ওপেনিং ও বুক থিওরি",
+        "In Book" to "বুক চাল",
+        "Out of Book" to "বুক শেষ",
+        "Match Telemetry" to "ম্যাচ টেলিমেট্রি",
+        "Quick Actions" to "দ্রুত অ্যাকশন",
+        "Movable Book HUD Bar" to "সরানো যায় এমন বুক বার",
+        "Reset Book Bar Position" to "বুক বার রিসেট",
+        "Hardware Telemetry" to "হার্ডওয়্যার টেলিমেট্রি",
+        "Thermal Sensor" to "থার্মাল সেন্সর",
+        "CPU Peak Clock" to "সিপিইউ ক্লক",
+        "RAM & App OOM" to "র‍্যাম ও OOM",
+        "Display Refresh" to "ডিসপ্লে রিফ্রেশ",
+        "Engine-Active Profile" to "ইঞ্জিন-সক্রিয় প্রোফাইল",
+        "Adaptive Max Refresh Rate" to "সর্বোচ্চ রিফ্রেশ রেট",
+        "Refresh" to "রিফ্রেশ"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */
