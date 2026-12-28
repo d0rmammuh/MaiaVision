@@ -113,55 +113,64 @@ internal object HumanRealismEngine {
         plyCount: Int,
         ownClockMs: Long,
         enabled: Boolean,
-        eloScaledBookDepth: Boolean = true
+        eloScaledBookDepth: Boolean = true,
+        accuracyBiasPct: Int = 0,
+        realismIntensityPct: Int = 100
     ): AccuracyGovernorProfile {
-        val band = targetAccuracyBandForElo(targetElo)
+        val rawBand = targetAccuracyBandForElo(targetElo)
+        val clampedBias = accuracyBiasPct.coerceIn(-12, 12)
+        val bandMin = (rawBand.first + clampedBias).coerceIn(50, 96)
+        val bandMax = (rawBand.last + clampedBias).coerceIn((bandMin + 4).coerceAtMost(99), 99)
+        val band = bandMin..bandMax
         val bookPlies = openingBookMaxPliesForElo(targetElo, eloScaledBookDepth)
+        val intensityNorm = (realismIntensityPct.coerceIn(50, 150) / 100f)
         if (!enabled) {
             return AccuracyGovernorProfile(
                 targetBand = band,
-                temperatureScale = 1.0f,
+                temperatureScale = (0.85f + (intensityNorm - 1f) * 0.35f).coerceIn(0.65f, 1.40f),
                 softInaccuracyDropAllowance = 0.0f,
                 openingBookMaxPlies = bookPlies,
-                statusLabel = "Governor Off"
+                statusLabel = "Governor Off (Raw Engine)"
             )
         }
 
         val eloFactor = ((2000 - targetElo.coerceIn(600, 2400)) / 1400f).coerceIn(0f, 1f)
-        var tempScale = 0.92f + eloFactor * 0.34f // 0.92 at 2000+, up to 1.26 at 600 ELO
+        var tempScale = (0.92f + eloFactor * 0.34f) * (0.68f + 0.32f * intensityNorm)
 
         // Complexity variance: easy positions stay sharp, sharp tactics allow more human spread
         if (complexityScore >= 55) {
-            tempScale += 0.14f
+            tempScale += 0.14f * intensityNorm
         } else if (complexityScore <= 22) {
             tempScale -= 0.08f
         }
 
         // Fatigue & time-trouble natural drift
-        if (plyCount >= 56) tempScale += 0.12f
+        if (plyCount >= 56) tempScale += 0.12f * intensityNorm
         if (ownClockMs in 1L..25_000L) tempScale += 0.16f
 
         val bandCenter = (band.first + band.last) / 2
         val statusLabel: String
-        var softDropAllowance = if (targetElo <= 1650) 0.05f + eloFactor * 0.07f else 0.0f
+        var softDropAllowance = if (targetElo <= 1650 || clampedBias < 0 || realismIntensityPct >= 115) {
+            ((0.05f + eloFactor * 0.07f) * intensityNorm).coerceIn(0f, 0.14f)
+        } else 0.0f
 
         if (ownReviewedMoves >= 4) {
             val delta = liveAccuracyPct - bandCenter
             when {
                 liveAccuracyPct > band.last + 2 || delta >= 5 -> {
                     // Playing too strong/robotic for target ELO -> ease softmax and permit minor human inaccuracies
-                    tempScale += 0.28f
-                    softDropAllowance = (softDropAllowance + 0.045f).coerceAtMost(0.14f)
-                    statusLabel = "High (${liveAccuracyPct}% vs ${band.first}-${band.last}%) · Easing"
+                    tempScale += 0.28f * intensityNorm
+                    softDropAllowance = (softDropAllowance + 0.045f * intensityNorm).coerceAtMost(0.16f)
+                    statusLabel = "Above Target (${liveAccuracyPct}% vs ${band.first}-${band.last}%) · Easing"
                 }
                 liveAccuracyPct < band.first - 2 || delta <= -6 -> {
                     // Playing sloppy -> tighten temperature & block positional drops temporarily
                     tempScale -= 0.22f
                     softDropAllowance = 0.0f
-                    statusLabel = "Low (${liveAccuracyPct}% vs ${band.first}-${band.last}%) · Tightening"
+                    statusLabel = "Below Target (${liveAccuracyPct}% vs ${band.first}-${band.last}%) · Tightening"
                 }
                 else -> {
-                    statusLabel = "On Target (${liveAccuracyPct}% · ${band.first}-${band.last}%)"
+                    statusLabel = "On Target (${liveAccuracyPct}% in ${band.first}-${band.last}%)"
                 }
             }
         } else {
@@ -170,8 +179,8 @@ internal object HumanRealismEngine {
 
         return AccuracyGovernorProfile(
             targetBand = band,
-            temperatureScale = tempScale.coerceIn(0.65f, 1.85f),
-            softInaccuracyDropAllowance = softDropAllowance.coerceIn(0f, 0.14f),
+            temperatureScale = tempScale.coerceIn(0.55f, 2.00f),
+            softInaccuracyDropAllowance = softDropAllowance.coerceIn(0f, 0.16f),
             openingBookMaxPlies = bookPlies,
             statusLabel = statusLabel
         )
@@ -196,7 +205,10 @@ internal object HumanRealismEngine {
         complexityScore: Int,
         lastTimingFormula: String,
         lastTouchTransport: String,
-        governorProfile: AccuracyGovernorProfile
+        governorProfile: AccuracyGovernorProfile,
+        accuracyBiasPct: Int = 0,
+        realismIntensityPct: Int = 100,
+        governorEnabled: Boolean = true
     ): HumanRealismSnapshot {
         val band = governorProfile.targetBand
         val top1Pct = if (botMovesPlayed > 0) ((top1Matches * 100f) / botMovesPlayed).roundToInt().coerceIn(0, 100) else 0
@@ -210,8 +222,14 @@ internal object HumanRealismEngine {
             else -> "Natural (${stdDevMs}ms σ) ✓"
         }
 
-        // Composite 0..100 Human Realism Score combining Accuracy fit, Move Variance, and Timing Cadence
+        // Composite 0..100 Human Realism Score combining Accuracy fit, Move Variance, Timing Cadence & Intensity
         var score = 78
+        if (!governorEnabled) score -= 8
+        score += when {
+            realismIntensityPct >= 120 -> 5
+            realismIntensityPct <= 70 -> -7
+            else -> 0
+        }
         if (ownReviewedMoves >= 4) {
             val mid = (band.first + band.last) / 2
             val diff = abs(liveOwnAccuracyPct - mid)
@@ -237,6 +255,9 @@ internal object HumanRealismEngine {
         }
 
         return HumanRealismSnapshot(
+            targetElo = targetElo,
+            accuracyBiasPct = accuracyBiasPct.coerceIn(-12, 12),
+            realismIntensityPct = realismIntensityPct.coerceIn(50, 150),
             targetBandLabel = "${band.first}-${band.last}%",
             liveAccuracyPct = liveOwnAccuracyPct,
             ownMovesCount = ownReviewedMoves,
@@ -275,16 +296,21 @@ internal object HumanRealismEngine {
             key = "maia",
             name = "Maia ONNX",
             status = if (diagnostics.isLoaded) "ON · ${diagnostics.lastInferenceMs}ms" else "OFF",
-            detail = if (diagnostics.isLoaded) "${diagnostics.fileName.ifBlank { "Loaded" }} · Top ${diagnostics.lastTopMove.ifBlank { "-" }}" else "Load ONNX model",
-            state = if (diagnostics.isLoaded) SystemModuleState.ACTIVE else SystemModuleState.WARN
+            detail = if (diagnostics.isLoaded) {
+                val top = diagnostics.lastTopMove.ifBlank { "ready" }
+                "${diagnostics.fileName.ifBlank { "Model" }} · $top"
+            } else "Tap to load ONNX",
+            state = if (diagnostics.isLoaded) SystemModuleState.ACTIVE else SystemModuleState.WARN,
+            isEnabled = diagnostics.isLoaded,
+            actionHint = "Tap: Switch slot"
         )
 
         // 2. 2-Ply Lookahead
         val lookaheadDetail = when {
-            !prefs.maiaHumanLookahead -> "Disabled in Engine"
+            !prefs.maiaHumanLookahead -> "Disabled (raw 1-ply)"
             isTimeScramble -> "Auto-skipped (<20s)"
-            lastAnalysis.maiaLookaheadScores.isNotEmpty() -> "${lastAnalysis.maiaLookaheadScores.size} cands (${prefs.maiaLookaheadPolicyPct}% Pol)"
-            else -> "Standby"
+            lastAnalysis.maiaLookaheadScores.isNotEmpty() -> "${lastAnalysis.maiaLookaheadScores.size} cands · ${prefs.maiaLookaheadPolicyPct}% Pol"
+            else -> "Standby (${prefs.maiaLookaheadPolicyPct}% Pol)"
         }
         items += SystemHealthItem(
             key = "lookahead",
@@ -292,7 +318,7 @@ internal object HumanRealismEngine {
             status = when {
                 !prefs.maiaHumanLookahead -> "OFF"
                 isTimeScramble -> "SKIP"
-                lastAnalysis.maiaLookaheadScores.isNotEmpty() -> "ACTIVE"
+                lastAnalysis.maiaLookaheadScores.isNotEmpty() -> "ON"
                 else -> "READY"
             },
             detail = lookaheadDetail,
@@ -301,75 +327,103 @@ internal object HumanRealismEngine {
                 isTimeScramble -> SystemModuleState.WARN
                 lastAnalysis.maiaLookaheadScores.isNotEmpty() -> SystemModuleState.ACTIVE
                 else -> SystemModuleState.READY
-            }
+            },
+            isEnabled = prefs.maiaHumanLookahead,
+            actionHint = "Tap: ON/OFF"
         )
 
         // 3. Accuracy Governor
         items += SystemHealthItem(
             key = "governor",
             name = "Accuracy Gov",
-            status = if (prefs.humanAccuracyGovernor) "ACTIVE" else "OFF",
+            status = if (prefs.humanAccuracyGovernor) "ON" else "OFF",
             detail = if (prefs.humanAccuracyGovernor) {
                 "Target ${realism.targetBandLabel} · T ${String.format("%.2fx", governor.temperatureScale)}"
-            } else "Raw ELO policy",
-            state = if (prefs.humanAccuracyGovernor) SystemModuleState.ACTIVE else SystemModuleState.IDLE
+            } else "Raw ELO policy (unthrottled)",
+            state = if (prefs.humanAccuracyGovernor) SystemModuleState.ACTIVE else SystemModuleState.IDLE,
+            isEnabled = prefs.humanAccuracyGovernor,
+            actionHint = "Tap: ON/OFF"
         )
 
         // 4. Opening Book & Variety
         items += SystemHealthItem(
             key = "book",
-            name = "Book & Variety",
-            status = if (prefs.botOpeningBookEnabled) "MAX ${governor.openingBookMaxPlies}p" else "OFF",
-            detail = lastBookName?.take(22) ?: if (prefs.botOpeningVariety) "Anti-repeat active" else "Standard lines",
-            state = if (prefs.botOpeningBookEnabled || prefs.botOpeningVariety) SystemModuleState.ACTIVE else SystemModuleState.IDLE
+            name = "Opening Book",
+            status = if (prefs.botOpeningBookEnabled) "ON · ${governor.openingBookMaxPlies}p" else "OFF",
+            detail = lastBookName?.take(28) ?: if (prefs.botOpeningVariety) "Variety anti-repeat ON" else "Variety OFF",
+            state = if (prefs.botOpeningBookEnabled) SystemModuleState.ACTIVE else SystemModuleState.IDLE,
+            isEnabled = prefs.botOpeningBookEnabled,
+            actionHint = "Tap: ON/OFF"
         )
 
         // 5. Complexity Timing
         items += SystemHealthItem(
             key = "timing",
             name = "Human Timing",
-            status = if (prefs.botHumanTimeManagement) "Cmp ${realism.complexityScore}" else "FIXED",
+            status = if (prefs.botHumanTimeManagement) "ON · Cmp ${realism.complexityScore}" else "FIXED",
             detail = realism.cadenceStatus,
             state = when {
                 !prefs.botHumanTimeManagement -> SystemModuleState.IDLE
                 realism.cadenceStatus.contains("⚠") -> SystemModuleState.WARN
                 else -> SystemModuleState.ACTIVE
-            }
+            },
+            isEnabled = prefs.botHumanTimeManagement,
+            actionHint = "Tap: Smart/Fixed"
         )
 
         // 6. Touch Humanizer
         items += SystemHealthItem(
             key = "touch",
             name = "Touch Physics",
-            status = if (prefs.humanTouchPhysics) "CURVED" else "DIRECT",
+            status = if (prefs.humanTouchPhysics) "ON · CURVED" else "DIRECT",
             detail = realism.lastTouchTransport,
-            state = if (prefs.humanTouchPhysics) SystemModuleState.ACTIVE else SystemModuleState.READY
+            state = if (prefs.humanTouchPhysics) SystemModuleState.ACTIVE else SystemModuleState.IDLE,
+            isEnabled = prefs.humanTouchPhysics,
+            actionHint = "Tap: Curved/Direct"
         )
 
         // 7. Tactical & Blunder Shield
+        val radarOn = prefs.showThreatArrow || prefs.showHangingPieces
         items += SystemHealthItem(
             key = "tactics",
             name = "Tactical Radar",
-            status = if (threatsCount > 0 || trapActive) "ALERT" else "CLEAR",
-            detail = "Threats: $threatsCount · Blunders: ${lastAnalysis.blunderMoves.size}",
-            state = if (threatsCount > 0 || trapActive) SystemModuleState.WARN else SystemModuleState.ACTIVE
+            status = when {
+                !radarOn -> "OFF"
+                threatsCount > 0 || trapActive -> "ALERT"
+                else -> "ON"
+            },
+            detail = if (radarOn) "Threats: $threatsCount · Blunders: ${lastAnalysis.blunderMoves.size}" else "Threat alerts muted",
+            state = when {
+                !radarOn -> SystemModuleState.IDLE
+                threatsCount > 0 || trapActive -> SystemModuleState.WARN
+                else -> SystemModuleState.ACTIVE
+            },
+            isEnabled = radarOn,
+            actionHint = "Tap: ON/OFF"
         )
 
         // 8. Smart Premove
+        val premoveOn = prefs.premoveMode != PremoveMode.OFF
         items += SystemHealthItem(
             key = "premove",
             name = "Smart Premove",
             status = when {
                 premoveArmed -> "ARMED"
-                prefs.premoveMode != PremoveMode.OFF -> prefs.premoveMode.name
+                premoveOn -> prefs.premoveMode.name
                 else -> "OFF"
             },
-            detail = if (botEnabled) "Mode: ${prefs.premoveMode.label}" else "Bot inactive",
+            detail = when {
+                !premoveOn -> "Premove disabled"
+                botEnabled -> "Mode: ${prefs.premoveMode.label}"
+                else -> "${prefs.premoveMode.label} (Bot OFF)"
+            },
             state = when {
                 premoveArmed -> SystemModuleState.ACTIVE
-                prefs.premoveMode != PremoveMode.OFF -> SystemModuleState.READY
+                premoveOn -> SystemModuleState.READY
                 else -> SystemModuleState.IDLE
-            }
+            },
+            isEnabled = premoveOn,
+            actionHint = "Tap: Cycle mode"
         )
 
         return items
@@ -400,9 +454,11 @@ internal object HumanRealismEngine {
             plyCount = 12,
             ownClockMs = 60_000L,
             enabled = prefs.humanAccuracyGovernor,
-            eloScaledBookDepth = prefs.eloScaledBookDepth
+            eloScaledBookDepth = prefs.eloScaledBookDepth,
+            accuracyBiasPct = prefs.humanAccuracyBiasPct,
+            realismIntensityPct = prefs.humanRealismIntensityPct
         )
-        checks += "Governor" to (gov.temperatureScale in 0.65f..1.85f)
+        checks += "Governor" to (gov.temperatureScale in 0.55f..2.00f)
         val legal = MoveGenerator.generateLegalMoves(testBoard)
         val sampleMove = legal.firstOrNull()
         val timingOk = sampleMove != null && BotHumanTiming.compute(
@@ -416,7 +472,8 @@ internal object HumanRealismEngine {
             analysis = lastAnalysis,
             legalMoveCount = legal.size,
             opponentLastTo = null,
-            complexityScore = 42
+            complexityScore = 42,
+            realismIntensityPct = prefs.humanRealismIntensityPct
         ).delayMs > 0L
         checks += "Timing" to timingOk
 

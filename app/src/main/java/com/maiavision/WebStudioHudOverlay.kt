@@ -177,7 +177,12 @@ internal fun WebStudioHudOverlay(
     onShowBestDefense: () -> Unit = {},
     onToggleHumanTouchPhysics: () -> Unit = {},
     onToggleHumanAccuracyGovernor: () -> Unit = {},
-    onToggleEloScaledBookDepth: () -> Unit = {}
+    onToggleEloScaledBookDepth: () -> Unit = {},
+    onToggleSystemHealthModule: (String) -> Unit = {},
+    onAdjustMaiaElo1: (Int) -> Unit = {},
+    onSetHumanAccuracyBias: (Int) -> Unit = {},
+    onSetHumanRealismIntensity: (Int) -> Unit = {},
+    onApplyRealismPreset: (String) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -604,7 +609,12 @@ internal fun WebStudioHudOverlay(
                         onShowBestDefense = onShowBestDefense,
                         onToggleHumanTouchPhysics = onToggleHumanTouchPhysics,
                         onToggleHumanAccuracyGovernor = onToggleHumanAccuracyGovernor,
-                        onToggleEloScaledBookDepth = onToggleEloScaledBookDepth
+                        onToggleEloScaledBookDepth = onToggleEloScaledBookDepth,
+                        onToggleSystemHealthModule = onToggleSystemHealthModule,
+                        onAdjustMaiaElo1 = onAdjustMaiaElo1,
+                        onSetHumanAccuracyBias = onSetHumanAccuracyBias,
+                        onSetHumanRealismIntensity = onSetHumanRealismIntensity,
+                        onApplyRealismPreset = onApplyRealismPreset
                     )
                 }
 

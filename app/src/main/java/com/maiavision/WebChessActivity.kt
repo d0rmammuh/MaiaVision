@@ -745,14 +745,17 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onToggleBotOpeningBook = {
                             updateBotPrefs { it.copy(botOpeningBookEnabled = !it.botOpeningBookEnabled) }
+                            updateHudFromAnalysis(lastAnalysis)
                             restartBotTurnWithCurrentSettings(reanalyze = false)
                         },
                         onToggleBotOpeningVariety = {
                             updateBotPrefs { it.copy(botOpeningVariety = !it.botOpeningVariety) }
+                            updateHudFromAnalysis(lastAnalysis)
                             restartBotTurnWithCurrentSettings(reanalyze = false)
                         },
                         onToggleBotHumanTimeManagement = {
                             updateBotPrefs { it.copy(botHumanTimeManagement = !it.botHumanTimeManagement) }
+                            updateHudFromAnalysis(lastAnalysis)
                             restartBotTurnWithCurrentSettings(reanalyze = false)
                         },
                         onApplyBotPreset = { presetId -> applyBotPreset(presetId) },
@@ -789,15 +792,31 @@ class WebChessActivity : ComponentActivity() {
                         onShowBestDefense = { flashBestDefenseMove() },
                         onToggleHumanTouchPhysics = {
                             updateBotPrefs { it.copy(humanTouchPhysics = !it.humanTouchPhysics) }
+                            updateHudFromAnalysis(lastAnalysis)
                         },
                         onToggleHumanAccuracyGovernor = {
                             updateBotPrefs { it.copy(humanAccuracyGovernor = !it.humanAccuracyGovernor) }
+                            updateHudFromAnalysis(lastAnalysis)
                             restartBotTurnWithCurrentSettings(reanalyze = true)
                         },
                         onToggleEloScaledBookDepth = {
                             updateBotPrefs { it.copy(eloScaledBookDepth = !it.eloScaledBookDepth) }
+                            updateHudFromAnalysis(lastAnalysis)
                             restartBotTurnWithCurrentSettings(reanalyze = false)
-                        }
+                        },
+                        onToggleSystemHealthModule = { key -> toggleSystemHealthModule(key) },
+                        onAdjustMaiaElo1 = { delta -> adjustMaiaElo1By(delta) },
+                        onSetHumanAccuracyBias = { bias ->
+                            updateBotPrefs { it.copy(humanAccuracyBiasPct = bias.coerceIn(-12, 12)) }
+                            updateHudFromAnalysis(lastAnalysis)
+                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                        },
+                        onSetHumanRealismIntensity = { intensity ->
+                            updateBotPrefs { it.copy(humanRealismIntensityPct = intensity.coerceIn(50, 150)) }
+                            updateHudFromAnalysis(lastAnalysis)
+                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                        },
+                        onApplyRealismPreset = { mode -> applyQuickRealismMode(mode) }
                     )
                 }
             }
@@ -1227,7 +1246,9 @@ class WebChessActivity : ComponentActivity() {
             plyCount = summary.moveCount,
             ownClockMs = myClockMs,
             enabled = currentPrefs.humanAccuracyGovernor,
-            eloScaledBookDepth = currentPrefs.eloScaledBookDepth
+            eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
+            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct
         )
         val realismSnap = HumanRealismEngine.buildTelemetrySnapshot(
             targetElo = currentPrefs.maiaElo1,
@@ -1241,7 +1262,10 @@ class WebChessActivity : ComponentActivity() {
             complexityScore = compScore,
             lastTimingFormula = lastTimingFormulaNote,
             lastTouchTransport = lastTouchTransportNote,
-            governorProfile = govProfile
+            governorProfile = govProfile,
+            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+            governorEnabled = currentPrefs.humanAccuracyGovernor
         )
         val healthList = HumanRealismEngine.buildLiveSystemHealth(
             prefs = currentPrefs,
@@ -1740,6 +1764,139 @@ class WebChessActivity : ComponentActivity() {
         Toast.makeText(this, summary, Toast.LENGTH_SHORT).show()
     }
 
+    private fun toggleSystemHealthModule(key: String) {
+        when (key) {
+            "maia" -> {
+                cycleNextInstalledSlot()
+            }
+            "lookahead" -> {
+                val next = !currentPrefs.maiaHumanLookahead
+                currentPrefs = currentPrefs.copy(maiaHumanLookahead = next)
+                hudState = hudState.copy(prefs = currentPrefs)
+                persistVisibilityAndRedraw()
+                updateHudFromAnalysis(lastAnalysis)
+                restartBotTurnWithCurrentSettings(reanalyze = true)
+                Toast.makeText(this, botUiText("2-Ply Lookahead: ${if (next) "ON" else "OFF"}", "2-Ply লুকঅ্যাহেড: ${if (next) "চালু" else "বন্ধ"}"), Toast.LENGTH_SHORT).show()
+            }
+            "governor" -> {
+                val next = !currentPrefs.humanAccuracyGovernor
+                updateBotPrefs { it.copy(humanAccuracyGovernor = next) }
+                updateHudFromAnalysis(lastAnalysis)
+                restartBotTurnWithCurrentSettings(reanalyze = true)
+                Toast.makeText(this, botUiText("Accuracy Governor: ${if (next) "ON" else "OFF"}", "অ্যাকুরেসি গভর্নর: ${if (next) "চালু" else "বন্ধ"}"), Toast.LENGTH_SHORT).show()
+            }
+            "book" -> {
+                val next = !currentPrefs.botOpeningBookEnabled
+                updateBotPrefs { it.copy(botOpeningBookEnabled = next) }
+                updateHudFromAnalysis(lastAnalysis)
+                restartBotTurnWithCurrentSettings(reanalyze = false)
+                Toast.makeText(this, botUiText("Opening Book: ${if (next) "ON" else "OFF"}", "ওপেনিং বুক: ${if (next) "চালু" else "বন্ধ"}"), Toast.LENGTH_SHORT).show()
+            }
+            "timing" -> {
+                val next = !currentPrefs.botHumanTimeManagement
+                updateBotPrefs { it.copy(botHumanTimeManagement = next) }
+                updateHudFromAnalysis(lastAnalysis)
+                restartBotTurnWithCurrentSettings(reanalyze = false)
+                Toast.makeText(this, botUiText("Human Timing: ${if (next) "SMART" else "FIXED"}", "হিউম্যান টাইমিং: ${if (next) "স্মার্ট" else "ফিক্সড"}"), Toast.LENGTH_SHORT).show()
+            }
+            "touch" -> {
+                val next = !currentPrefs.humanTouchPhysics
+                updateBotPrefs { it.copy(humanTouchPhysics = next) }
+                updateHudFromAnalysis(lastAnalysis)
+                Toast.makeText(this, botUiText("Touch Physics: ${if (next) "CURVED" else "DIRECT"}", "টাচ ফিজিক্স: ${if (next) "কার্ভড" else "ডাইরেক্ট"}"), Toast.LENGTH_SHORT).show()
+            }
+            "tactics" -> {
+                val currentlyOn = currentPrefs.showThreatArrow || currentPrefs.showHangingPieces
+                val next = !currentlyOn
+                currentPrefs = currentPrefs.copy(showThreatArrow = next, showHangingPieces = next)
+                hudState = hudState.copy(prefs = currentPrefs)
+                persistVisibilityAndRedraw()
+                updateHudFromAnalysis(lastAnalysis)
+                Toast.makeText(this, botUiText("Tactical Radar: ${if (next) "ON" else "OFF"}", "ট্যাকটিকাল রাডার: ${if (next) "চালু" else "বন্ধ"}"), Toast.LENGTH_SHORT).show()
+            }
+            "premove" -> {
+                val before = currentPrefs
+                val nextMode = when (before.premoveMode) {
+                    PremoveMode.OFF -> PremoveMode.SMART
+                    PremoveMode.SMART -> PremoveMode.MANUAL
+                    PremoveMode.MANUAL -> PremoveMode.OFF
+                }
+                val updated = before.copy(premoveMode = nextMode)
+                currentPrefs = updated
+                hudState = hudState.copy(prefs = updated)
+                lifecycleScope.launch {
+                    prefsRepo.setPremoveConfig(
+                        updated.premoveMode,
+                        updated.premoveMaxPredictions,
+                        updated.premoveMinConfidencePct,
+                        updated.premoveResponseDelayMs
+                    )
+                }
+                onPremovePreferencesChanged(before, updated)
+                updateHudFromAnalysis(lastAnalysis)
+                Toast.makeText(this, botUiText("Premove Mode: ${nextMode.label}", "প্রিমুভ মোড: ${nextMode.label}"), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun adjustMaiaElo1By(delta: Int) {
+        val nextElo = (currentPrefs.maiaElo1 + delta).coerceIn(600, 2600)
+        if (nextElo == currentPrefs.maiaElo1) return
+        currentPrefs = currentPrefs.copy(maiaElo1 = nextElo)
+        hudState = hudState.copy(prefs = currentPrefs)
+        updateHudFromAnalysis(lastAnalysis)
+        saveElosAndReanalyze()
+        restartBotTurnWithCurrentSettings(reanalyze = false)
+    }
+
+    private fun applyQuickRealismMode(mode: String) {
+        val updated = when (mode) {
+            "ultra_human" -> currentPrefs.copy(
+                botEngineStyle = BotEngineStyle.MAIA_HUMAN,
+                humanAccuracyGovernor = true,
+                botHumanTimeManagement = true,
+                botHumanVariation = true,
+                humanTouchPhysics = true,
+                eloScaledBookDepth = true,
+                botOpeningVariety = true,
+                humanRealismIntensityPct = 135,
+                humanAccuracyBiasPct = -4
+            )
+            "sharp" -> currentPrefs.copy(
+                botEngineStyle = BotEngineStyle.MAIA_VALUE,
+                humanAccuracyGovernor = true,
+                botHumanTimeManagement = true,
+                botHumanVariation = true,
+                humanTouchPhysics = true,
+                eloScaledBookDepth = true,
+                humanRealismIntensityPct = 70,
+                humanAccuracyBiasPct = 6
+            )
+            else -> currentPrefs.copy(
+                botEngineStyle = BotEngineStyle.MAIA_BALANCED,
+                humanAccuracyGovernor = true,
+                botHumanTimeManagement = true,
+                botHumanVariation = true,
+                humanTouchPhysics = true,
+                eloScaledBookDepth = true,
+                botOpeningVariety = true,
+                humanRealismIntensityPct = 100,
+                humanAccuracyBiasPct = 0
+            )
+        }
+        currentPrefs = updated
+        hudState = hudState.copy(prefs = updated, activeBotPresetId = "")
+        persistBotPrefs()
+        updateHudFromAnalysis(lastAnalysis)
+        restartBotTurnWithCurrentSettings(reanalyze = true)
+        val label = when (mode) {
+            "ultra_human" -> botUiText("Ultra Human mode active", "আল্ট্রা হিউম্যান মোড চালু")
+            "sharp" -> botUiText("Sharp Precision mode active", "শার্প প্রিসিশন মোড চালু")
+            else -> botUiText("Balanced Human mode active", "ব্যালেন্সড হিউম্যান মোড চালু")
+        }
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
+    }
+
     private fun jumpToMoveOnWebSite(plyIndex: Int) {
         if (hudState.botEnabled) pauseBot(botUiText("Paused: Browsing move history", "মুভ হিস্ট্রি দেখা হচ্ছে — বট বিরতি"))
         val js = ChessSiteDomBridge.buildJumpToPlyJs(plyIndex)
@@ -2236,7 +2393,9 @@ class WebChessActivity : ComponentActivity() {
                 plyCount = gameReview.getUciMoves().size,
                 ownClockMs = myClockMs,
                 enabled = currentPrefs.humanAccuracyGovernor,
-                eloScaledBookDepth = currentPrefs.eloScaledBookDepth
+                eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
+                accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
+                realismIntensityPct = currentPrefs.humanRealismIntensityPct
             )
             val decision = BotMoveSelector.selectMoveDetailed(
                 board = current,
@@ -2359,7 +2518,9 @@ class WebChessActivity : ComponentActivity() {
             plyCount = sessionUcis.size,
             ownClockMs = myClockMs,
             enabled = currentPrefs.humanAccuracyGovernor,
-            eloScaledBookDepth = currentPrefs.eloScaledBookDepth
+            eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
+            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct
         )
 
         // Preloaded ECO Opening Book fast path with ELO-scaled depth.
@@ -2393,7 +2554,8 @@ class WebChessActivity : ComponentActivity() {
                 sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs,
                 plyCount = sessionUcis.size,
                 tiltMomentum = tiltMomentum,
-                complexityScore = compScore
+                complexityScore = compScore,
+                realismIntensityPct = currentPrefs.humanRealismIntensityPct
             )
             val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
             startBotMoveJob(
@@ -2477,7 +2639,8 @@ class WebChessActivity : ComponentActivity() {
             justFacedSurprise = justSurprised,
             plyCount = sessionUcis.size,
             tiltMomentum = tiltMomentum,
-            complexityScore = compScore
+            complexityScore = compScore,
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct
         )
         val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
         startBotMoveJob(
@@ -3379,6 +3542,8 @@ class WebChessActivity : ComponentActivity() {
             humanTouchPhysics = d.humanTouchPhysics,
             humanAccuracyGovernor = d.humanAccuracyGovernor,
             eloScaledBookDepth = d.eloScaledBookDepth,
+            humanAccuracyBiasPct = d.humanAccuracyBiasPct,
+            humanRealismIntensityPct = d.humanRealismIntensityPct,
             speedPreset = SpeedPreset.AUTO
         )
         currentPrefs = reset

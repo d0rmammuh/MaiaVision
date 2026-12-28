@@ -147,10 +147,15 @@ internal data class SystemHealthItem(
     val name: String,
     val status: String,
     val detail: String,
-    val state: SystemModuleState = SystemModuleState.READY
+    val state: SystemModuleState = SystemModuleState.READY,
+    val isEnabled: Boolean = true,
+    val actionHint: String = "Tap to toggle"
 )
 
 internal data class HumanRealismSnapshot(
+    val targetElo: Int = 1500,
+    val accuracyBiasPct: Int = 0,
+    val realismIntensityPct: Int = 100,
     val targetBandLabel: String = "77-84%",
     val liveAccuracyPct: Int = 0,
     val ownMovesCount: Int = 0,

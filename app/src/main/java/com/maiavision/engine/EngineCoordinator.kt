@@ -641,7 +641,9 @@ class EngineCoordinator(
                 plyCount = history.size + 1,
                 ownClockMs = ownClockMs,
                 enabled = prefs.humanAccuracyGovernor,
-                eloScaledBookDepth = prefs.eloScaledBookDepth
+                eloScaledBookDepth = prefs.eloScaledBookDepth,
+                accuracyBiasPct = prefs.humanAccuracyBiasPct,
+                realismIntensityPct = prefs.humanRealismIntensityPct
             )
             val response = BotMoveSelector.selectMove(
                 board = afterOpp,

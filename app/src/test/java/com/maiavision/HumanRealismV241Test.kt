@@ -243,4 +243,66 @@ class HumanRealismV241Test {
         }
         assertTrue("Expected fast base average (${fastDurations.average()}) < slow base average (${slowDurations.average()})", fastDurations.average() < slowDurations.average())
     }
+
+    @Test
+    fun accuracyBiasAndRealismIntensity_shiftTargetBandAndScaleTemperature() {
+        val soft = HumanRealismEngine.calibrateAccuracyGovernor(
+            targetElo = 1500,
+            liveAccuracyPct = 82,
+            ownReviewedMoves = 6,
+            complexityScore = 45,
+            plyCount = 20,
+            ownClockMs = 60_000L,
+            enabled = true,
+            accuracyBiasPct = -8,
+            realismIntensityPct = 140
+        )
+        val sharp = HumanRealismEngine.calibrateAccuracyGovernor(
+            targetElo = 1500,
+            liveAccuracyPct = 82,
+            ownReviewedMoves = 6,
+            complexityScore = 45,
+            plyCount = 20,
+            ownClockMs = 60_000L,
+            enabled = true,
+            accuracyBiasPct = 8,
+            realismIntensityPct = 60
+        )
+        assertTrue("Negative accuracy bias should lower target band", soft.targetBand.first < sharp.targetBand.first)
+        assertTrue("Higher realism intensity should increase softmax temperature", soft.temperatureScale > sharp.temperatureScale)
+    }
+
+    @Test
+    fun buildLiveSystemHealth_exposesEnabledStateForAllEightModules() {
+        val board = ChessBoard.startingPosition()
+        val offPrefs = OverlayPreferences(
+            maiaHumanLookahead = false,
+            humanAccuracyGovernor = false,
+            botOpeningBookEnabled = false,
+            botHumanTimeManagement = false,
+            humanTouchPhysics = false,
+            showThreatArrow = false,
+            showHangingPieces = false
+        )
+        val gov = HumanRealismEngine.calibrateAccuracyGovernor(1500, 80, 0, 25, 0, 60_000L, enabled = false)
+        val snap = HumanRealismEngine.buildTelemetrySnapshot(
+            1500, 80, 0, 0, 0, emptyList(), emptyList(), emptyList(), 25, "", "", gov, governorEnabled = false
+        )
+        val items = HumanRealismEngine.buildLiveSystemHealth(
+            prefs = offPrefs,
+            diagnostics = MaiaDiagnosticsSnapshot(isLoaded = false),
+            lastAnalysis = AnalysisResult(),
+            board = board,
+            governor = gov,
+            realism = snap,
+            botEnabled = false,
+            isTimeScramble = false,
+            threatsCount = 0,
+            trapActive = false,
+            premoveArmed = false,
+            lastBookName = null
+        )
+        assertEquals(8, items.size)
+        assertTrue("All 8 modules should report isEnabled=false when turned off", items.all { !it.isEnabled && it.actionHint.isNotBlank() })
+    }
 }

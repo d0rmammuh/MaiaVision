@@ -142,6 +142,8 @@ data class OverlayPreferences(
     val humanTouchPhysics: Boolean = true,
     val humanAccuracyGovernor: Boolean = true,
     val eloScaledBookDepth: Boolean = true,
+    val humanAccuracyBiasPct: Int = 0,
+    val humanRealismIntensityPct: Int = 100,
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
@@ -213,6 +215,8 @@ class PreferencesRepository(private val context: Context) {
         val HUMAN_TOUCH_PHYSICS = booleanPreferencesKey("human_touch_physics")
         val HUMAN_ACCURACY_GOVERNOR = booleanPreferencesKey("human_accuracy_governor")
         val ELO_SCALED_BOOK_DEPTH = booleanPreferencesKey("elo_scaled_book_depth")
+        val HUMAN_ACCURACY_BIAS_PCT = intPreferencesKey("human_accuracy_bias_pct")
+        val HUMAN_REALISM_INTENSITY_PCT = intPreferencesKey("human_realism_intensity_pct")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data.map { prefs ->
@@ -277,7 +281,9 @@ class PreferencesRepository(private val context: Context) {
             floatingPanelMode = prefs[Keys.FLOATING_PANEL_MODE] ?: "EXPANDED",
             humanTouchPhysics = prefs[Keys.HUMAN_TOUCH_PHYSICS] ?: true,
             humanAccuracyGovernor = prefs[Keys.HUMAN_ACCURACY_GOVERNOR] ?: true,
-            eloScaledBookDepth = prefs[Keys.ELO_SCALED_BOOK_DEPTH] ?: true
+            eloScaledBookDepth = prefs[Keys.ELO_SCALED_BOOK_DEPTH] ?: true,
+            humanAccuracyBiasPct = (prefs[Keys.HUMAN_ACCURACY_BIAS_PCT] ?: 0).coerceIn(-12, 12),
+            humanRealismIntensityPct = (prefs[Keys.HUMAN_REALISM_INTENSITY_PCT] ?: 100).coerceIn(50, 150)
         )
     }
 
@@ -400,7 +406,9 @@ class PreferencesRepository(private val context: Context) {
         botHumanTimeManagement: Boolean? = null,
         humanTouchPhysics: Boolean? = null,
         humanAccuracyGovernor: Boolean? = null,
-        eloScaledBookDepth: Boolean? = null
+        eloScaledBookDepth: Boolean? = null,
+        humanAccuracyBiasPct: Int? = null,
+        humanRealismIntensityPct: Int? = null
     ) {
         context.dataStore.edit { prefs ->
             botPlayMode?.let { prefs[Keys.BOT_PLAY_MODE] = it.name }
@@ -418,6 +426,8 @@ class PreferencesRepository(private val context: Context) {
             humanTouchPhysics?.let { prefs[Keys.HUMAN_TOUCH_PHYSICS] = it }
             humanAccuracyGovernor?.let { prefs[Keys.HUMAN_ACCURACY_GOVERNOR] = it }
             eloScaledBookDepth?.let { prefs[Keys.ELO_SCALED_BOOK_DEPTH] = it }
+            humanAccuracyBiasPct?.let { prefs[Keys.HUMAN_ACCURACY_BIAS_PCT] = it.coerceIn(-12, 12) }
+            humanRealismIntensityPct?.let { prefs[Keys.HUMAN_REALISM_INTENSITY_PCT] = it.coerceIn(50, 150) }
         }
     }
 
@@ -437,7 +447,9 @@ class PreferencesRepository(private val context: Context) {
             botHumanTimeManagement = config.botHumanTimeManagement,
             humanTouchPhysics = config.humanTouchPhysics,
             humanAccuracyGovernor = config.humanAccuracyGovernor,
-            eloScaledBookDepth = config.eloScaledBookDepth
+            eloScaledBookDepth = config.eloScaledBookDepth,
+            humanAccuracyBiasPct = config.humanAccuracyBiasPct,
+            humanRealismIntensityPct = config.humanRealismIntensityPct
         )
     }
 

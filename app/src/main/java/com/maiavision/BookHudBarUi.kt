@@ -147,10 +147,12 @@ internal fun MovableBookIndicatorBar(
         dragDy = savedOffsetY
     }
 
-    val barW = barSize.width.takeIf { it > 0 } ?: with(density) { 290.dp.roundToPx() }
-    val barH = barSize.height.takeIf { it > 0 } ?: with(density) { 52.dp.roundToPx() }
-    val defaultX = boardLeftPx + (boardW - barW) * 0.5f
-    val gapBelowPx = with(density) { 10.dp.roundToPx() }
+    val barWidthPx = boardW.coerceIn(180, (overlaySize.width - 12).coerceAtLeast(180))
+    val barWidthDp = with(density) { barWidthPx.toDp() }
+    val barW = barSize.width.takeIf { it > 0 } ?: barWidthPx
+    val barH = barSize.height.takeIf { it > 0 } ?: with(density) { 58.dp.roundToPx() }
+    val defaultX = boardLeftPx.toFloat()
+    val gapBelowPx = with(density) { 8.dp.roundToPx() }
     val defaultY = if (boardBottomPx > 0) (boardBottomPx + gapBelowPx).toFloat() else (overlaySize.height * 0.65f)
 
     val (safeX, safeY) = BookBarGeometry.resolveClockSafePosition(
@@ -175,10 +177,14 @@ internal fun MovableBookIndicatorBar(
         animationSpec = tween(260),
         label = "bookBarPhase"
     )
-    val maxWidthDp = with(density) { (boardW.toFloat() * 0.96f).toDp() }.coerceIn(220.dp, 392.dp)
+    val phaseBadgeText = when (bookHud.phaseStatus) {
+        BookPhaseStatus.IN_BOOK -> if (uiLanguageBn) "বুক" else "IN BOOK"
+        BookPhaseStatus.OUT_OF_BOOK -> if (uiLanguageBn) "আউট" else "OUT OF BOOK"
+        BookPhaseStatus.STARTING -> if (uiLanguageBn) "প্রস্তুত" else "READY"
+    }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(6.dp),
         color = pal.pillSurface.copy(alpha = 0.96f),
         border = BorderStroke(
             1.1.dp,
@@ -186,11 +192,11 @@ internal fun MovableBookIndicatorBar(
                 listOf(phaseColor.copy(alpha = 0.72f), pal.subtleBorder.copy(alpha = 0.85f), pal.primary.copy(alpha = 0.55f))
             )
         ),
-        shadowElevation = 12.dp,
+        shadowElevation = 10.dp,
         modifier = Modifier
             .offset { IntOffset(safeX.roundToInt(), safeY.roundToInt()) }
             .onSizeChanged { barSize = it }
-            .widthIn(min = 216.dp, max = maxWidthDp)
+            .width(barWidthDp)
             .pointerInput(defaultX, defaultY, overlaySize, barSize) {
                 detectDragGestures(
                     onDragEnd = { onSaveOffset(dragDx, dragDy) },
@@ -214,123 +220,146 @@ internal fun MovableBookIndicatorBar(
                 }
             )
     ) {
-        Row(
+        Column(
             modifier = Modifier
-                .padding(horizontal = 11.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Left Book/Out-of-Book Status Icon
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(phaseColor.copy(alpha = 0.16f))
-                    .border(1.dp, phaseColor.copy(alpha = 0.55f), CircleShape),
-                contentAlignment = Alignment.Center
+            // Top Row: Phase Icon + ECO + Full Opening/Variation Name + Phase Pill + Drag Handle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Icon(
-                    imageVector = if (bookHud.phaseStatus == BookPhaseStatus.OUT_OF_BOOK) Icons.Rounded.WarningAmber else Icons.Rounded.AutoStories,
-                    contentDescription = null,
-                    tint = phaseColor,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            // Center Opening + Variation + Move#/Color info
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(phaseColor.copy(alpha = 0.16f))
+                        .border(1.dp, phaseColor.copy(alpha = 0.55f), RoundedCornerShape(5.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (bookHud.ecoCode.isNotBlank()) {
-                        Text(
-                            text = bookHud.ecoCode,
-                            color = phaseColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(phaseColor.copy(alpha = 0.14f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-                    val titleText = when {
-                        bookHud.variationName.isNotBlank() -> "${bookHud.openingName}: ${bookHud.variationName}"
-                        else -> bookHud.openingName
-                    }
-                    Text(
-                        text = titleText,
-                        color = pal.textPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        imageVector = if (bookHud.phaseStatus == BookPhaseStatus.OUT_OF_BOOK) Icons.Rounded.WarningAmber else Icons.Rounded.AutoStories,
+                        contentDescription = null,
+                        tint = phaseColor,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
 
+                if (bookHud.ecoCode.isNotBlank()) {
+                    Text(
+                        text = bookHud.ecoCode,
+                        color = phaseColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(phaseColor.copy(alpha = 0.15f))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    )
+                }
+
+                val titleText = when {
+                    bookHud.variationName.isNotBlank() -> "${bookHud.openingName} · ${bookHud.variationName}"
+                    else -> bookHud.openingName
+                }
+                Text(
+                    text = titleText,
+                    color = pal.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    lineHeight = 15.sp,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Text(
+                    text = phaseBadgeText,
+                    color = phaseColor,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(phaseColor.copy(alpha = 0.14f))
+                        .border(0.8.dp, phaseColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+
+                Icon(
+                    imageVector = Icons.Rounded.DragIndicator,
+                    contentDescription = "Drag Book Bar",
+                    tint = pal.textMuted,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+
+            // Bottom Row: Full non-truncated move/phase explanation + side-by-side You / Opp Book Chips
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 val subline = buildString {
                     when (bookHud.phaseStatus) {
-                        BookPhaseStatus.STARTING -> append(if (uiLanguageBn) "বুক ট্র্যাকিং প্রস্তুত" else "Ready for Opening Book")
+                        BookPhaseStatus.STARTING -> append(
+                            if (uiLanguageBn) "লাইভ ওপেনিং বুক ট্র্যাকিং প্রস্তুত · ট্যাপে প্লে হাব"
+                            else "Opening Book tracking ready · Tap to open Play Hub"
+                        )
                         BookPhaseStatus.IN_BOOK -> {
-                            val col = if (bookHud.lastMoverIsWhite == true) (if (uiLanguageBn) "সাদা" else "W") else (if (uiLanguageBn) "কালো" else "B")
-                            val mvLabel = if (bookHud.lastMoveSan.isNotBlank()) "M${bookHud.lastMoveNumber} ($col) ${bookHud.lastMoveSan}" else "M${bookHud.lastMoveNumber}"
+                            val col = if (bookHud.lastMoverIsWhite == true) (if (uiLanguageBn) "সাদা" else "White") else (if (uiLanguageBn) "কালো" else "Black")
+                            val mvLabel = if (bookHud.lastMoveSan.isNotBlank()) "Move ${bookHud.lastMoveNumber} ($col) ${bookHud.lastMoveSan}" else "Move ${bookHud.lastMoveNumber}"
                             append("$mvLabel · ")
-                            append(if (uiLanguageBn) "বুকের ভেতর" else "In Book")
+                            append(if (uiLanguageBn) "বুকের ভেতর আছে" else "Following Book Theory")
                         }
                         BookPhaseStatus.OUT_OF_BOOK -> {
                             val outNum = bookHud.outOfBookMoveNumber ?: bookHud.lastMoveNumber
-                            val outCol = if (bookHud.outOfBookByWhite == true) "W" else "B"
-                            append(if (uiLanguageBn) "বুকের বাইরে (M$outNum $outCol)" else "Out of Book · M$outNum ($outCol)")
+                            val outCol = if (bookHud.outOfBookByWhite == true) (if (uiLanguageBn) "সাদা" else "White") else (if (uiLanguageBn) "কালো" else "Black")
+                            val lastCol = if (bookHud.lastMoverIsWhite == true) (if (uiLanguageBn) "সাদা" else "White") else (if (uiLanguageBn) "কালো" else "Black")
+                            if (bookHud.lastMoveNumber > 0 && bookHud.lastMoveNumber != outNum && bookHud.lastMoveSan.isNotBlank()) {
+                                append(if (uiLanguageBn) "বুক ছাড়া: M$outNum ($outCol) · এখন M${bookHud.lastMoveNumber} ${bookHud.lastMoveSan} ($lastCol)" else "Left Book at M$outNum ($outCol) · Now M${bookHud.lastMoveNumber} ${bookHud.lastMoveSan} ($lastCol)")
+                            } else {
+                                append(if (uiLanguageBn) "বুক থেকে বের হয়েছে · চাল $outNum ($outCol)" else "Left Opening Book at Move $outNum ($outCol)")
+                            }
                         }
                     }
                 }
                 Text(
                     text = subline,
                     color = pal.textSecondary,
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f)
                 )
-            }
 
-            // Right Dual-Side Badges: Own vs Opponent Book Move distinction
-            if (bookHud.myLastMoveSan.isNotBlank() || bookHud.oppLastMoveSan.isNotBlank()) {
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (bookHud.myLastMoveSan.isNotBlank()) {
-                        BookSideMiniChip(
-                            sideLabel = if (uiLanguageBn) "আমি" else "You",
-                            moveSan = bookHud.myLastMoveSan,
-                            inBook = bookHud.myLastMoveInBook == true,
-                            isOwnSide = true
-                        )
-                    }
-                    if (bookHud.oppLastMoveSan.isNotBlank()) {
-                        BookSideMiniChip(
-                            sideLabel = if (uiLanguageBn) "প্রতি" else "Opp",
-                            moveSan = bookHud.oppLastMoveSan,
-                            inBook = bookHud.oppLastMoveInBook == true,
-                            isOwnSide = false
-                        )
+                if (bookHud.myLastMoveSan.isNotBlank() || bookHud.oppLastMoveSan.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (bookHud.myLastMoveSan.isNotBlank()) {
+                            BookSideMiniChip(
+                                sideLabel = if (uiLanguageBn) "আমি" else "You",
+                                moveSan = bookHud.myLastMoveSan,
+                                inBook = bookHud.myLastMoveInBook == true,
+                                isOwnSide = true
+                            )
+                        }
+                        if (bookHud.oppLastMoveSan.isNotBlank()) {
+                            BookSideMiniChip(
+                                sideLabel = if (uiLanguageBn) "প্রতিপক্ষ" else "Opp",
+                                moveSan = bookHud.oppLastMoveSan,
+                                inBook = bookHud.oppLastMoveInBook == true,
+                                isOwnSide = false
+                            )
+                        }
                     }
                 }
-            } else {
-                Spacer(Modifier.width(2.dp))
             }
-
-            Icon(
-                imageVector = Icons.Rounded.DragIndicator,
-                contentDescription = "Drag Book Bar",
-                tint = pal.textMuted,
-                modifier = Modifier.size(16.dp)
-            )
         }
     }
 }
@@ -351,17 +380,17 @@ private fun BookSideMiniChip(
     val statusMark = if (inBook) "✓" else "×"
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(accent.copy(alpha = 0.14f))
-            .border(0.8.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+            .border(0.8.dp, accent.copy(alpha = 0.44f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Text(
             text = "$sideLabel $moveSan $statusMark",
             color = accent,
-            fontSize = 9.5.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false

@@ -34,7 +34,8 @@ internal object BotHumanTiming {
         justFacedSurprise: Boolean = false,
         plyCount: Int = 0,
         tiltMomentum: Float = 0f,
-        complexityScore: Int = 35
+        complexityScore: Int = 35,
+        realismIntensityPct: Int = 100
     ): Decision {
         val base = baseDelayMs.coerceIn(50, 5000).toDouble()
 
@@ -126,11 +127,13 @@ internal object BotHumanTiming {
             clampedTilt >= 0.45f -> 1.0 - (clampedTilt * 0.10)
             else -> 1.0
         }
-        val spread = if (fastBullet) 0.42 else 0.36
+        val intensityNorm = (realismIntensityPct.coerceIn(50, 150) / 100.0)
+        val spread = (if (fastBullet) 0.42 else 0.36) * (0.65 + 0.35 * intensityNorm)
         val bell = (random.nextDouble() + random.nextDouble()) * 0.5 - 0.5
-        val jitter = (1.0 + bell * 2.0 * spread).coerceIn(0.45, 1.65)
+        val jitter = (1.0 + bell * 2.0 * spread).coerceIn(0.45, 1.68)
         val drift = 1.0 + 0.07 * sin(sessionElapsedMs / 24000.0)
-        val hesitation = if (clockMs >= 8000L && !quickMove && random.nextDouble() < 0.08) {
+        val hesitationChance = (0.08 * intensityNorm).coerceIn(0.02, 0.14)
+        val hesitation = if (clockMs >= 8000L && !quickMove && random.nextDouble() < hesitationChance) {
             1.55 + random.nextDouble() * 0.45
         } else 1.0
 
