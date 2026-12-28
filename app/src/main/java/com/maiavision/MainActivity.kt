@@ -21,12 +21,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,13 +50,20 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.maiavision.assets.ModelManager
 
 /**
- * Companion launcher hub for Maia Vision (WebChessActivity is the direct zero-click launcher).
+ * Pro Studio Launcher Hub for Maia Vision (Feature #14).
+ * Surfaces Daily Session Stats, ONNX Model Health, and 1-tap platform cards.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val stats = SessionStatsStore.read(applicationContext)
+        val modelManager = ModelManager(applicationContext).also { it.refreshStatus() }
+        val installedSlots = modelManager.getAllSlotStatuses().count { it.isInstalled }
+        val uiBn = getSharedPreferences("maia_studio_lite", MODE_PRIVATE).getBoolean("ui_language_bn", false)
+
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -63,16 +74,19 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 LiteHubScreen(
+                    stats = stats,
+                    installedModels = installedSlots,
+                    uiBn = uiBn,
                     onOpenChessCom = {
-                        WebChessActivity.launch(this, WebChessActivity.URL_CHESS_COM)
+                        WebChessActivity.launch(this, ChessSiteDomBridge.URL_CHESS_COM)
                         finish()
                     },
                     onOpenLichess = {
-                        WebChessActivity.launch(this, WebChessActivity.URL_LICHESS)
+                        WebChessActivity.launch(this, ChessSiteDomBridge.URL_LICHESS)
                         finish()
                     },
                     onOpenLumichess = {
-                        WebChessActivity.launch(this, WebChessActivity.URL_LUMICHESS)
+                        WebChessActivity.launch(this, ChessSiteDomBridge.URL_LUMICHESS)
                         finish()
                     }
                 )
@@ -83,6 +97,9 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun LiteHubScreen(
+    stats: SessionStatsSnapshot,
+    installedModels: Int,
+    uiBn: Boolean,
     onOpenChessCom: () -> Unit,
     onOpenLichess: () -> Unit,
     onOpenLumichess: () -> Unit
@@ -117,13 +134,14 @@ private fun LiteHubScreen(
             modifier = Modifier
                 .widthIn(max = 440.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(92.dp)
+                    .size(88.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Brush.linearGradient(listOf(Color(0xFF0E1D3A), Color(0xFF28124D))))
                     .border(
@@ -142,7 +160,7 @@ private fun LiteHubScreen(
                         .clip(RoundedCornerShape(18.dp))
                 )
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -152,7 +170,7 @@ private fun LiteHubScreen(
                     style = TextStyle(
                         brush = Brush.horizontalGradient(listOf(Color(0xFFF8FAFC), Color(0xFF7DD3FC), Color(0xFFD8B4FE))),
                         fontFamily = OutfitFontFamily,
-                        fontSize = 28.sp,
+                        fontSize = 27.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 )
@@ -170,44 +188,106 @@ private fun LiteHubScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(5.dp))
             Text(
                 text = "Human-Like Neural Chess AI Studio • @Dormammuh",
                 color = Color(0xFF94A3B8),
-                fontSize = 12.5.sp
+                fontSize = 12.sp
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
+
+            // Spec chips + Live ONNX Model Health status
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
             ) {
-                HubSpecChip(Icons.Rounded.Psychology, "Maia-3 ONNX", Color(0xFF38BDF8))
-                HubSpecChip(Icons.Rounded.AutoAwesome, "2-Ply Lookahead", Color(0xFFA855F7))
-                HubSpecChip(Icons.Rounded.Bolt, "Human Flow", Color(0xFF34D399))
+                HubSpecChip(
+                    icon = if (installedModels > 0) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
+                    label = if (installedModels > 0) "$installedModels/3 ONNX Ready" else "Download Model",
+                    accent = if (installedModels > 0) Color(0xFF34D399) else Color(0xFFF59E0B)
+                )
+                HubSpecChip(Icons.Rounded.AutoAwesome, "Tactical v2", Color(0xFF38BDF8))
+                HubSpecChip(Icons.Rounded.Bolt, "Human Flow", Color(0xFFA855F7))
             }
-            Spacer(Modifier.height(26.dp))
+
+            Spacer(Modifier.height(14.dp))
+
+            // Feature #14: Daily Session Stats Card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF0E172C),
+                border = BorderStroke(1.dp, Color(0xFF243454)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    HubStatCell(
+                        label = if (uiBn) "আজকের গেম" else "Games Today",
+                        value = "${stats.gamesPlayedToday}",
+                        color = Color(0xFF38BDF8)
+                    )
+                    HubStatCell(
+                        label = if (uiBn) "গড় অ্যাকুরেসি" else "Avg Accuracy",
+                        value = if (stats.gamesPlayedToday > 0) "${stats.avgAccuracyPct}%" else "—",
+                        color = Color(0xFF34D399)
+                    )
+                    HubStatCell(
+                        label = if (uiBn) "মোট চাল" else "Moves",
+                        value = "${stats.movesReviewedToday}",
+                        color = Color(0xFFC084FC)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
 
             HubLaunchCard(
                 title = "Chess.com Studio",
-                subtitle = "Full Live Arrows, Bot & CAPS Review",
+                subtitle = if (uiBn) "ফুল লাইভ অ্যারো, বট ও CAPS রিভিউ" else "Full Live Arrows, Bot & CAPS Review",
                 accent = Color(0xFF10B981),
+                recommended = stats.lastSiteName.equals("Chess.com", ignoreCase = true),
                 onClick = onOpenChessCom
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             HubLaunchCard(
                 title = "Lichess Studio",
-                subtitle = "Atomic Tap Transport & Premove Shield",
+                subtitle = if (uiBn) "অ্যাটমিক ট্যাপ ও প্রিমুভ শিল্ড" else "Atomic Tap Transport & Premove Shield",
                 accent = Color(0xFF38BDF8),
+                recommended = stats.lastSiteName.equals("Lichess", ignoreCase = true),
                 onClick = onOpenLichess
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             HubLaunchCard(
                 title = "Lumichess Studio",
-                subtitle = "Classic & Arena Neural Overlay",
+                subtitle = if (uiBn) "ক্ল্যাসিক ও অ্যারেনা নিউরাল ওভারলে" else "Classic & Arena Neural Overlay",
                 accent = Color(0xFFA855F7),
+                recommended = stats.lastSiteName.equals("Lumichess", ignoreCase = true),
                 onClick = onOpenLumichess
             )
         }
+    }
+}
+
+@Composable
+private fun HubStatCell(label: String, value: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = value,
+            color = color,
+            fontFamily = OutfitFontFamily,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Text(
+            text = label,
+            color = Color(0xFF94A3B8),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
 
@@ -232,13 +312,14 @@ private fun HubLaunchCard(
     title: String,
     subtitle: String,
     accent: Color,
+    recommended: Boolean = false,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
     Surface(
         shape = shape,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = if (recommended) 0.72f else 0.45f)),
         shadowElevation = 10.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -263,13 +344,23 @@ private fun HubLaunchCard(
                     .background(accent)
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    color = Color(0xFFF8FAFC),
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = title,
+                        color = Color(0xFFF8FAFC),
+                        fontFamily = OutfitFontFamily,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (recommended) {
+                        Text(
+                            text = "RECENT",
+                            color = accent,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
                 Text(
                     text = subtitle,
                     color = Color(0xFF94A3B8),

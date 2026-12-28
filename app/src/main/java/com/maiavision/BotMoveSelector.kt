@@ -40,7 +40,8 @@ internal object BotMoveSelector {
         humanEnhance: Boolean = true,
         varietyPenaltyByUci: Map<String, Float> = emptyMap(),
         trapTendency: Int = 50,
-        moveCountPlies: Int = 0
+        moveCountPlies: Int = 0,
+        tiltMomentum: Float = 0f
     ): Move? {
         val legalMoves = MoveGenerator.generateLegalMoves(board)
         if (legalMoves.isEmpty()) return null
@@ -77,6 +78,20 @@ internal object BotMoveSelector {
         val bestVWin = analysis.maiaMoveWinProbs.values.maxOrNull()
         val openingTrap = OpeningTrapBookCounter.moveUciFor(board, moveCountPlies)
 
+        var totalPieces = 0
+        var heavyMinorCount = 0
+        for (i in 0 until 64) {
+            val p = board.pieceAtIndex(i) ?: continue
+            totalPieces++
+            if (p.type != PieceType.KING && p.type != PieceType.PAWN) heavyMinorCount++
+        }
+        val isSyzygyLiteEndgame = humanEnhance && totalPieces <= 7
+        val isPawnOrLightEndgame = isSyzygyLiteEndgame && heavyMinorCount <= 2
+        val passedSquares = if (isSyzygyLiteEndgame) {
+            com.maiavision.chess.BoardInsightsAnalyzer.findPassedPawns(board).map { it.square }.toSet()
+        } else emptySet()
+        val stabilizingMode = humanEnhance && tiltMomentum <= -0.35f
+
         val scored = pool.mapIndexed { idx, rec ->
             val polNorm = ((rec.probability ?: 0.01f).coerceAtLeast(0.005f) / maxPol).coerceIn(0f, 1f)
             val vWin = analysis.maiaMoveWinProbs[rec.move]
@@ -89,8 +104,6 @@ internal object BotMoveSelector {
                 }
                 else -> polNorm
             }
-            // Human-like trap hunting: checks and known opening-trap counters get a bounded,
-            // tendency-controlled nudge, guarded by Maia Value win probability when available.
             val after = runCatching { board.applyMove(rec.move) }.getOrNull()
             val givesCheck = after != null && after.isInCheck(after.sideToMove)
             val hasMoveWin = bestVWin != null && vWin != null
@@ -104,6 +117,25 @@ internal object BotMoveSelector {
                 val avoidPassiveQTrade = if (isQueenTrade && (!hasMoveWin || winDrop >= -0.02f)) -0.085f else 0f
                 fightCheckBonus + avoidPassiveQTrade
             } else 0f
+
+            // Feature #9: Endgame Syzygy-Lite Heuristic (promotion, passed pawn push, centralizing King)
+            val endgameAdj = if (isSyzygyLiteEndgame && (!hasMoveWin || winDrop <= 0.05f)) {
+                var bonus = 0f
+                if (rec.move.promotion == PieceType.QUEEN) bonus += 0.11f
+                if (rec.move.from in passedSquares && moverPiece?.type == PieceType.PAWN) bonus += 0.045f
+                if (isPawnOrLightEndgame && moverPiece?.type == PieceType.KING) {
+                    val beforeCenter = kotlin.math.abs(rec.move.from.file - 3.5f) + kotlin.math.abs(rec.move.from.rank - 3.5f)
+                    val afterCenter = kotlin.math.abs(rec.move.to.file - 3.5f) + kotlin.math.abs(rec.move.to.rank - 3.5f)
+                    if (afterCenter < beforeCenter) bonus += 0.03f
+                }
+                bonus
+            } else 0f
+
+            // Feature #8: Defensive solidarity when facing negative tilt/momentum
+            val stabilizeAdj = if (stabilizingMode && rec.move !in analysis.blunderMoves && (!hasMoveWin || winDrop <= 0.03f)) {
+                if (capturedPiece != null || (after != null && TacticalScanner.computeStaticExchangeGain(after, rec.move.to, after.sideToMove) == 0)) 0.025f else 0f
+            } else 0f
+
             val trapBonus = run {
                 val checkBonus = if (givesCheck && (!hasMoveWin || winDrop <= 0.06f)) 0.055f else 0f
                 val bookTrapBonus = if (openingTrap == rec.move.toUci()) {
@@ -115,7 +147,7 @@ internal object BotMoveSelector {
                 } else 0f
                 (checkBonus + bookTrapBonus) * tendency
             }
-            val score = (baseScore + trapBonus + swindleAdj - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
+            val score = (baseScore + trapBonus + swindleAdj + endgameAdj + stabilizeAdj - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
             // Deterministic tie-break keeps stable lookahead order on exact ties.
             (score - idx * 0.00001f) to rec.move
         }.sortedByDescending { it.first }

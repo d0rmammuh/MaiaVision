@@ -11,6 +11,7 @@ import com.maiavision.chess.Color
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.PieceType
+import com.maiavision.chess.TacticalMotifType
 import com.maiavision.chess.TacticalScanner
 import com.maiavision.data.OverlayPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -487,7 +488,17 @@ class EngineCoordinator(
         val afterReply = afterOur.applyMove(reply)
         val captured = afterOur.pieceAt(reply.to) != null ||
             (afterOur.pieceAt(reply.from)?.type == PieceType.PAWN && reply.to == afterOur.enPassantSquare)
-        captured || afterReply.isInCheck(afterReply.sideToMove)
+        if (captured || afterReply.isInCheck(afterReply.sideToMove) || reply.promotion != null) {
+            return@runCatching true
+        }
+        val moverType = afterOur.pieceAt(reply.from)?.type
+        if (moverType == PieceType.KNIGHT || moverType == PieceType.PAWN) {
+            val motifs = TacticalScanner.findTacticalMotifs(afterReply, viewerColor = afterOur.sideToMove.opposite())
+            if (motifs.any { !it.isEnemyThreat && it.type == TacticalMotifType.FORK && it.square == reply.to }) {
+                return@runCatching true
+            }
+        }
+        false
     }.getOrDefault(false)
 
     private fun mergeDualEloTop3(

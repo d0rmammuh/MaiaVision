@@ -1601,6 +1601,33 @@ private fun ProDisplayTab(
                     checked = state.showOnBoardTelemetryHud,
                     onToggle = onToggleOnBoardTelemetryHud
                 )
+                ProRowDivider()
+                ProSettingRow(
+                    title = "King Escape-Net Ring",
+                    description = "Shows safe escape squares when King is exposed",
+                    icon = Icons.Rounded.GpsFixed,
+                    iconTint = MvColors.PrimaryCyan,
+                    checked = state.prefs.showKingEscapeNet,
+                    onToggle = { onTogglePref { it.copy(showKingEscapeNet = !it.showKingEscapeNet) } }
+                )
+                ProRowDivider()
+                ProSettingRow(
+                    title = "Move Trail & Capture Ripple",
+                    description = "Highlight last move squares with capture wave",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconTint = MvColors.SecondaryPurple,
+                    checked = state.prefs.showMoveTrailRipple,
+                    onToggle = { onTogglePref { it.copy(showMoveTrailRipple = !it.showMoveTrailRipple) } }
+                )
+                ProRowDivider()
+                ProSettingRow(
+                    title = "Live Eval Sparkline",
+                    description = "Mini momentum graph inside Maia Candidates",
+                    icon = Icons.Rounded.BarChart,
+                    iconTint = MvColors.PrimaryCyan,
+                    checked = state.prefs.showLiveSparkline,
+                    onToggle = { onTogglePref { it.copy(showLiveSparkline = !it.showLiveSparkline) } }
+                )
             }
         },
         second = {
@@ -1642,6 +1669,15 @@ private fun ProDisplayTab(
                         valueSuffix = "%",
                         onValueChange = { pct -> onOpacityChange(pct / 100f) },
                         onFinished = onOpacityCommit
+                    )
+                    ProRowDivider()
+                    ProSettingRow(
+                        title = "Battery & Thermal Guard (30fps)",
+                        description = "Caps continuous danger pulse rate and heavy glow halos",
+                        icon = Icons.Rounded.Eco,
+                        iconTint = MvColors.SuccessGreen,
+                        checked = state.prefs.batterySaverAnimations,
+                        onToggle = { onTogglePref { it.copy(batterySaverAnimations = !it.batterySaverAnimations) } }
                     )
                 }
 
@@ -1707,6 +1743,12 @@ private fun ProDisplayTab(
             iconTint = MvColors.WarningYellow,
             checked = state.soundAlertsEnabled,
             onToggle = onToggleSoundAlerts
+        )
+        ProMiniLabel("Alert Intensity")
+        ProSegmentedControl(
+            options = listOf("Silent", "Soft", "Normal", "Strong"),
+            selectedIndex = state.prefs.alertIntensity.coerceIn(0, 3),
+            onSelect = { idx -> onTogglePref { it.copy(alertIntensity = idx.coerceIn(0, 3)) } }
         )
         ProRowDivider()
         ProSettingRow(

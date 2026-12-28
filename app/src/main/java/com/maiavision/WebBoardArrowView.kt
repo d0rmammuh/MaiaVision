@@ -1,0 +1,2069 @@
+package com.maiavision
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Region
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import androidx.core.content.ContextCompat
+import com.maiavision.chess.BoardInsights
+import com.maiavision.chess.ChessBoard
+import com.maiavision.chess.HangingPieceInfo
+import com.maiavision.chess.ImmediateThreat
+import com.maiavision.chess.KingEscapeInfo
+import com.maiavision.chess.KingSafetyLevel
+import com.maiavision.chess.Move
+import com.maiavision.chess.OpeningTrapAlert
+import com.maiavision.chess.PassedPawnInfo
+import com.maiavision.chess.Square
+import com.maiavision.chess.TacticalMotif
+import com.maiavision.chess.TacticalMotifType
+import com.maiavision.chess.WdlProbs
+import com.maiavision.data.OverlayPreferences
+import com.maiavision.engine.AnalysisResult
+import com.maiavision.engine.EngineMoveRecommendation
+import com.maiavision.engine.EngineSource
+import java.util.EnumMap
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * Modular hardware-accelerated Chessboard Overlay Canvas (extracted from WebChessActivity).
+ * Handles Maia arrows, Multi-Threat Radar, Animated Red Attack Square Pulses,
+ * King Escape-Net dots, Passed Pawn race badges, Smart Premove branch dots,
+ * Capture/Move Trails, Interactive Blunder Counter-Reply preview, and FPS thermal guard.
+ */
+internal class WebBoardArrowView(context: Context) : View(context) {
+    var onArrowTap: ((Move) -> Unit)? = null
+    var onAlertPillTap: (() -> Unit)? = null
+
+    private data class RenderedArrow(val move: Move, val path: Path)
+    private val renderedArrows = ArrayList<RenderedArrow>()
+    private val savedArrowPaths = ArrayList<Path>()
+    private val hitTestPath = Path()
+    private val hitRegion = Region()
+    private val hitClipRegion = Region()
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var activeArrowMove: Move? = null
+    private var downOnAlertPill: Boolean = false
+    private var arrowDownX = 0f
+    private var arrowDownY = 0f
+    private val lastAlertPillRect = RectF()
+    private var alertPillVisible: Boolean = false
+
+    private var boardRect = Rect()
+    private var isFlipped = false
+    private var analysis = AnalysisResult()
+    private var premoveArrowMove: Move? = null
+    private var premoveBranchDestinations: List<Square> = emptyList()
+    private val premoveWhiteOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(235, 255, 255, 255)
+    }
+
+    private var prefs = OverlayPreferences()
+    private var showMultiPv = true
+    var isTimeScramble = false
+    var uiLanguageBn: Boolean = false
+    private var liveBadge: LiveMoveBadge? = null
+    private var hangingPieces: List<HangingPieceInfo> = emptyList()
+    private var dangerPieces: List<HangingPieceInfo> = emptyList()
+    private var immediateThreats: List<ImmediateThreat> = emptyList()
+    private var activeOpeningTrap: OpeningTrapAlert? = null
+    private var tacticalMotifs: List<TacticalMotif> = emptyList()
+    private var kingEscapeInfos: List<KingEscapeInfo> = emptyList()
+    private var sideIsWhite: Boolean = true
+    private var palette: ArrowColorPalette = ArrowColorPalette()
+    private var boardAlertText: String? = null
+    private var boardAlertKind: Int = 0
+    private var alertHasDefenseAction: Boolean = false
+    private var punishTargetSquare: Square? = null
+    private var previewMove: Move? = null
+    private var counterPreviewMove: Move? = null
+    private var defenseFlashMove: Move? = null
+
+    private var lastPlayedFromSq: Square? = null
+    private var lastPlayedToSq: Square? = null
+    private var captureRippleProgress: Float = 1f
+    private var captureRippleAnimator: ValueAnimator? = null
+
+    private var arrowDrawProgress: Float = 1.0f
+    private var arrowDrawAnimator: ValueAnimator? = null
+    private var lastAnimatedFen: String? = null
+    private var alertAnimProgress: Float = 1.0f
+    private var alertAnimator: ValueAnimator? = null
+    private var pinPhaseOffset: Float = 0f
+    private var lastContinuousFrameMs: Long = 0L
+
+    fun flashPreviewMove(move: Move?, counterReply: Move? = null) {
+        if (previewMove != move || counterPreviewMove != counterReply) {
+            previewMove = move
+            counterPreviewMove = counterReply
+            invalidate()
+        }
+    }
+
+    fun flashDefenseMove(move: Move?) {
+        if (defenseFlashMove != move) {
+            defenseFlashMove = move
+            invalidate()
+        }
+    }
+
+    fun triggerMoveTrailAndRipple(from: Square?, to: Square?, dramatic: Boolean) {
+        lastPlayedFromSq = from
+        lastPlayedToSq = to
+        captureRippleAnimator?.cancel()
+        if (dramatic && to != null && prefs.arrowAnimationEnabled && prefs.showMoveTrailRipple) {
+            captureRippleProgress = 0f
+            captureRippleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 480L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    captureRippleProgress = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else {
+            captureRippleProgress = 1f
+            invalidate()
+        }
+    }
+
+    private var animatedEvalRatio: Float = 0.5f
+    private var evalAnimator: ValueAnimator? = null
+    private var botHighlightSquare: Square? = null
+    private var botHighlightProgress: Float = 0f
+    private var botHighlightAnimator: ValueAnimator? = null
+    private val botHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = Color.rgb(52, 211, 153)
+    }
+    private val botHighlightFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.rgb(34, 197, 94)
+    }
+    private var lastKnownEvalCp: Int? = null
+    private var lastKnownEvalMate: Int? = null
+    private var passedPawns: List<PassedPawnInfo> = emptyList()
+    private var wdlProbs: WdlProbs = WdlProbs()
+    private var boardInsights: BoardInsights = BoardInsights()
+    private var hasMaiaInsight: Boolean = false
+    private var showOnBoardTelemetryHud: Boolean = true
+    private var whiteKingSquare: Square? = null
+    private var blackKingSquare: Square? = null
+
+    private val dashedArrowStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val kingBadgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val kingBadgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f
+    }
+    private val kingBadgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    private val hudCardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(226, 11, 17, 32)
+    }
+    private val hudCardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
+    private val hudBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private val passedPawnFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val passedPawnBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    private var dangerPulsePhase: Float = 0.7f
+    private var dangerOrbitOffset: Float = 0f
+    private var dangerPulseAnimator: ValueAnimator? = null
+    private var badgePopScale: Float = 1.0f
+    private var badgePopAnimator: ValueAnimator? = null
+    private var badgeRippleProgress: Float = 1.0f
+    private var badgeRippleAnimator: ValueAnimator? = null
+    private val badgeDrawables = EnumMap<MoveBadgeTier, Drawable>(MoveBadgeTier::class.java).apply {
+        MoveBadgeTier.entries.forEach { tier ->
+            ContextCompat.getDrawable(context, tier.drawableRes)?.let { put(tier, it) }
+        }
+    }
+    private val badgeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val badgeRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.argb(225, 255, 255, 255)
+    }
+    private val badgeRipplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val unifiedArrowFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val dashedArrowFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val safeSqFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val safeSqGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val safeSqCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val safeSqBracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val safeSqRect = RectF()
+    private val unifiedArrowShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val unifiedArrowGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.MITER
+    }
+    private val unifiedArrowRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.MITER
+    }
+
+    private val arrowPath = Path()
+    private val headPath = Path()
+    private val evalRect = RectF()
+    private val squareRect = RectF()
+    private val markerPath = Path()
+    private val telemetryClipPath = Path()
+    private var cachedMaia1Color: Int = Color.parseColor("#22D3EE")
+    private var cachedMaia2Color: Int = Color.parseColor("#A855F7")
+    private var cachedMaia3Color: Int = Color.parseColor("#34D399")
+    private var cachedThreatColor: Int = Color.parseColor("#EF4444")
+    private val markerSolidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val placedTagRects = ArrayList<RectF>(12)
+
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Color.argb(115, 0, 0, 0)
+    }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val shaftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val headShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(110, 0, 0, 0)
+    }
+    private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(236, 15, 23, 42)
+    }
+    private val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = Color.argb(190, 71, 85, 105)
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private val moveBadgeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val moveBadgeRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.WHITE
+        strokeWidth = 3f
+    }
+    private val moveBadgeSymbolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
+    private val hangingBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        color = Color.argb(200, 251, 146, 60)
+    }
+    private val hangingFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(45, 239, 68, 68)
+    }
+    private val dangerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(65, 220, 38, 38)
+    }
+    private val dangerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+        strokeCap = Paint.Cap.ROUND
+        color = Color.parseColor("#EF4444")
+    }
+    private val dangerOrbitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val dangerWavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val pinLaserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+    }
+    private val threatGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val threatDashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
+    }
+    private val threatCrosshairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val alertBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val alertBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f
+    }
+    private val alertTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
+    private val alertShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(115, 0, 0, 0)
+    }
+    private val evalBlackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#403D39")
+    }
+    private val evalWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#F0F0EC")
+    }
+    private val evalBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = Color.parseColor("#262421")
+    }
+    private val evalTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = Color.argb(150, 148, 163, 184)
+    }
+    private val evalTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+    }
+
+    fun updateGeometry(rect: Rect, flipped: Boolean) {
+        if (boardRect != rect || isFlipped != flipped) {
+            boardRect = Rect(rect)
+            isFlipped = flipped
+            invalidate()
+        }
+    }
+
+    fun updateFlip(flipped: Boolean) {
+        if (isFlipped != flipped) {
+            isFlipped = flipped
+            invalidate()
+        }
+    }
+
+    fun resetEvalBar() {
+        evalAnimator?.cancel()
+        lastKnownEvalCp = null
+        lastKnownEvalMate = null
+        animatedEvalRatio = 0.5f
+        lastPlayedFromSq = null
+        lastPlayedToSq = null
+        invalidate()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (boardRect.width() < 80 || boardRect.height() < 80) return false
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (alertPillVisible && alertHasDefenseAction && onAlertPillTap != null &&
+                    lastAlertPillRect.contains(event.x, event.y)
+                ) {
+                    downOnAlertPill = true
+                    arrowDownX = event.x
+                    arrowDownY = event.y
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                val hit = if (onArrowTap != null) findArrowAt(event.x, event.y) else null
+                if (hit != null) {
+                    activeArrowMove = hit
+                    arrowDownX = event.x
+                    arrowDownY = event.y
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    true
+                } else {
+                    false
+                }
+            }
+            MotionEvent.ACTION_MOVE -> activeArrowMove != null || downOnAlertPill
+            MotionEvent.ACTION_UP -> {
+                val movedDistance = hypot((event.x - arrowDownX).toDouble(), (event.y - arrowDownY).toDouble())
+                if (downOnAlertPill) {
+                    downOnAlertPill = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (movedDistance <= touchSlop && lastAlertPillRect.contains(event.x, event.y)) {
+                        onAlertPillTap?.invoke()
+                    }
+                    return true
+                }
+                val downMove = activeArrowMove
+                val isTap = downMove != null && movedDistance <= touchSlop && findArrowAt(event.x, event.y) == downMove
+                activeArrowMove = null
+                parent?.requestDisallowInterceptTouchEvent(false)
+                if (isTap) onArrowTap?.invoke(downMove!!)
+                downMove != null
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                val wasTracking = activeArrowMove != null || downOnAlertPill
+                activeArrowMove = null
+                downOnAlertPill = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                wasTracking
+            }
+            else -> activeArrowMove != null || downOnAlertPill
+        }
+    }
+
+    private fun findArrowAt(x: Float, y: Float): Move? {
+        if (!boardRect.contains(x.toInt(), y.toInt())) return null
+        hitClipRegion.set(
+            boardRect.left - 24, boardRect.top - 24,
+            boardRect.right + 24, boardRect.bottom + 24
+        )
+        val pad = (resources.displayMetrics.density * 6f).coerceIn(5f, 12f)
+        val probes = arrayOf(
+            0f to 0f, pad to 0f, -pad to 0f, 0f to pad, 0f to -pad,
+            pad to pad, -pad to pad, pad to -pad, -pad to -pad
+        )
+        for (i in renderedArrows.indices.reversed()) {
+            val candidate = renderedArrows[i]
+            for ((dx, dy) in probes) {
+                hitTestPath.set(candidate.path)
+                hitTestPath.offset(dx, dy)
+                hitRegion.setPath(hitTestPath, hitClipRegion)
+                if (hitRegion.contains(x.toInt(), y.toInt())) return candidate.move
+            }
+        }
+        return null
+    }
+
+    fun showBotMoveHighlight(square: Square, durationMs: Long = 360L) {
+        val effectiveDuration = if (prefs.arrowAnimationEnabled) durationMs else 1L
+        botHighlightSquare = square
+        botHighlightAnimator?.cancel()
+        botHighlightProgress = 0f
+        botHighlightAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = effectiveDuration
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                botHighlightProgress = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        evalAnimator?.cancel()
+        botHighlightAnimator?.cancel()
+        arrowDrawAnimator?.cancel(); arrowDrawAnimator = null
+        alertAnimator?.cancel(); alertAnimator = null
+        dangerPulseAnimator?.cancel(); dangerPulseAnimator = null
+        badgePopAnimator?.cancel(); badgePopAnimator = null
+        badgeRippleAnimator?.cancel(); badgeRippleAnimator = null
+        captureRippleAnimator?.cancel(); captureRippleAnimator = null
+    }
+
+    fun updateVisualState(
+        res: AnalysisResult,
+        p: OverlayPreferences,
+        multiPv: Boolean,
+        moveBadge: LiveMoveBadge?,
+        hanging: List<HangingPieceInfo>,
+        danger: List<HangingPieceInfo>,
+        motifs: List<TacticalMotif>,
+        sideIsWhite: Boolean,
+        palette: ArrowColorPalette,
+        alertText: String?,
+        alertKind: Int,
+        immediateThreats: List<ImmediateThreat> = emptyList(),
+        openingTrap: OpeningTrapAlert? = null,
+        passedPawns: List<PassedPawnInfo> = emptyList(),
+        wdlProbs: WdlProbs = WdlProbs(),
+        boardInsights: BoardInsights = BoardInsights(),
+        hasMaiaInsight: Boolean = false,
+        showOnBoardTelemetryHud: Boolean = true,
+        whiteKingSq: Square? = null,
+        blackKingSq: Square? = null,
+        premoveArrow: Move? = null,
+        premoveBranches: List<Square> = emptyList(),
+        kingEscapeInfos: List<KingEscapeInfo> = emptyList(),
+        hasDefenseAction: Boolean = false
+    ) {
+        val isNewAlert = alertText != null && alertKind > 0 &&
+            (alertText != boardAlertText || alertKind != boardAlertKind)
+        this.premoveArrowMove = premoveArrow
+        this.premoveBranchDestinations = premoveBranches
+        this.kingEscapeInfos = kingEscapeInfos
+        this.alertHasDefenseAction = hasDefenseAction
+        this.palette = palette
+        cachedMaia1Color = runCatching { Color.parseColor(palette.maia1Hex) }.getOrElse { Color.parseColor("#22D3EE") }
+        cachedMaia2Color = runCatching { Color.parseColor(palette.maia2Hex) }.getOrElse { Color.parseColor("#A855F7") }
+        cachedMaia3Color = runCatching { Color.parseColor(palette.maia3Hex) }.getOrElse { Color.parseColor("#34D399") }
+        cachedThreatColor = runCatching { Color.parseColor(palette.threatHex) }.getOrElse { Color.parseColor("#EF4444") }
+        analysis = res
+        prefs = p
+        showMultiPv = multiPv
+
+        val isNewBadge = moveBadge != null &&
+            (liveBadge?.targetSquare != moveBadge.targetSquare || liveBadge?.tier != moveBadge.tier)
+        liveBadge = moveBadge
+        if (isNewBadge) {
+            badgePopAnimator?.cancel()
+            badgeRippleAnimator?.cancel()
+            if (p.arrowAnimationEnabled) {
+                badgePopScale = 0.25f
+                badgePopAnimator = ValueAnimator.ofFloat(0.25f, 1.0f).apply {
+                    duration = 280L
+                    interpolator = OvershootInterpolator(2.1f)
+                    addUpdateListener {
+                        badgePopScale = it.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+                val dramatic = moveBadge.tier == MoveBadgeTier.BRILLIANT ||
+                    moveBadge.tier == MoveBadgeTier.GREAT ||
+                    moveBadge.tier == MoveBadgeTier.MISS ||
+                    moveBadge.tier == MoveBadgeTier.BLUNDER
+                if (dramatic) {
+                    badgeRippleProgress = 0f
+                    badgeRippleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 460L
+                        interpolator = DecelerateInterpolator()
+                        addUpdateListener {
+                            badgeRippleProgress = it.animatedValue as Float
+                            invalidate()
+                        }
+                        start()
+                    }
+                } else {
+                    badgeRippleProgress = 1f
+                }
+            } else {
+                badgePopScale = 1.0f
+                badgeRippleProgress = 1f
+            }
+        }
+
+        hangingPieces = hanging
+        dangerPieces = danger
+        this.immediateThreats = immediateThreats
+        this.activeOpeningTrap = openingTrap
+        tacticalMotifs = motifs
+        this.sideIsWhite = sideIsWhite
+        boardAlertText = alertText
+        boardAlertKind = alertKind
+        punishTargetSquare = if (alertKind == 2 && !p.stealthDotMode) {
+            res.maiaTopMoves.firstOrNull { it.move !in res.blunderMoves }?.move?.to
+        } else {
+            null
+        }
+
+        if (isNewAlert && p.arrowAnimationEnabled) {
+            alertAnimator?.cancel()
+            alertAnimProgress = 0f
+            alertAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 180L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    alertAnimProgress = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else if (alertText == null || alertKind == 0 || !p.arrowAnimationEnabled) {
+            alertAnimator?.cancel()
+            alertAnimProgress = 1f
+        }
+
+        if (p.arrowAnimationEnabled && res.fen.isNotBlank() && res.fen != lastAnimatedFen && res.maiaTopMoves.isNotEmpty()) {
+            lastAnimatedFen = res.fen
+            arrowDrawAnimator?.cancel()
+            arrowDrawProgress = 0.15f
+            arrowDrawAnimator = ValueAnimator.ofFloat(0.15f, 1.0f).apply {
+                duration = 160L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    arrowDrawProgress = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else if (!p.arrowAnimationEnabled || res.maiaTopMoves.isEmpty()) {
+            arrowDrawAnimator?.cancel()
+            arrowDrawProgress = 1.0f
+        }
+
+        this.passedPawns = passedPawns
+        this.wdlProbs = wdlProbs
+        this.boardInsights = boardInsights
+        this.hasMaiaInsight = hasMaiaInsight
+        this.showOnBoardTelemetryHud = showOnBoardTelemetryHud
+        this.whiteKingSquare = whiteKingSq
+        this.blackKingSquare = blackKingSq
+
+        val hasAnimatedOverlay = p.arrowAnimationEnabled && (
+            (p.showHangingPieces && danger.isNotEmpty()) ||
+                (p.showThreatArrow && immediateThreats.isNotEmpty()) ||
+                motifs.any { it.isEnemyThreat }
+            )
+        if (hasAnimatedOverlay) {
+            val maxGain = danger.maxOfOrNull { it.netGainPawns }
+                ?: immediateThreats.maxOfOrNull { it.gainPawns } ?: 1
+            val targetPeriod = when {
+                p.batterySaverAnimations -> 900L
+                maxGain >= 5 -> 540L
+                else -> 720L
+            }
+            if (dangerPulseAnimator == null || dangerPulseAnimator?.isRunning != true || dangerPulseAnimator?.duration != targetPeriod) {
+                dangerPulseAnimator?.cancel()
+                dangerPulseAnimator = ValueAnimator.ofFloat(0.28f, 1.0f).apply {
+                    duration = targetPeriod
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener {
+                        val nowMs = SystemClock.uptimeMillis()
+                        val minFrameMs = if (prefs.batterySaverAnimations) 33L else 16L
+                        if (nowMs - lastContinuousFrameMs >= minFrameMs) {
+                            lastContinuousFrameMs = nowMs
+                            dangerPulsePhase = it.animatedValue as Float
+                            dangerOrbitOffset = (dangerOrbitOffset + (if (prefs.batterySaverAnimations) 2.2f else 1.4f)) % 64f
+                            pinPhaseOffset = (pinPhaseOffset + (if (prefs.batterySaverAnimations) 2.0f else 1.2f)) % 24f
+                            invalidate()
+                        }
+                    }
+                    start()
+                }
+            }
+        } else {
+            dangerPulseAnimator?.cancel()
+            dangerPulseAnimator = null
+            dangerPulsePhase = 0.85f
+        }
+
+        if (res.evalWhiteCp != null || res.evalWhiteMate != null) {
+            lastKnownEvalCp = res.evalWhiteCp
+            lastKnownEvalMate = res.evalWhiteMate
+            val targetRatio = computeWhiteEvalRatio(lastKnownEvalCp, lastKnownEvalMate)
+            if (!p.arrowAnimationEnabled) {
+                evalAnimator?.cancel()
+                animatedEvalRatio = targetRatio
+            } else if (abs(targetRatio - animatedEvalRatio) > 0.004f) {
+                evalAnimator?.cancel()
+                evalAnimator = ValueAnimator.ofFloat(animatedEvalRatio, targetRatio).apply {
+                    duration = 280L
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener {
+                        animatedEvalRatio = it.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+            }
+        }
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        renderedArrows.clear()
+        alertPillVisible = false
+        if (boardRect.width() < 80 || boardRect.height() < 80) return
+        placedTagRects.clear()
+
+        val sqW = boardRect.width() / 8f
+        val sqH = boardRect.height() / 8f
+        val sqSize = minOf(sqW, sqH)
+
+        // Feature #12: Smooth last-move trail & capture/check micro-ripple
+        if (prefs.showMoveTrailRipple) {
+            drawMoveTrailAndCaptureRipple(canvas, sqW, sqH, sqSize)
+        }
+
+        botHighlightSquare?.let { sq ->
+            if (botHighlightProgress < 1f) {
+                val (row, col) = ChessBoard.squareToVisualRowCol(sq, isFlipped)
+                val left = boardRect.left + col * sqW
+                val top = boardRect.top + row * sqH
+                val inset = sqSize * 0.09f
+                val alphaScale = (1f - botHighlightProgress).coerceIn(0f, 1f)
+                botHighlightFillPaint.alpha = (alphaScale * 58).toInt()
+                canvas.drawRoundRect(left + inset, top + inset, left + sqW - inset, top + sqH - inset, sqSize * 0.18f, sqSize * 0.18f, botHighlightFillPaint)
+                botHighlightPaint.alpha = (alphaScale * 255).toInt()
+                botHighlightPaint.strokeWidth = sqSize * (0.06f + 0.04f * alphaScale)
+                canvas.drawRoundRect(left + inset, top + inset, left + sqW - inset, top + sqH - inset, sqSize * 0.18f, sqSize * 0.18f, botHighlightPaint)
+            } else {
+                botHighlightSquare = null
+            }
+        }
+
+        if (passedPawns.isNotEmpty()) drawPassedPawnHighlights(canvas, sqW, sqH)
+
+        // Reserve live move-classification badge corner BEFORE placing King Safety / Hanging / Arrow pills
+        liveBadge?.let { badge ->
+            val (bRow, bCol) = ChessBoard.squareToVisualRowCol(badge.targetSquare, isFlipped)
+            val bSqLeft = boardRect.left + bCol * sqW
+            val bSqTop = boardRect.top + bRow * sqH
+            val bSize = (sqSize * 0.48f * prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)).coerceIn(24f, 68f)
+            val bHalf = bSize / 2f
+            val bCx = (bSqLeft + sqW - bHalf * 0.58f).coerceAtMost(width - bHalf - 4f)
+            val bCy = (bSqTop + bHalf * 0.58f).coerceAtLeast(bHalf + 4f)
+            placedTagRects.add(RectF(bCx - bHalf - 3f, bCy - bHalf - 3f, bCx + bHalf + 3f, bCy + bHalf + 3f))
+        }
+
+        if (showOnBoardTelemetryHud) drawSmartKingSafetyBadges(canvas, sqW, sqH)
+        if (prefs.showKingEscapeNet && kingEscapeInfos.isNotEmpty()) {
+            drawKingEscapeNet(canvas, sqW, sqH, sqSize)
+        }
+        if (prefs.showHangingPieces && hangingPieces.isNotEmpty()) drawHangingHighlights(canvas, sqW, sqH)
+        if ((prefs.showHangingPieces || prefs.showThreatArrow) && dangerPieces.isNotEmpty()) {
+            drawDangerSquarePulses(canvas, sqW, sqH)
+        }
+        if (prefs.showThreatArrow && !prefs.stealthDotMode && immediateThreats.isNotEmpty()) {
+            immediateThreats.forEachIndexed { idx, threat ->
+                drawThreatArrow(canvas, threat, sqSize, isSecondary = idx > 0)
+            }
+        }
+        if (!prefs.stealthDotMode) {
+            activeOpeningTrap?.let { drawOpeningTrapGuide(canvas, it, sqSize) }
+        }
+
+        val visibleMaia = if (showMultiPv && !isTimeScramble) {
+            analysis.activeRecommendations(prefs.showMaia1, prefs.showMaia2).take(3)
+        } else {
+            analysis.activeRecommendations(prefs.showMaia1, prefs.showMaia2).take(1)
+        }
+        if (visibleMaia.isNotEmpty()) {
+            fun isRecUnsafe(r: EngineMoveRecommendation): Boolean =
+                prefs.blunderShieldEnabled &&
+                    (analysis.blunderMoves[r.move] != null || (analysis.blunderShieldTriggered && analysis.shieldedMaiaMove == r.move))
+
+            val hasAnyBlunder = visibleMaia.any { isRecUnsafe(it) }
+            val bestSafeMove = visibleMaia.firstOrNull { !isRecUnsafe(it) }?.move
+            val drawOrder = visibleMaia.indices.sortedWith(
+                compareBy<Int> { if (isRecUnsafe(visibleMaia[it])) 0 else 1 }.thenByDescending { it }
+            )
+
+            for (displayIdx in drawOrder) {
+                val rec = visibleMaia[displayIdx]
+                val originalRank = analysis.maiaTopMoves.indexOfFirst { it.move == rec.move }.coerceAtLeast(0)
+                val (tx, ty) = squareCenter(rec.move.to)
+                if (prefs.stealthDotMode) {
+                    drawStealthDots(canvas, tx, ty, sqSize, listOf(rec))
+                    continue
+                }
+                val isUnsafeMaia = isRecUnsafe(rec)
+                val isPromotedSafe = !isUnsafeMaia && rec.move == bestSafeMove
+                val alphaScale = when {
+                    isUnsafeMaia -> 0.72f
+                    isPromotedSafe -> 1.0f
+                    displayIdx == 1 -> 0.92f
+                    else -> 0.86f
+                }
+                val widthScale = when {
+                    isUnsafeMaia -> 0.66f
+                    isPromotedSafe && hasAnyBlunder -> 1.08f
+                    displayIdx == 0 -> 1.0f
+                    else -> 0.84f
+                }
+                val rankedColor = when (originalRank.coerceAtMost(2)) {
+                    0 -> cachedMaia1Color
+                    1 -> cachedMaia2Color
+                    else -> cachedMaia3Color
+                }
+                val arrowCol = when {
+                    isUnsafeMaia -> Color.rgb(239, 68, 68)
+                    isPromotedSafe && hasAnyBlunder -> Color.rgb(16, 185, 129)
+                    else -> rankedColor
+                }
+                if (isPromotedSafe) {
+                    drawSafeMoveGlowingSquares(canvas, rec.move, sqW, sqH, Color.rgb(16, 185, 129), strong = true)
+                }
+                drawCustomArrow(canvas, rec.move, arrowCol, 0f, sqSize, alphaScale, widthScale, dashed = isUnsafeMaia)
+                if (prefs.showEvalTags) {
+                    val ratingTag = when {
+                        originalRank == 0 -> "${rec.elo ?: prefs.maiaElo1}"
+                        originalRank == 1 && rec.elo != null -> "${rec.elo}"
+                        else -> if (uiLanguageBn) "বিকল্প" else "Alt"
+                    }
+                    val tagBody = when {
+                        isUnsafeMaia -> if (uiLanguageBn) "✕ খেলবেন না" else "✕ Avoid"
+                        rec.mateIn == 1 -> if (uiLanguageBn) "★ মেট ১" else "★ Mate 1"
+                        isPromotedSafe && hasAnyBlunder -> "${if (uiLanguageBn) "✓ নিরাপদ" else "✓ Safe"} · ${rec.tagText}"
+                        originalRank == 0 && analysis.dualEloAgreedOnTop -> "★ $ratingTag"
+                        else -> "$ratingTag · ${rec.tagText}"
+                    }
+                    val pillColor = if (isUnsafeMaia) Color.rgb(239, 68, 68) else arrowCol
+                    drawSingleTagPill(
+                        canvas, tx, ty, sqSize, tagBody, pillColor,
+                        rec.mateIn == 1 || (isPromotedSafe && hasAnyBlunder), isUnsafeMaia
+                    )
+                }
+            }
+        }
+
+        // Feature #10: Smart Multi-Branch Pre-Move Dots + Main Black Premove Arrow
+        if (premoveBranchDestinations.isNotEmpty()) {
+            drawPremoveBranchDots(canvas, sqSize)
+        }
+        premoveArrowMove?.let { drawPremoveBlackArrow(canvas, it, sqSize) }
+
+        // Feature #2: Defense flash highlight when user taps threat alert pill
+        defenseFlashMove?.let { defMv ->
+            drawSafeMoveGlowingSquares(canvas, defMv, sqW, sqH, Color.parseColor("#38BDF8"), strong = true)
+            drawCustomArrow(canvas, defMv, Color.parseColor("#38BDF8"), 0f, sqSize, 1.0f, 1.05f, dashed = false, registerForTap = false)
+        }
+
+        // Feature #3: Interactive candidate preview & "Why is this bad?" ghost counter-reply arrow
+        previewMove?.let { mv ->
+            val (fx, fy) = squareCenter(mv.from)
+            val (tx, ty) = squareCenter(mv.to)
+            val accent = if (counterPreviewMove != null) Color.parseColor("#F59E0B") else Color.parseColor("#38BDF8")
+            botHighlightFillPaint.color = Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent))
+            botHighlightPaint.color = Color.argb(235, Color.red(accent), Color.green(accent), Color.blue(accent))
+            botHighlightPaint.strokeWidth = (sqSize * 0.055f).coerceIn(3f, 6f)
+            val (toRow, toCol) = ChessBoard.squareToVisualRowCol(mv.to, isFlipped)
+            val toL = boardRect.left + toCol * sqW
+            val toT = boardRect.top + toRow * sqH
+            val inset = sqSize * 0.08f
+            canvas.drawRoundRect(toL + inset, toT + inset, toL + sqW - inset, toT + sqH - inset, sqSize * 0.16f, sqSize * 0.16f, botHighlightFillPaint)
+            canvas.drawRoundRect(toL + inset, toT + inset, toL + sqW - inset, toT + sqH - inset, sqSize * 0.16f, sqSize * 0.16f, botHighlightPaint)
+            pinLaserPaint.color = accent
+            pinLaserPaint.strokeWidth = (sqSize * 0.05f).coerceIn(2.5f, 5f)
+            canvas.drawLine(fx, fy, tx, ty, pinLaserPaint)
+        }
+        counterPreviewMove?.let { reply ->
+            drawThreatArrow(canvas, ImmediateThreat(reply, 5, isMateThreat = false, label = if (uiLanguageBn) "পাল্টা চাল!" else "Punish!"), sqSize, isSecondary = false)
+        }
+
+        punishTargetSquare?.let { pSq ->
+            val (pRow, pCol) = ChessBoard.squareToVisualRowCol(pSq, isFlipped)
+            val pL = boardRect.left + pCol * sqW
+            val pT = boardRect.top + pRow * sqH
+            val inset = sqSize * 0.06f
+            hangingFillPaint.color = Color.argb(38, 250, 204, 21)
+            hangingBorderPaint.color = Color.parseColor("#FACC15")
+            hangingBorderPaint.strokeWidth = (sqSize * 0.048f).coerceIn(2.4f, 5.2f)
+            canvas.drawRoundRect(pL + inset, pT + inset, pL + sqW - inset, pT + sqH - inset, sqSize * 0.18f, sqSize * 0.18f, hangingFillPaint)
+            canvas.drawRoundRect(pL + inset, pT + inset, pL + sqW - inset, pT + sqH - inset, sqSize * 0.18f, sqSize * 0.18f, hangingBorderPaint)
+            val (px, py) = squareCenter(pSq)
+            if (prefs.showEvalTags) {
+                drawSingleTagPill(
+                    canvas, px, py - sqSize * 0.25f, sqSize,
+                    if (uiLanguageBn) "⚡ শাস্তি" else "⚡ Punish",
+                    Color.parseColor("#F59E0B"),
+                    highlightBorder = true,
+                    isDangerFill = false
+                )
+            }
+        }
+
+        for (motif in tacticalMotifs) {
+            drawTacticalMotifBadge(canvas, motif, sqW, sqH)
+        }
+
+        liveBadge?.let { badge ->
+            drawMoveClassificationBadge(canvas, badge, sqW, sqH)
+        }
+
+        val alertMsg = boardAlertText
+        if (alertMsg != null && boardAlertKind > 0) {
+            drawBoardAlertPill(canvas, alertMsg, boardAlertKind, sqSize)
+        }
+    }
+
+    private fun drawMoveTrailAndCaptureRipple(canvas: Canvas, sqW: Float, sqH: Float, sqSize: Float) {
+        val fromSq = lastPlayedFromSq
+        val toSq = lastPlayedToSq
+        val inset = sqSize * 0.04f
+        val corner = sqSize * 0.12f
+        if (fromSq != null) {
+            val (row, col) = ChessBoard.squareToVisualRowCol(fromSq, isFlipped)
+            val l = boardRect.left + col * sqW + inset
+            val t = boardRect.top + row * sqH + inset
+            squareRect.set(l, t, l + sqW - inset * 2, t + sqH - inset * 2)
+            hangingFillPaint.color = Color.argb(24, 56, 189, 248)
+            canvas.drawRoundRect(squareRect, corner, corner, hangingFillPaint)
+        }
+        if (toSq != null) {
+            val (row, col) = ChessBoard.squareToVisualRowCol(toSq, isFlipped)
+            val l = boardRect.left + col * sqW + inset
+            val t = boardRect.top + row * sqH + inset
+            squareRect.set(l, t, l + sqW - inset * 2, t + sqH - inset * 2)
+            hangingFillPaint.color = Color.argb(34, 56, 189, 248)
+            hangingBorderPaint.color = Color.argb(120, 56, 189, 248)
+            hangingBorderPaint.strokeWidth = (sqSize * 0.024f).coerceIn(1.5f, 3f)
+            canvas.drawRoundRect(squareRect, corner, corner, hangingFillPaint)
+            canvas.drawRoundRect(squareRect, corner, corner, hangingBorderPaint)
+
+            if (captureRippleProgress < 0.99f) {
+                val cx = l + (sqW - inset * 2) / 2f
+                val cy = t + (sqH - inset * 2) / 2f
+                val r = sqSize * (0.28f + captureRippleProgress * 0.44f)
+                badgeRipplePaint.color = Color.argb(((1f - captureRippleProgress) * 195f).toInt().coerceIn(0, 195), 56, 189, 248)
+                badgeRipplePaint.strokeWidth = (sqSize * 0.055f * (1f - captureRippleProgress * 0.55f)).coerceAtLeast(2f)
+                canvas.drawCircle(cx, cy, r, badgeRipplePaint)
+            }
+        }
+    }
+
+    private fun drawKingEscapeNet(canvas: Canvas, sqW: Float, sqH: Float, sqSize: Float) {
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val dotR = (sqSize * 0.085f * badgeScale).coerceIn(4.5f, 11f)
+        for (info in kingEscapeInfos) {
+            if (!info.isOurKing) continue
+            for (safeSq in info.safeSquares) {
+                val (cx, cy) = squareCenter(safeSq)
+                dotPaint.color = Color.argb(165, 16, 185, 129)
+                canvas.drawCircle(cx, cy, dotR, dotPaint)
+                badgeBorderPaint.color = Color.argb(215, 209, 250, 229)
+                badgeBorderPaint.strokeWidth = 1.6f
+                canvas.drawCircle(cx, cy, dotR, badgeBorderPaint)
+            }
+            for (blockedSq in info.dangerSquares.take(4)) {
+                val (row, col) = ChessBoard.squareToVisualRowCol(blockedSq, isFlipped)
+                val bx = boardRect.left + (col + 0.82f) * sqW
+                val by = boardRect.top + (row + 0.18f) * sqH
+                val cr = (sqSize * 0.06f * badgeScale).coerceIn(3f, 7f)
+                dangerBorderPaint.alpha = 165
+                dangerBorderPaint.strokeWidth = (sqSize * 0.025f).coerceIn(1.6f, 3f)
+                canvas.drawLine(bx - cr, by - cr, bx + cr, by + cr, dangerBorderPaint)
+                canvas.drawLine(bx + cr, by - cr, bx - cr, by + cr, dangerBorderPaint)
+            }
+        }
+    }
+
+    private fun drawPremoveBranchDots(canvas: Canvas, sqSize: Float) {
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val r = (sqSize * 0.11f * badgeScale).coerceIn(6f, 15f)
+        for (sq in premoveBranchDestinations) {
+            val (cx, cy) = squareCenter(sq)
+            dotPaint.color = Color.argb(210, 15, 23, 42)
+            canvas.drawCircle(cx, cy, r + 2.5f, dotPaint)
+            badgeBorderPaint.color = Color.argb(235, 34, 211, 238)
+            badgeBorderPaint.strokeWidth = 2.2f
+            canvas.drawCircle(cx, cy, r, badgeBorderPaint)
+        }
+    }
+
+    private fun drawTacticalMotifBadge(canvas: Canvas, motif: TacticalMotif, sqW: Float, sqH: Float) {
+        val sqSize = minOf(sqW, sqH)
+        if ((motif.type == TacticalMotifType.PIN || motif.type == TacticalMotifType.SKEWER) &&
+            motif.pinnerSquare != null && motif.anchorSquare != null
+        ) {
+            val (px, py) = squareCenter(motif.pinnerSquare)
+            val (ax, ay) = squareCenter(motif.anchorSquare)
+            pinLaserPaint.color = if (motif.isEnemyThreat) Color.argb(200, 239, 68, 68) else Color.argb(185, 245, 158, 11)
+            pinLaserPaint.strokeWidth = (sqSize * 0.055f).coerceIn(3f, 6f)
+            if (prefs.arrowAnimationEnabled) {
+                pinLaserPaint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), pinPhaseOffset)
+            } else {
+                pinLaserPaint.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+            }
+            canvas.drawLine(px, py, ax, ay, pinLaserPaint)
+        }
+        val (row, col) = ChessBoard.squareToVisualRowCol(motif.square, isFlipped)
+        val sqLeft = boardRect.left + col * sqW
+        val sqTop = boardRect.top + row * sqH
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val r = (sqSize * 0.16f * badgeScale).coerceIn(9f, 22f)
+        val badgeRect = reserveSquareBadgeRect(sqLeft, sqTop, sqW, sqH, r * 2f, r * 2f, preferBottom = true)
+        val cx = badgeRect.centerX()
+        val cy = badgeRect.centerY()
+        moveBadgeFillPaint.color = when {
+            motif.isEnemyThreat -> Color.argb(242, 220, 38, 38)
+            motif.type == TacticalMotifType.FORK -> Color.argb(242, 217, 119, 6)
+            motif.type == TacticalMotifType.SKEWER -> Color.argb(242, 14, 165, 233)
+            else -> Color.argb(242, 168, 85, 247)
+        }
+        canvas.drawCircle(cx, cy, r, moveBadgeFillPaint)
+        moveBadgeRingPaint.strokeWidth = (sqSize * 0.02f).coerceIn(1.2f, 2.2f)
+        canvas.drawCircle(cx, cy, r, moveBadgeRingPaint)
+        moveBadgeSymbolPaint.color = Color.WHITE
+        moveBadgeSymbolPaint.textSize = r * 1.05f
+        canvas.drawText(motif.type.symbol, cx, cy - (moveBadgeSymbolPaint.fontMetrics.ascent + moveBadgeSymbolPaint.fontMetrics.descent) / 2f, moveBadgeSymbolPaint)
+    }
+
+    private fun drawMoveClassificationBadge(canvas: Canvas, badge: LiveMoveBadge, sqW: Float, sqH: Float) {
+        val (row, col) = ChessBoard.squareToVisualRowCol(badge.targetSquare, isFlipped)
+        val sqLeft = boardRect.left + col * sqW
+        val sqTop = boardRect.top + row * sqH
+
+        val baseSize = (minOf(sqW, sqH) * 0.48f * prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)).coerceIn(24f, 68f)
+        val halfBase = baseSize / 2f
+        val cx = (sqLeft + sqW - halfBase * 0.58f).coerceAtMost(width - halfBase - 4f)
+        val cy = (sqTop + halfBase * 0.58f).coerceAtLeast(halfBase + 4f)
+        val tierColor = Color.parseColor(badge.tier.colorHex)
+
+        if (badgeRippleProgress < 0.99f) {
+            val rippleRadius = halfBase * (0.95f + badgeRippleProgress * 1.15f)
+            val rippleAlpha = ((1f - badgeRippleProgress) * 210f).toInt().coerceIn(0, 210)
+            badgeRipplePaint.color = Color.argb(rippleAlpha, Color.red(tierColor), Color.green(tierColor), Color.blue(tierColor))
+            badgeRipplePaint.strokeWidth = (baseSize * 0.11f * (1f - badgeRippleProgress * 0.5f)).coerceAtLeast(2f)
+            canvas.drawCircle(cx, cy, rippleRadius, badgeRipplePaint)
+        }
+
+        val size = baseSize * badgePopScale.coerceAtLeast(0.1f)
+        val half = size / 2f
+        val cornerR = size * 0.20f
+
+        badgeShadowPaint.color = Color.argb(55, 0, 0, 0)
+        squareRect.set(cx - half - 3f, cy - half + 2f, cx + half + 3f, cy + half + 8f)
+        canvas.drawRoundRect(squareRect, cornerR + 3f, cornerR + 3f, badgeShadowPaint)
+
+        badgeShadowPaint.color = Color.argb(125, 0, 0, 0)
+        squareRect.set(cx - half - 1f, cy - half + 2.5f, cx + half + 1f, cy + half + 5f)
+        canvas.drawRoundRect(squareRect, cornerR + 1f, cornerR + 1f, badgeShadowPaint)
+
+        val drawable = badgeDrawables[badge.tier]
+        if (drawable != null) {
+            drawable.setBounds(
+                (cx - half).toInt(), (cy - half).toInt(),
+                (cx + half).toInt(), (cy + half).toInt()
+            )
+            drawable.draw(canvas)
+        } else {
+            moveBadgeFillPaint.color = tierColor
+            squareRect.set(cx - half, cy - half, cx + half, cy + half)
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, moveBadgeFillPaint)
+        }
+
+        badgeRimPaint.strokeWidth = (baseSize * 0.045f).coerceIn(1.5f, 2.8f)
+        squareRect.set(cx - half, cy - half, cx + half, cy + half)
+        canvas.drawRoundRect(squareRect, cornerR, cornerR, badgeRimPaint)
+    }
+
+    private fun drawSmartKingSafetyBadges(canvas: Canvas, sqW: Float, sqH: Float) {
+        val sqSize = minOf(sqW, sqH)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val kings = listOf(
+            whiteKingSquare to boardInsights.whiteKingSafety,
+            blackKingSquare to boardInsights.blackKingSafety
+        )
+        for ((sq, level) in kings) {
+            if (sq == null) continue
+            val col = if (isFlipped) 7 - sq.file else sq.file
+            val row = if (isFlipped) sq.rank else 7 - sq.rank
+            val sqLeft = boardRect.left + col * sqW
+            val sqTop = boardRect.top + row * sqH
+            val sqRight = sqLeft + sqW
+            val sqBottom = sqTop + sqH
+
+            val badgeOnSameSquare = liveBadge?.targetSquare == sq
+            if (level == KingSafetyLevel.SAFE) {
+                val r = (sqSize * 0.165f * badgeScale).coerceIn(9f, 26f)
+                val cx = if (badgeOnSameSquare) sqLeft + r + 3f else sqRight - r - 3f
+                val cy = sqTop + r + 3f
+                kingBadgeBgPaint.color = Color.argb(228, 16, 185, 129)
+                canvas.drawCircle(cx, cy, r, kingBadgeBgPaint)
+                kingBadgeBorderPaint.color = Color.argb(235, 255, 255, 255)
+                kingBadgeBorderPaint.strokeWidth = (1.8f * badgeScale).coerceIn(1.3f, 2.6f)
+                canvas.drawCircle(cx, cy, r, kingBadgeBorderPaint)
+                kingBadgeTextPaint.textSize = (r * 1.28f).coerceIn(11f, 30f)
+                val fm = kingBadgeTextPaint.fontMetrics
+                canvas.drawText("✓", cx, cy - (fm.ascent + fm.descent) / 2f, kingBadgeTextPaint)
+                placedTagRects.add(RectF(cx - r - 2f, cy - r - 2f, cx + r + 2f, cy + r + 2f))
+            } else {
+                val isDanger = level == KingSafetyLevel.DANGER
+                if (isDanger) {
+                    val pad = (sqSize * 0.04f).coerceIn(2f, 4.5f)
+                    kingBadgeBorderPaint.color = Color.argb((150 + 90 * dangerPulsePhase).toInt().coerceIn(0, 255), 239, 68, 68)
+                    kingBadgeBorderPaint.strokeWidth = (sqSize * 0.055f).coerceIn(2.6f, 5.0f)
+                    canvas.drawRoundRect(
+                        sqLeft + pad, sqTop + pad, sqRight - pad, sqBottom - pad,
+                        sqSize * 0.12f, sqSize * 0.12f, kingBadgeBorderPaint
+                    )
+                }
+                val label = if (isDanger) {
+                    if (uiLanguageBn) "ঝুঁকি" else "Risk"
+                } else {
+                    if (uiLanguageBn) "খোলা" else "Open"
+                }
+                kingBadgeTextPaint.textSize = (sqSize * 0.21f * badgeScale).coerceIn(12f, 30f)
+                val tw = kingBadgeTextPaint.measureText(label)
+                val pillW = tw + 16f * badgeScale
+                val pillH = (sqSize * 0.30f * badgeScale).coerceIn(18f, 40f)
+                val pCandidates = arrayOf(
+                    if (badgeOnSameSquare) floatArrayOf(sqLeft + 2f, sqTop + 2f) else floatArrayOf(sqRight - pillW - 2f, sqTop + 2f),
+                    floatArrayOf(sqLeft + 2f, sqTop + 2f),
+                    floatArrayOf(sqLeft + 2f, sqBottom - pillH - 2f),
+                    floatArrayOf(sqRight - pillW - 2f, sqBottom - pillH - 2f)
+                )
+                var chosen = RectF()
+                for (i in pCandidates.indices) {
+                    val l = pCandidates[i][0].coerceIn(boardRect.left + 2f, (boardRect.right - pillW - 2f).coerceAtLeast(boardRect.left + 2f))
+                    val t = pCandidates[i][1].coerceIn(boardRect.top + 2f, (boardRect.bottom - pillH - 2f).coerceAtLeast(boardRect.top + 2f))
+                    val rct = RectF(l, t, l + pillW, t + pillH)
+                    if (i == 0) chosen = rct
+                    if (placedTagRects.none { RectF.intersects(it, rct) }) {
+                        chosen = rct
+                        break
+                    }
+                }
+                kingBadgeBgPaint.color = if (isDanger) Color.argb(242, 220, 38, 38) else Color.argb(238, 217, 119, 6)
+                canvas.drawRoundRect(chosen, pillH / 2f, pillH / 2f, kingBadgeBgPaint)
+                kingBadgeBorderPaint.color = Color.argb(220, 255, 255, 255)
+                kingBadgeBorderPaint.strokeWidth = (1.6f * badgeScale).coerceIn(1.2f, 2.4f)
+                canvas.drawRoundRect(chosen, pillH / 2f, pillH / 2f, kingBadgeBorderPaint)
+                val fm = kingBadgeTextPaint.fontMetrics
+                canvas.drawText(label, chosen.centerX(), chosen.centerY() - (fm.ascent + fm.descent) / 2f, kingBadgeTextPaint)
+                placedTagRects.add(chosen)
+            }
+        }
+    }
+
+    private fun drawPassedPawnHighlights(canvas: Canvas, sqW: Float, sqH: Float) {
+        val sqSize = minOf(sqW, sqH)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        passedPawnBorderPaint.strokeWidth = (sqSize * 0.028f).coerceIn(1.6f, 3.4f)
+        for (pp in passedPawns) {
+            val (row, col) = ChessBoard.squareToVisualRowCol(pp.square, isFlipped)
+            val left = boardRect.left + col * sqW
+            val top = boardRect.top + row * sqH
+            val accent = when {
+                pp.isUnstoppable -> Color.rgb(250, 204, 21)
+                pp.isWhite -> Color.rgb(52, 211, 153)
+                else -> Color.rgb(56, 189, 248)
+            }
+            passedPawnFillPaint.color = Color.argb(if (pp.isUnstoppable) 44 else 24, Color.red(accent), Color.green(accent), Color.blue(accent))
+            passedPawnBorderPaint.color = Color.argb(if (pp.isUnstoppable) 220 else 168, Color.red(accent), Color.green(accent), Color.blue(accent))
+            val pad = sqSize * 0.075f
+            squareRect.set(left + pad, top + pad, left + sqW - pad, top + sqH - pad)
+            val cornerR = sqSize * 0.16f
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, passedPawnFillPaint)
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, passedPawnBorderPaint)
+
+            // Feature #5: Promotion race runway + Unstoppable Queen crown badge
+            if ((pp.stepsToPromote in 1..3 || pp.isUnstoppable) && !prefs.stealthDotMode) {
+                val promoRank = if (pp.isWhite) 7 else 0
+                val promoSq = Square.of(pp.square.file, promoRank)
+                val (px, py) = squareCenter(pp.square)
+                val (qx, qy) = squareCenter(promoSq)
+                val prevEffect = pinLaserPaint.pathEffect
+                pinLaserPaint.color = Color.argb(if (pp.isUnstoppable) 220 else 180, Color.red(accent), Color.green(accent), Color.blue(accent))
+                pinLaserPaint.strokeWidth = (sqSize * 0.045f).coerceIn(2.2f, 4.8f)
+                pinLaserPaint.pathEffect = DashPathEffect(floatArrayOf((sqSize * 0.12f).coerceIn(6f, 12f), (sqSize * 0.09f).coerceIn(5f, 9f)), 0f)
+                canvas.drawLine(px, py, qx, qy, pinLaserPaint)
+                pinLaserPaint.pathEffect = prevEffect
+
+                val crownR = (sqSize * 0.155f * badgeScale).coerceIn(9f, 22f)
+                moveBadgeFillPaint.color = Color.argb(236, 12, 22, 38)
+                canvas.drawCircle(qx, qy, crownR, moveBadgeFillPaint)
+                badgeBorderPaint.color = accent
+                badgeBorderPaint.strokeWidth = (sqSize * 0.018f * badgeScale).coerceIn(1.2f, 2.6f)
+                canvas.drawCircle(qx, qy, crownR, badgeBorderPaint)
+                moveBadgeSymbolPaint.color = if (pp.isUnstoppable) Color.rgb(250, 204, 21) else Color.WHITE
+                moveBadgeSymbolPaint.textSize = crownR * 1.10f
+                val fm = moveBadgeSymbolPaint.fontMetrics
+                canvas.drawText(if (pp.isUnstoppable) "👑" else "${pp.stepsToPromote}", qx, qy - (fm.ascent + fm.descent) / 2f, moveBadgeSymbolPaint)
+            }
+
+            val movingUp = (pp.isWhite && !isFlipped) || (!pp.isWhite && isFlipped)
+            val chipLabel = if (pp.isUnstoppable) "⚡Q" else "↑${pp.stepsToPromote}"
+            moveBadgeSymbolPaint.textSize = (sqSize * 0.165f * badgeScale).coerceIn(10f, 22f)
+            val chipW = (moveBadgeSymbolPaint.measureText(chipLabel) + sqSize * 0.12f * badgeScale).coerceAtLeast(sqSize * 0.30f * badgeScale)
+            val chipH = (sqSize * 0.25f * badgeScale).coerceIn(14f, 34f)
+            val chipRect = reserveSquareBadgeRect(left, top, sqW, sqH, chipW, chipH, preferBottom = !movingUp)
+            badgeBgPaint.color = Color.argb(232, 12, 22, 38)
+            canvas.drawRoundRect(chipRect, chipH / 2f, chipH / 2f, badgeBgPaint)
+            badgeBorderPaint.color = Color.argb(220, Color.red(accent), Color.green(accent), Color.blue(accent))
+            badgeBorderPaint.strokeWidth = (sqSize * 0.016f * badgeScale).coerceIn(1.1f, 2.2f)
+            canvas.drawRoundRect(chipRect, chipH / 2f, chipH / 2f, badgeBorderPaint)
+            moveBadgeSymbolPaint.color = accent
+            val fmChip = moveBadgeSymbolPaint.fontMetrics
+            canvas.drawText(chipLabel, chipRect.centerX(), chipRect.centerY() - (fmChip.ascent + fmChip.descent) / 2f, moveBadgeSymbolPaint)
+        }
+    }
+
+    private fun drawHangingHighlights(canvas: Canvas, sqW: Float, sqH: Float) {
+        val sqSize = minOf(sqW, sqH)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        hangingBorderPaint.color = Color.argb(228, 245, 158, 11)
+        hangingBorderPaint.strokeWidth = (sqSize * 0.036f).coerceIn(2.0f, 4.4f)
+        hangingFillPaint.color = Color.argb(34, 245, 158, 11)
+        for (item in hangingPieces) {
+            val (row, col) = ChessBoard.squareToVisualRowCol(Square(item.squareIdx), isFlipped)
+            val left = boardRect.left + col * sqW
+            val top = boardRect.top + row * sqH
+            val pad = sqSize * 0.07f
+            val sqLeft = left + pad
+            val sqTop = top + pad
+            val sqRight = left + sqW - pad
+            val sqBottom = top + sqH - pad
+            val cornerR = sqSize * 0.17f
+            squareRect.set(sqLeft, sqTop, sqRight, sqBottom)
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, hangingFillPaint)
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, hangingBorderPaint)
+
+            val gainLabel = "+${item.netGainPawns}"
+            val textSize = (sqSize * 0.20f * badgeScale).coerceIn(11f, 26f)
+            moveBadgeSymbolPaint.textSize = textSize
+            val pillH = (sqSize * 0.27f * badgeScale).coerceIn(16f, 34f)
+            val pillW = moveBadgeSymbolPaint.measureText(gainLabel) + pillH * 0.68f
+            val rect = reserveSquareBadgeRect(left, top, sqW, sqH, pillW, pillH, preferBottom = false)
+            val prevBg = badgeBgPaint.color
+            badgeBgPaint.color = Color.argb(240, 120, 53, 15)
+            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBgPaint)
+            badgeBgPaint.color = prevBg
+            badgeBorderPaint.color = Color.rgb(251, 191, 36)
+            badgeBorderPaint.strokeWidth = (sqSize * 0.016f * badgeScale).coerceIn(1.2f, 2.2f)
+            canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBorderPaint)
+            moveBadgeSymbolPaint.color = Color.WHITE
+            val fm = moveBadgeSymbolPaint.fontMetrics
+            canvas.drawText(gainLabel, rect.centerX(), rect.centerY() - (fm.ascent + fm.descent) / 2f, moveBadgeSymbolPaint)
+        }
+    }
+
+    /**
+     * Animated Red Attack Square v2:
+     * 1. Breathing crimson radial glow fill
+     * 2. Expanding shockwave perimeter halo
+     * 3. Marching orbital dashed threat outline
+     * 4. Dynamic inward-snapping corner brackets
+     * 5. Severity-scaled crisp -N danger pill (scaled with boardBadgeScale)
+     */
+    private fun drawDangerSquarePulses(canvas: Canvas, sqW: Float, sqH: Float) {
+        val sqSize = minOf(sqW, sqH)
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val anim = if (prefs.arrowAnimationEnabled) dangerPulsePhase else 0.8f
+        val basePad = sqSize * (0.045f + (1f - anim) * 0.025f)
+        val arm = sqSize * (0.20f + anim * 0.055f)
+        val cornerR = sqSize * 0.16f
+
+        dangerBorderPaint.strokeWidth = (sqSize * (0.048f + anim * 0.014f)).coerceIn(3f, 6.8f)
+        dangerBorderPaint.strokeCap = Paint.Cap.ROUND
+        dangerBorderPaint.strokeJoin = Paint.Join.ROUND
+
+        val dashLen = (sqSize * 0.13f).coerceIn(6f, 14f)
+        val gapLen = (sqSize * 0.09f).coerceIn(4f, 10f)
+        dangerOrbitPaint.strokeWidth = (sqSize * 0.024f).coerceIn(1.6f, 3.2f)
+        dangerOrbitPaint.pathEffect = DashPathEffect(floatArrayOf(dashLen, gapLen), if (prefs.arrowAnimationEnabled) dangerOrbitOffset else 0f)
+
+        for (item in dangerPieces) {
+            val isCritical = item.netGainPawns >= 5
+            val (row, col) = ChessBoard.squareToVisualRowCol(Square(item.squareIdx), isFlipped)
+            val sqLeft = boardRect.left + col * sqW
+            val sqTop = boardRect.top + row * sqH
+            val cx = sqLeft + sqW * 0.5f
+            val cy = sqTop + sqH * 0.5f
+            val l = sqLeft + basePad
+            val t = sqTop + basePad
+            val r = sqLeft + sqW - basePad
+            val b = sqTop + sqH - basePad
+            squareRect.set(l, t, r, b)
+
+            // 1. Breathing crimson radial inner glow
+            val innerAlpha = ((if (isCritical) 48 else 32) + anim * (if (isCritical) 52 else 36)).toInt().coerceIn(24, 115)
+            val rimAlpha = ((if (isCritical) 90 else 65) + anim * 60).toInt().coerceIn(50, 175)
+            dangerFillPaint.alpha = 255
+            dangerFillPaint.shader = RadialGradient(
+                cx, cy, sqSize * 0.56f,
+                intArrayOf(
+                    Color.argb((innerAlpha * 0.45f).toInt(), 239, 68, 68),
+                    Color.argb(rimAlpha, 220, 38, 38)
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, dangerFillPaint)
+            dangerFillPaint.shader = null
+
+            // 2. Expanding outer shockwave ring
+            if (prefs.arrowAnimationEnabled && !prefs.batterySaverAnimations) {
+                val waveT = ((anim - 0.28f) / 0.72f).coerceIn(0f, 1f)
+                val expandPx = sqSize * 0.055f * waveT
+                val waveAlpha = ((1f - waveT) * (if (isCritical) 170f else 120f)).toInt().coerceIn(0, 180)
+                if (waveAlpha > 8) {
+                    dangerWavePaint.color = Color.argb(waveAlpha, 248, 113, 113)
+                    dangerWavePaint.strokeWidth = (sqSize * 0.025f * (1f - waveT * 0.5f)).coerceAtLeast(1.4f)
+                    canvas.drawRoundRect(l - expandPx, t - expandPx, r + expandPx, b + expandPx, cornerR + expandPx, cornerR + expandPx, dangerWavePaint)
+                }
+            }
+
+            // 3. Marching orbital dashed perimeter
+            dangerOrbitPaint.color = Color.argb((140 + anim * 95).toInt().coerceIn(120, 240), 252, 165, 165)
+            canvas.drawRoundRect(squareRect, cornerR, cornerR, dangerOrbitPaint)
+
+            // 4. Snapping neon crimson corner brackets
+            dangerBorderPaint.color = if (isCritical) Color.rgb(248, 113, 113) else Color.rgb(239, 68, 68)
+            dangerBorderPaint.alpha = (185 + 70 * anim).toInt().coerceIn(170, 255)
+            canvas.drawLine(l, t, l + arm, t, dangerBorderPaint)
+            canvas.drawLine(l, t, l, t + arm, dangerBorderPaint)
+            canvas.drawLine(r, t, r - arm, t, dangerBorderPaint)
+            canvas.drawLine(r, t, r, t + arm, dangerBorderPaint)
+            canvas.drawLine(l, b, l + arm, b, dangerBorderPaint)
+            canvas.drawLine(l, b, l, b - arm, dangerBorderPaint)
+            canvas.drawLine(r, b, r - arm, b, dangerBorderPaint)
+            canvas.drawLine(r, b, r, b - arm, dangerBorderPaint)
+
+            // 5. Severity-scaled danger loss pill (-N or !)
+            val lossText = if (item.netGainPawns >= 10) "!" else "-${item.netGainPawns}"
+            moveBadgeSymbolPaint.textSize = (sqSize * 0.18f * badgeScale).coerceIn(10f, 24f)
+            val pillH = (sqSize * 0.255f * badgeScale).coerceIn(16f, 34f)
+            val pillW = (moveBadgeSymbolPaint.measureText(lossText) + pillH * 0.62f).coerceAtLeast(pillH)
+            val dotRect = reserveSquareBadgeRect(sqLeft, sqTop, sqW, sqH, pillW, pillH, preferBottom = false)
+            val bx = dotRect.centerX()
+            val by = dotRect.centerY()
+            if (prefs.arrowAnimationEnabled) {
+                val pulseRingR = (pillH * 0.56f) * (1.06f + anim * 0.34f)
+                badgeRipplePaint.color = Color.argb(((1f - anim * 0.65f) * 195f).toInt().coerceIn(30, 195), 239, 68, 68)
+                badgeRipplePaint.strokeWidth = (sqSize * 0.02f).coerceIn(1.2f, 2.5f)
+                canvas.drawCircle(bx, by, pulseRingR, badgeRipplePaint)
+            }
+            moveBadgeFillPaint.color = if (isCritical) Color.argb(246, 185, 28, 28) else Color.argb(242, 220, 38, 38)
+            canvas.drawRoundRect(dotRect, pillH / 2f, pillH / 2f, moveBadgeFillPaint)
+            moveBadgeRingPaint.strokeWidth = (sqSize * 0.018f * badgeScale).coerceIn(1.2f, 2.4f)
+            canvas.drawRoundRect(dotRect, pillH / 2f, pillH / 2f, moveBadgeRingPaint)
+            moveBadgeSymbolPaint.color = Color.WHITE
+            val fm = moveBadgeSymbolPaint.fontMetrics
+            canvas.drawText(lossText, bx, by - (fm.ascent + fm.descent) / 2f, moveBadgeSymbolPaint)
+        }
+        dangerOrbitPaint.pathEffect = null
+    }
+
+    private fun reserveSquareBadgeRect(
+        sqLeft: Float,
+        sqTop: Float,
+        sqW: Float,
+        sqH: Float,
+        pillW: Float,
+        pillH: Float,
+        preferBottom: Boolean
+    ): RectF {
+        val pad = (minOf(sqW, sqH) * 0.045f).coerceIn(2f, 5f)
+        val topLeft = floatArrayOf(sqLeft + pad, sqTop + pad)
+        val topRight = floatArrayOf(sqLeft + sqW - pillW - pad, sqTop + pad)
+        val botLeft = floatArrayOf(sqLeft + pad, sqTop + sqH - pillH - pad)
+        val botRight = floatArrayOf(sqLeft + sqW - pillW - pad, sqTop + sqH - pillH - pad)
+        val corners = if (preferBottom) arrayOf(botLeft, botRight, topLeft, topRight)
+        else arrayOf(topLeft, topRight, botLeft, botRight)
+
+        val minL = boardRect.left + 2f
+        val maxL = (boardRect.right - pillW - 2f).coerceAtLeast(minL)
+        val minT = boardRect.top + 2f
+        val maxT = (boardRect.bottom - pillH - 2f).coerceAtLeast(minT)
+        var fallback = RectF()
+        for (i in corners.indices) {
+            val l = corners[i][0].coerceIn(minL, maxL)
+            val t = corners[i][1].coerceIn(minT, maxT)
+            val r = RectF(l, t, l + pillW, t + pillH)
+            if (i == 0) fallback = r
+            if (placedTagRects.none { RectF.intersects(it, r) }) {
+                placedTagRects.add(RectF(r))
+                return r
+            }
+        }
+        placedTagRects.add(RectF(fallback))
+        return fallback
+    }
+
+    private fun drawBoardAlertPill(canvas: Canvas, text: String, kind: Int, sqSize: Float) {
+        val cleanText = text.trimStart()
+        val decoratedBase = when (kind) {
+            1 -> if (cleanText.startsWith("👑")) cleanText else "👑 $cleanText"
+            2 -> if (cleanText.startsWith("💣")) cleanText else "💣 ${cleanText.removePrefix("⚡").trimStart()}"
+            4 -> "🛡️ ${cleanText.removePrefix("⚠").removePrefix("🛡️").trimStart()}"
+            5 -> "🪤 ${cleanText.removePrefix("🎯").removePrefix("🪤").trimStart()}"
+            6 -> if (cleanText.startsWith("🚨")) cleanText else "🚨 $cleanText"
+            else -> if (cleanText.startsWith("⛔") || cleanText.startsWith("⚠")) cleanText else "⚠️ $cleanText"
+        }
+        val decoratedText = if (alertHasDefenseAction) {
+            "$decoratedBase · ${if (uiLanguageBn) "সমাধান দেখুন" else "Tap Fix"}"
+        } else {
+            decoratedBase
+        }
+        val animP = if (prefs.arrowAnimationEnabled) alertAnimProgress.coerceIn(0f, 1f) else 1f
+        alertTextPaint.textSize = (sqSize * 0.21f * prefs.boardBadgeScale.coerceIn(0.85f, 1.2f)).coerceIn(15f, 28f)
+        val maxW = boardRect.width() * 0.92f
+        var display = decoratedText
+        while (alertTextPaint.measureText(display) > maxW - sqSize * 0.45f && display.length > 14) {
+            display = display.dropLast(2) + "…"
+        }
+        val tw = alertTextPaint.measureText(display)
+        val padH = (sqSize * 0.22f).coerceIn(13f, 24f)
+        val padV = (sqSize * 0.105f).coerceIn(7f, 12f)
+        val pillW = (tw + padH * 2f).coerceAtMost(maxW)
+        val pillH = alertTextPaint.textSize + padV * 2f
+        val cx = boardRect.left + boardRect.width() / 2f
+        val slideOffset = (1f - animP) * -(sqSize * 0.26f)
+        val top = boardRect.top + (sqSize * 0.13f).coerceIn(8f, 17f) + slideOffset
+        val rect = RectF(cx - pillW / 2f, top, cx + pillW / 2f, top + pillH)
+        lastAlertPillRect.set(rect)
+        alertPillVisible = true
+
+        val shadowRect = RectF(rect.left, rect.top + 4f, rect.right, rect.bottom + 4f)
+        val radius = pillH / 2f
+        val alphaScale = animP
+
+        when (kind) {
+            1 -> {
+                alertBgPaint.color = Color.argb((240 * alphaScale).toInt(), 154, 52, 18)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 251, 146, 60)
+            }
+            2 -> {
+                alertBgPaint.color = Color.argb((240 * alphaScale).toInt(), 185, 28, 28)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 250, 204, 21)
+            }
+            4 -> {
+                alertBgPaint.color = Color.argb((242 * alphaScale).toInt(), 127, 29, 29)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 248, 113, 113)
+            }
+            5 -> {
+                alertBgPaint.color = Color.argb((242 * alphaScale).toInt(), 6, 78, 59)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 52, 211, 153)
+            }
+            6 -> {
+                alertBgPaint.color = Color.argb((242 * alphaScale).toInt(), 127, 29, 29)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 251, 191, 36)
+            }
+            else -> {
+                alertBgPaint.color = Color.argb((240 * alphaScale).toInt(), 153, 27, 27)
+                alertBorderPaint.color = Color.argb((255 * alphaScale).toInt(), 252, 165, 165)
+            }
+        }
+        alertShadowPaint.alpha = (115 * alphaScale).toInt()
+        alertTextPaint.alpha = (255 * alphaScale).toInt()
+        canvas.drawRoundRect(shadowRect, radius, radius, alertShadowPaint)
+        canvas.drawRoundRect(rect, radius, radius, alertBgPaint)
+        canvas.drawRoundRect(rect, radius, radius, alertBorderPaint)
+        val textY = rect.centerY() + alertTextPaint.textSize * 0.34f
+        canvas.drawText(display, cx, textY, alertTextPaint)
+        alertShadowPaint.alpha = 115
+        alertTextPaint.alpha = 255
+    }
+
+    private fun drawThreatArrow(canvas: Canvas, threat: ImmediateThreat, sqSize: Float, isSecondary: Boolean = false) {
+        val move = threat.move
+        val (sx, sy) = squareCenter(move.from)
+        val (ex, ey) = squareCenter(move.to)
+        val df = abs(move.to.file - move.from.file)
+        val dr = abs(move.to.rank - move.from.rank)
+        val isKnight = (df == 1 && dr == 2) || (df == 2 && dr == 1)
+
+        val baseColor = cachedThreatColor
+        val r = Color.red(baseColor)
+        val g = Color.green(baseColor)
+        val b = Color.blue(baseColor)
+        val scaleAlpha = if (isSecondary) 0.62f else 1.0f
+        val mainAlpha = (prefs.arrowOpacity * 228 * scaleAlpha).toInt().coerceIn(85, 242)
+        val glowAlpha = (mainAlpha * 0.34f).toInt().coerceIn(28, 98)
+
+        val shaftW = (sqSize * (if (isSecondary) 0.088f else 0.115f)).coerceIn(4.5f, 13f)
+        threatGlowPaint.color = Color.argb(glowAlpha, r, g, b)
+        threatGlowPaint.strokeWidth = shaftW * 2.15f
+        threatDashPaint.color = Color.argb(mainAlpha, r, g, b)
+        threatDashPaint.strokeWidth = shaftW
+        threatDashPaint.pathEffect = DashPathEffect(
+            floatArrayOf(18f, 12f),
+            if (prefs.arrowAnimationEnabled) -dangerOrbitOffset else 0f
+        )
+
+        val headLen = (sqSize * (if (isSecondary) 0.21f else 0.25f)).coerceIn(11f, 30f)
+        val headHalfW = (sqSize * (if (isSecondary) 0.14f else 0.17f)).coerceIn(7f, 21f)
+        val tipPullBack = sqSize * 0.18f
+
+        val finalCos: Float
+        val finalSin: Float
+        val tipX: Float
+        val tipY: Float
+
+        arrowPath.reset()
+        if (isKnight) {
+            val elbowX: Float
+            val elbowY: Float
+            if (dr > df) {
+                elbowX = sx; elbowY = ey
+            } else {
+                elbowX = ex; elbowY = sy
+            }
+            val startAngle = atan2((elbowY - sy).toDouble(), (elbowX - sx).toDouble())
+            val endAngle = atan2((ey - elbowY).toDouble(), (ex - elbowX).toDouble())
+            finalCos = cos(endAngle).toFloat()
+            finalSin = sin(endAngle).toFloat()
+            tipX = ex - finalCos * tipPullBack
+            tipY = ey - finalSin * tipPullBack
+
+            arrowPath.moveTo(sx + cos(startAngle).toFloat() * sqSize * 0.22f, sy + sin(startAngle).toFloat() * sqSize * 0.22f)
+            arrowPath.lineTo(elbowX, elbowY)
+            arrowPath.lineTo(tipX - finalCos * headLen * 0.55f, tipY - finalSin * headLen * 0.55f)
+        } else {
+            val angle = atan2((ey - sy).toDouble(), (ex - sx).toDouble())
+            finalCos = cos(angle).toFloat()
+            finalSin = sin(angle).toFloat()
+            tipX = ex - finalCos * tipPullBack
+            tipY = ey - finalSin * tipPullBack
+
+            arrowPath.moveTo(sx + finalCos * sqSize * 0.22f, sy + finalSin * sqSize * 0.22f)
+            arrowPath.lineTo(tipX - finalCos * headLen * 0.55f, tipY - finalSin * headLen * 0.55f)
+        }
+
+        canvas.drawPath(arrowPath, threatGlowPaint)
+        canvas.drawPath(arrowPath, threatDashPaint)
+        threatDashPaint.pathEffect = null
+
+        val chevColor = Color.argb(mainAlpha, r, g, b)
+        drawChevronHead(canvas, tipX, tipY, finalCos, finalSin, headLen, headHalfW, chevColor, withShadow = false)
+        drawChevronHead(
+            canvas,
+            tipX - finalCos * (headLen * 0.58f),
+            tipY - finalSin * (headLen * 0.58f),
+            finalCos, finalSin,
+            headLen * 0.82f, headHalfW * 0.82f,
+            Color.argb((mainAlpha * 0.80f).toInt(), r, g, b),
+            withShadow = false
+        )
+
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.85f, 1.25f)
+        val pulseScale = if (prefs.arrowAnimationEnabled) (0.94f + dangerPulsePhase * 0.14f) else 1f
+        val ringR = sqSize * 0.22f * badgeScale * pulseScale
+        val tick = sqSize * 0.10f * badgeScale
+        threatCrosshairPaint.color = Color.argb(mainAlpha, r, g, b)
+        threatCrosshairPaint.strokeWidth = (sqSize * 0.048f).coerceIn(2.5f, 5f)
+        canvas.drawCircle(ex, ey, ringR, threatCrosshairPaint)
+        canvas.drawLine(ex - ringR - tick, ey, ex - ringR * 0.55f, ey, threatCrosshairPaint)
+        canvas.drawLine(ex + ringR * 0.55f, ey, ex + ringR + tick, ey, threatCrosshairPaint)
+        canvas.drawLine(ex, ey - ringR - tick, ex, ey - ringR * 0.55f, threatCrosshairPaint)
+        canvas.drawLine(ex, ey + ringR * 0.55f, ex, ey + ringR + tick, threatCrosshairPaint)
+
+        if (prefs.showEvalTags && !isSecondary) {
+            val tag = when {
+                threat.isMateThreat -> "⚠ Mate 1!"
+                !threat.label.isNullOrBlank() -> "⚠ ${threat.label}"
+                else -> "⚠ -${threat.gainPawns}"
+            }
+            drawSingleTagPill(canvas, ex, ey - sqSize * 0.36f, sqSize, tag, baseColor, false, isDangerFill = true)
+        }
+    }
+
+    private fun drawOpeningTrapGuide(canvas: Canvas, trap: OpeningTrapAlert, sqSize: Float) {
+        val sqW = boardRect.width() / 8f
+        val sqH = boardRect.height() / 8f
+        trap.avoidMoveUci?.let { uci ->
+            val avoidMove = Move.fromUci(uci)
+            if (avoidMove != null) {
+                val (aRow, aCol) = ChessBoard.squareToVisualRowCol(avoidMove.to, isFlipped)
+                val aL = boardRect.left + aCol * sqW
+                val aT = boardRect.top + aRow * sqH
+                val inset = sqSize * 0.08f
+                hangingBorderPaint.color = Color.argb(200, 239, 68, 68)
+                hangingBorderPaint.strokeWidth = (sqSize * 0.04f).coerceIn(2f, 4f)
+                canvas.drawRoundRect(aL + inset, aT + inset, aL + sqW - inset, aT + sqH - inset, sqSize * 0.14f, sqSize * 0.14f, hangingBorderPaint)
+                val (ax, ay) = squareCenter(avoidMove.to)
+                drawSingleTagPill(
+                    canvas, ax, ay - sqSize * 0.28f, sqSize,
+                    if (uiLanguageBn) "⛔ এড়ান $uci" else "⛔ Avoid $uci",
+                    Color.parseColor("#EF4444"),
+                    highlightBorder = true, isDangerFill = true
+                )
+            }
+        }
+        trap.counterMoveUci?.let { uci ->
+            val counterMove = Move.fromUci(uci)
+            if (counterMove != null) {
+                val accent = if (trap.isDefense) Color.parseColor("#22D3EE") else Color.parseColor("#10B981")
+                val (cRow, cCol) = ChessBoard.squareToVisualRowCol(counterMove.to, isFlipped)
+                val cL = boardRect.left + cCol * sqW
+                val cT = boardRect.top + cRow * sqH
+                val inset = sqSize * 0.08f
+                hangingBorderPaint.color = accent
+                hangingBorderPaint.strokeWidth = (sqSize * 0.04f).coerceIn(2f, 4f)
+                canvas.drawRoundRect(cL + inset, cT + inset, cL + sqW - inset, cT + sqH - inset, sqSize * 0.14f, sqSize * 0.14f, hangingBorderPaint)
+                val (cx, cy) = squareCenter(counterMove.to)
+                val label = if (trap.isDefense) {
+                    if (uiLanguageBn) "🛡️ পাল্টা $uci" else "🛡️ Counter $uci"
+                } else {
+                    if (uiLanguageBn) "🪤 ফাঁদ $uci" else "🪤 Trap $uci"
+                }
+                drawSingleTagPill(
+                    canvas, cx, cy + sqSize * 0.30f, sqSize, label, accent,
+                    highlightBorder = true, isDangerFill = false
+                )
+            }
+        }
+    }
+
+    private fun drawSingleTagPill(
+        canvas: Canvas,
+        tx: Float,
+        ty: Float,
+        sqSize: Float,
+        text: String,
+        dotColor: Int,
+        highlightBorder: Boolean,
+        isDangerFill: Boolean = false
+    ) {
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        badgeTextPaint.textSize = (sqSize * 0.215f * badgeScale).coerceIn(13f, 34f)
+        val tw = badgeTextPaint.measureText(text)
+        val padH = sqSize * 0.11f * badgeScale
+        val padV = sqSize * 0.07f * badgeScale
+        val pillW = tw + padH * 2f
+        val pillH = badgeTextPaint.textSize + padV * 2f
+        val rect = resolveNonOverlappingTagRect(tx, ty, sqSize, pillW, pillH)
+        val cy = rect.centerY()
+        val prevBg = badgeBgPaint.color
+        if (isDangerFill) badgeBgPaint.color = Color.argb(242, 220, 38, 38)
+        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBgPaint)
+        badgeBgPaint.color = prevBg
+        badgeBorderPaint.color = when {
+            isDangerFill -> Color.parseColor("#FCA5A5")
+            highlightBorder -> Color.parseColor("#81B64C")
+            else -> dotColor
+        }
+        badgeBorderPaint.strokeWidth = (sqSize * 0.018f).coerceIn(1.4f, 2.4f)
+        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBorderPaint)
+        badgeTextPaint.color = Color.WHITE
+        canvas.drawText(text, rect.left + padH, cy + badgeTextPaint.textSize * 0.34f, badgeTextPaint)
+    }
+
+    private fun resolveNonOverlappingTagRect(tx: Float, ty: Float, sqSize: Float, pillW: Float, pillH: Float): RectF {
+        val minCx = boardRect.left + pillW / 2f + 3f
+        val maxCx = (boardRect.right - pillW / 2f - 3f).coerceAtLeast(minCx)
+        val minCy = boardRect.top + pillH / 2f + 3f
+        val maxCy = (boardRect.bottom - pillH / 2f - 3f).coerceAtLeast(minCy)
+
+        val candidates = arrayOf(
+            floatArrayOf(tx, ty - sqSize * 0.45f),
+            floatArrayOf(tx, ty + sqSize * 0.45f),
+            floatArrayOf(tx, ty - sqSize * 0.45f - pillH - 4f),
+            floatArrayOf(tx, ty + sqSize * 0.45f + pillH + 4f),
+            floatArrayOf(tx + sqSize * 0.55f, ty),
+            floatArrayOf(tx - sqSize * 0.55f, ty)
+        )
+        var best = RectF()
+        for (idx in candidates.indices) {
+            val cx = candidates[idx][0].coerceIn(minCx, maxCx)
+            val cy = candidates[idx][1].coerceIn(minCy, maxCy)
+            val r = RectF(cx - pillW / 2f, cy - pillH / 2f, cx + pillW / 2f, cy + pillH / 2f)
+            if (idx == 0) best = r
+            if (placedTagRects.none { RectF.intersects(it, r) }) {
+                placedTagRects.add(r)
+                return r
+            }
+        }
+        placedTagRects.add(best)
+        return best
+    }
+
+    private fun colorForEngine(source: EngineSource): Int = when (source) {
+        EngineSource.MAIA_ELO_1 -> cachedMaia1Color
+        EngineSource.MAIA_ELO_2 -> cachedMaia2Color
+    }
+
+    private fun squareCenter(sq: Square): Pair<Float, Float> {
+        val (row, col) = ChessBoard.squareToVisualRowCol(sq, isFlipped)
+        val sqW = boardRect.width() / 8f
+        val sqH = boardRect.height() / 8f
+        return (boardRect.left + (col + 0.5f) * sqW) to (boardRect.top + (row + 0.5f) * sqH)
+    }
+
+    private fun drawPremoveBlackArrow(canvas: Canvas, move: Move, sqSize: Float) {
+        val (tx, ty) = squareCenter(move.to)
+        drawCustomArrow(
+            canvas, move, Color.BLACK, 0f, sqSize, 1.0f, 1.08f,
+            dashed = false, solidBlack = true, opaque = true, registerForTap = false
+        )
+
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val text = "${if (uiLanguageBn) "প্রিমুভ" else "PREMOVE"} ${move.toUci()}"
+        badgeTextPaint.textSize = (sqSize * 0.21f * badgeScale).coerceIn(13f, 34f)
+        val tw = badgeTextPaint.measureText(text)
+        val padH = sqSize * 0.12f * badgeScale
+        val padV = sqSize * 0.08f * badgeScale
+        val pillW = tw + padH * 2f
+        val pillH = badgeTextPaint.textSize + padV * 2f
+        val rect = resolveNonOverlappingTagRect(tx, ty, sqSize, pillW, pillH)
+        val prevBg = badgeBgPaint.color
+        val prevStroke = badgeBorderPaint.strokeWidth
+        badgeBgPaint.color = Color.BLACK
+        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBgPaint)
+        badgeBgPaint.color = prevBg
+        badgeBorderPaint.color = Color.WHITE
+        badgeBorderPaint.strokeWidth = (resources.displayMetrics.density * 1.3f * badgeScale).coerceIn(1.2f, 3.4f)
+        canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, badgeBorderPaint)
+        badgeBorderPaint.strokeWidth = prevStroke
+        badgeTextPaint.color = Color.WHITE
+        canvas.drawText(text, rect.left + padH, rect.centerY() + badgeTextPaint.textSize * 0.34f, badgeTextPaint)
+    }
+
+    private fun drawCustomArrow(
+        canvas: Canvas,
+        move: Move,
+        baseColor: Int,
+        lateralOffset: Float,
+        sqSize: Float,
+        alphaScale: Float,
+        widthScale: Float,
+        dashed: Boolean = false,
+        solidBlack: Boolean = false,
+        opaque: Boolean = false,
+        registerForTap: Boolean = true
+    ) {
+        val (fx, fy) = squareCenter(move.from)
+        val (tx, ty) = squareCenter(move.to)
+        val dx = tx - fx
+        val dy = ty - fy
+        val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+        val perpX = -dy / dist * lateralOffset
+        val perpY = dx / dist * lateralOffset
+
+        val alpha = if (opaque) 255 else (prefs.arrowOpacity.coerceIn(0.45f, 1f) * 244 * alphaScale).toInt().coerceIn(110, 255)
+        val r = Color.red(baseColor)
+        val g = Color.green(baseColor)
+        val b = Color.blue(baseColor)
+
+        val styleWidth = widthScale * prefs.arrowThicknessScale.coerceIn(0.6f, 1.5f)
+        val shaftW = (sqSize * 0.21f * styleWidth).coerceIn(6f, 38f)
+        val halfS = shaftW / 2f
+        val headLen = (sqSize * 0.35f * styleWidth).coerceIn(12f, 54f)
+        val headHalfW = (sqSize * 0.26f * styleWidth).coerceIn(9f, 44f)
+        val startTrim = (sqSize * 0.32f).coerceAtMost(dist * 0.26f)
+        val tipTrim = sqSize * 0.04f
+
+        val df = abs(move.to.file - move.from.file)
+        val dr = abs(move.to.rank - move.from.rank)
+        val isKnight = (df == 1 && dr == 2) || (df == 2 && dr == 1)
+
+        val sx = fx + perpX
+        val sy = fy + perpY
+        val ex = tx + perpX
+        val ey = ty + perpY
+
+        val gradStartX: Float
+        val gradStartY: Float
+        val gradEndX: Float
+        val gradEndY: Float
+
+        arrowPath.reset()
+        if (isKnight) {
+            val verticalFirst = abs(ey - sy) > abs(ex - sx)
+            val cx = if (verticalFirst) sx else ex
+            val cy = if (verticalFirst) ey else sy
+
+            val len1 = hypot((cx - sx).toDouble(), (cy - sy).toDouble()).toFloat().coerceAtLeast(1f)
+            val u1x = (cx - sx) / len1
+            val u1y = (cy - sy) / len1
+
+            val len2 = hypot((ex - cx).toDouble(), (ey - cy).toDouble()).toFloat().coerceAtLeast(1f)
+            val u2x = (ex - cx) / len2
+            val u2y = (ey - cy) / len2
+
+            val kStartTrim = (sqSize * 0.34f).coerceAtMost(len1 * 0.35f)
+            val t1x = sx + u1x * kStartTrim
+            val t1y = sy + u1y * kStartTrim
+
+            val tipX = ex - u2x * tipTrim
+            val tipY = ey - u2y * tipTrim
+            val kHeadLen = headLen.coerceAtMost((len2 - halfS - tipTrim) * 0.85f).coerceAtLeast(10f)
+            val hbX = tipX - u2x * kHeadLen
+            val hbY = tipY - u2y * kHeadLen
+
+            arrowPath.moveTo(t1x - u2x * halfS, t1y - u2y * halfS)
+            arrowPath.lineTo(cx + u1x * halfS - u2x * halfS, cy + u1y * halfS - u2y * halfS)
+            arrowPath.lineTo(hbX + u1x * halfS, hbY + u1y * halfS)
+            arrowPath.lineTo(hbX + u1x * headHalfW, hbY + u1y * headHalfW)
+            arrowPath.lineTo(tipX, tipY)
+            arrowPath.lineTo(hbX - u1x * headHalfW, hbY - u1y * headHalfW)
+            arrowPath.lineTo(hbX - u1x * halfS, hbY - u1y * halfS)
+            arrowPath.lineTo(cx - u1x * halfS + u2x * halfS, cy - u1y * halfS + u2y * halfS)
+            arrowPath.lineTo(t1x + u2x * halfS, t1y + u2y * halfS)
+            arrowPath.close()
+
+            gradStartX = t1x; gradStartY = t1y
+            gradEndX = tipX; gradEndY = tipY
+        } else {
+            val ux = (ex - sx) / dist
+            val uy = (ey - sy) / dist
+            val nx = -uy
+            val ny = ux
+
+            val x0 = sx + ux * startTrim
+            val y0 = sy + uy * startTrim
+            val tipX = ex - ux * tipTrim
+            val tipY = ey - uy * tipTrim
+            val sHeadLen = headLen.coerceAtMost((dist - startTrim - tipTrim) * 0.65f).coerceAtLeast(10f)
+            val hbX = tipX - ux * sHeadLen
+            val hbY = tipY - uy * sHeadLen
+
+            arrowPath.moveTo(x0 + nx * halfS, y0 + ny * halfS)
+            arrowPath.lineTo(hbX + nx * halfS, hbY + ny * halfS)
+            arrowPath.lineTo(hbX + nx * headHalfW, hbY + ny * headHalfW)
+            arrowPath.lineTo(tipX, tipY)
+            arrowPath.lineTo(hbX - nx * headHalfW, hbY - ny * headHalfW)
+            arrowPath.lineTo(hbX - nx * halfS, hbY - ny * halfS)
+            arrowPath.lineTo(x0 - nx * halfS, y0 - ny * halfS)
+            arrowPath.close()
+
+            gradStartX = x0; gradStartY = y0
+            gradEndX = tipX; gradEndY = tipY
+        }
+
+        val styleDashed = dashed || (!solidBlack && prefs.arrowVisualStyle == "DASHED")
+        val styleClean = !styleDashed && !solidBlack && prefs.arrowVisualStyle == "CLEAN"
+        val animScale = if (registerForTap && prefs.arrowAnimationEnabled && arrowDrawProgress < 0.999f) {
+            arrowDrawProgress.coerceIn(0.15f, 1f)
+        } else 1f
+        if (animScale < 0.999f) {
+            canvas.save()
+            canvas.scale(animScale, animScale, fx, fy)
+        }
+        if (styleDashed) {
+            dashedArrowFillPaint.color = Color.argb((alpha * 0.48f).toInt().coerceIn(60, 145), r, g, b)
+            canvas.drawPath(arrowPath, dashedArrowFillPaint)
+            dashedArrowStrokePaint.color = Color.argb((alpha * 0.98f).toInt().coerceIn(160, 255), r, g, b)
+            dashedArrowStrokePaint.strokeWidth = (sqSize * 0.042f).coerceIn(2.2f, 4.0f)
+            val dashOn = (sqSize * 0.14f).coerceIn(8f, 16f)
+            val dashOff = (sqSize * 0.10f).coerceIn(6f, 12f)
+            dashedArrowStrokePaint.pathEffect = DashPathEffect(floatArrayOf(dashOn, dashOff), 0f)
+            canvas.drawPath(arrowPath, dashedArrowStrokePaint)
+            dashedArrowStrokePaint.pathEffect = null
+        } else {
+            if (!styleClean) {
+                unifiedArrowShadowPaint.color = Color.argb((alpha * 0.30f).toInt(), 0, 0, 0)
+                canvas.save()
+                canvas.translate(0f, (sqSize * 0.042f).coerceIn(2f, 4.5f))
+                canvas.drawPath(arrowPath, unifiedArrowShadowPaint)
+                canvas.restore()
+
+                if (!prefs.batterySaverAnimations) {
+                    unifiedArrowGlowPaint.color = Color.argb((alpha * 0.22f).toInt(), r, g, b)
+                    unifiedArrowGlowPaint.strokeWidth = (sqSize * 0.06f).coerceIn(3f, 6.5f)
+                    canvas.drawPath(arrowPath, unifiedArrowGlowPaint)
+                }
+            }
+
+            unifiedArrowRimPaint.color = Color.argb((alpha * if (styleClean) 0.28f else 0.46f).toInt(), 8, 12, 20)
+            unifiedArrowRimPaint.strokeWidth = (sqSize * if (styleClean) 0.024f else 0.036f).coerceIn(1.5f, 3.8f)
+            canvas.drawPath(arrowPath, unifiedArrowRimPaint)
+            if (solidBlack) {
+                premoveWhiteOutlinePaint.strokeWidth = (sqSize * 0.048f).coerceIn(3f, 5.5f)
+                canvas.drawPath(arrowPath, premoveWhiteOutlinePaint)
+            }
+
+            when {
+                solidBlack -> {
+                    unifiedArrowFillPaint.shader = null
+                    unifiedArrowFillPaint.alpha = 255
+                    unifiedArrowFillPaint.color = Color.BLACK
+                    canvas.drawPath(arrowPath, unifiedArrowFillPaint)
+                }
+                styleClean -> {
+                    unifiedArrowFillPaint.shader = null
+                    unifiedArrowFillPaint.alpha = 255
+                    unifiedArrowFillPaint.color = Color.argb((alpha * 0.95f).toInt().coerceIn(120, 255), r, g, b)
+                    canvas.drawPath(arrowPath, unifiedArrowFillPaint)
+                }
+                else -> {
+                    val tailColor = Color.argb((alpha * 0.94f).toInt(), (r * 0.94f).toInt(), (g * 0.94f).toInt(), (b * 0.94f).toInt())
+                    val tipR = (r + (255 - r) * 0.16f).toInt().coerceAtMost(255)
+                    val tipG = (g + (255 - g) * 0.16f).toInt().coerceAtMost(255)
+                    val tipB = (b + (255 - b) * 0.16f).toInt().coerceAtMost(255)
+                    val tipColor = Color.argb(alpha, tipR, tipG, tipB)
+                    unifiedArrowFillPaint.alpha = 255
+                    unifiedArrowFillPaint.shader = LinearGradient(
+                        gradStartX, gradStartY, gradEndX, gradEndY,
+                        tailColor, tipColor, Shader.TileMode.CLAMP
+                    )
+                    canvas.drawPath(arrowPath, unifiedArrowFillPaint)
+                    unifiedArrowFillPaint.shader = null
+
+                    unifiedArrowRimPaint.color = Color.argb((alpha * 0.44f).toInt(), 255, 255, 255)
+                    unifiedArrowRimPaint.strokeWidth = 1.5f
+                    canvas.drawPath(arrowPath, unifiedArrowRimPaint)
+                }
+            }
+        }
+        if (animScale < 0.999f) {
+            canvas.restore()
+        }
+
+        if (registerForTap) {
+            val poolIndex = renderedArrows.size
+            val savedPath = if (poolIndex < savedArrowPaths.size) {
+                savedArrowPaths[poolIndex]
+            } else {
+                Path().also { savedArrowPaths.add(it) }
+            }
+            savedPath.set(arrowPath)
+            renderedArrows.add(RenderedArrow(move, savedPath))
+        }
+    }
+
+    private fun drawSafeMoveGlowingSquares(
+        canvas: Canvas,
+        move: Move,
+        sqW: Float,
+        sqH: Float,
+        color: Int,
+        strong: Boolean
+    ) {
+        val r = Color.red(color)
+        val g = Color.green(color)
+        val b = Color.blue(color)
+        val minSq = minOf(sqW, sqH)
+        val corner = (minSq * 0.16f).coerceIn(6f, 16f)
+        val brightR = (r + (255 - r) * 0.25f).toInt().coerceAtMost(255)
+        val brightG = (g + (255 - g) * 0.25f).toInt().coerceAtMost(255)
+        val brightB = (b + (255 - b) * 0.25f).toInt().coerceAtMost(255)
+
+        for (step in 0..1) {
+            val isDest = step == 1
+            val sq = if (isDest) move.to else move.from
+            val (cx, cy) = squareCenter(sq)
+            val left = cx - sqW / 2f
+            val top = cy - sqH / 2f
+            val inset = if (isDest) (minSq * 0.045f) else (minSq * 0.065f)
+            safeSqRect.set(left + inset, top + inset, left + sqW - inset, top + sqH - inset)
+
+            val baseA = if (isDest) (if (strong) 56 else 40) else (if (strong) 34 else 24)
+            safeSqFillPaint.color = Color.argb(baseA, r, g, b)
+            canvas.drawRoundRect(safeSqRect, corner, corner, safeSqFillPaint)
+
+            if (!prefs.batterySaverAnimations) {
+                safeSqGlowPaint.strokeWidth = (minSq * (if (isDest) 0.11f else 0.075f)).coerceIn(5f, 12f)
+                val haloA = if (isDest) (if (strong) 105 else 82) else (if (strong) 72 else 54)
+                safeSqGlowPaint.color = Color.argb(haloA, r, g, b)
+                canvas.drawRoundRect(safeSqRect, corner, corner, safeSqGlowPaint)
+            }
+
+            safeSqCorePaint.strokeWidth = (minSq * (if (isDest) 0.052f else 0.038f)).coerceIn(2.6f, 5.2f)
+            safeSqCorePaint.color = Color.argb(if (isDest) 245 else 210, brightR, brightG, brightB)
+            canvas.drawRoundRect(safeSqRect, corner, corner, safeSqCorePaint)
+
+            if (isDest) {
+                val bLen = (minSq * 0.24f).coerceIn(10f, 24f)
+                safeSqBracketPaint.strokeWidth = (minSq * 0.062f).coerceIn(3.2f, 6.2f)
+                safeSqBracketPaint.color = Color.argb(255, 220, 255, 242)
+                canvas.drawLine(safeSqRect.left, safeSqRect.top + bLen, safeSqRect.left, safeSqRect.top, safeSqBracketPaint)
+                canvas.drawLine(safeSqRect.left, safeSqRect.top, safeSqRect.left + bLen, safeSqRect.top, safeSqBracketPaint)
+                canvas.drawLine(safeSqRect.right - bLen, safeSqRect.top, safeSqRect.right, safeSqRect.top, safeSqBracketPaint)
+                canvas.drawLine(safeSqRect.right, safeSqRect.top, safeSqRect.right, safeSqRect.top + bLen, safeSqBracketPaint)
+                canvas.drawLine(safeSqRect.left, safeSqRect.bottom - bLen, safeSqRect.left, safeSqRect.bottom, safeSqBracketPaint)
+                canvas.drawLine(safeSqRect.left, safeSqRect.bottom, safeSqRect.left + bLen, safeSqRect.bottom, safeSqBracketPaint)
+                canvas.drawLine(safeSqRect.right - bLen, safeSqRect.bottom, safeSqRect.right, safeSqRect.bottom, safeSqBracketPaint)
+                canvas.drawLine(safeSqRect.right, safeSqRect.bottom, safeSqRect.right, safeSqRect.bottom - bLen, safeSqBracketPaint)
+            }
+        }
+    }
+
+    private fun drawChevronHead(
+        canvas: Canvas,
+        tipX: Float,
+        tipY: Float,
+        cosA: Float,
+        sinA: Float,
+        len: Float,
+        halfW: Float,
+        color: Int,
+        withShadow: Boolean
+    ) {
+        val bx = tipX - cosA * len
+        val by = tipY - sinA * len
+        val notchX = tipX - cosA * (len * 0.72f)
+        val notchY = tipY - sinA * (len * 0.72f)
+        val p1x = bx - sinA * halfW
+        val p1y = by + cosA * halfW
+        val p2x = bx + sinA * halfW
+        val p2y = by - cosA * halfW
+
+        headPath.reset()
+        headPath.moveTo(tipX, tipY)
+        headPath.lineTo(p1x, p1y)
+        headPath.lineTo(notchX, notchY)
+        headPath.lineTo(p2x, p2y)
+        headPath.close()
+
+        if (withShadow) {
+            canvas.save()
+            canvas.translate(0f, 3f)
+            canvas.drawPath(headPath, headShadowPaint)
+            canvas.restore()
+        }
+        headPaint.color = color
+        canvas.drawPath(headPath, headPaint)
+    }
+
+    private fun drawStealthDots(
+        canvas: Canvas,
+        endX: Float,
+        endY: Float,
+        squareSize: Float,
+        recs: List<EngineMoveRecommendation>
+    ) {
+        val badgeScale = prefs.boardBadgeScale.coerceIn(0.75f, 1.35f)
+        val r = (squareSize * 0.105f * badgeScale).coerceIn(6f, 19f)
+        val spacing = r * 2.5f
+        val startX = endX - ((recs.size - 1) * spacing) / 2f
+        val alpha = (prefs.arrowOpacity * 242).toInt().coerceIn(85, 255)
+        recs.forEachIndexed { idx, rec ->
+            val cx = startX + idx * spacing
+            dotPaint.color = Color.argb(alpha, 10, 15, 28)
+            canvas.drawCircle(cx, endY, r + 3f, dotPaint)
+            val c = colorForEngine(rec.source)
+            dotPaint.color = Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c))
+            canvas.drawCircle(cx, endY, r, dotPaint)
+        }
+    }
+
+    private fun computeWhiteEvalRatio(cp: Int?, mate: Int?): Float {
+        if (mate != null) return if (mate > 0) 1.0f else 0.0f
+        if (cp == null) return 0.5f
+        val win = 0.5 + 0.5 * (2.0 / (1.0 + exp(-0.00368208 * cp)) - 1.0)
+        return win.toFloat().coerceIn(0.04f, 0.96f)
+    }
+}

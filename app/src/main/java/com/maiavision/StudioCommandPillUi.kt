@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +16,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -901,13 +906,14 @@ internal data class ProMoveRowUi(
     val isConsensus: Boolean = false,
     val isTopChoice: Boolean = false,
     val isRecommendedSafe: Boolean = false,
-    val uci: String = ""
+    val uci: String = "",
+    val counterReplyUci: String? = null,
+    val counterReplySan: String? = null
 )
 
 /**
  * Spacious Maia candidate card aligned with CommandDockCardWidth.
- * Defaults to expanded card and collapses to a 1-line compact pill matching MaiaCommandPillV2
- * when Hide is tapped or when Low-Clock Auto-Compact triggers.
+ * Includes optional Live Eval Sparkline (Feature #13) and Blunder Counter-Reply preview (Feature #3).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -917,7 +923,8 @@ internal fun VerticalProMoveCard(
     candidatesPill: Boolean = true,
     onToggleCandidatesPill: (() -> Unit)? = null,
     autoCompactTriggered: Boolean = false,
-    onPreviewCandidateMove: ((String) -> Unit)? = null,
+    evalHistoryCp: List<Int> = emptyList(),
+    onPreviewCandidateMove: ((String, String?) -> Unit)? = null,
     onPlayCandidateMove: ((String) -> Unit)? = null
 ) {
     if (rows.isEmpty()) return
@@ -1045,6 +1052,9 @@ internal fun VerticalProMoveCard(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
+                            if (evalHistoryCp.size >= 2) {
+                                MiniEvalSparkline(evalHistoryCp = evalHistoryCp.takeLast(24))
+                            }
                         }
                         Row(
                             modifier = Modifier
@@ -1086,7 +1096,8 @@ internal fun VerticalProMoveCard(
                         val rowHeight = 36.dp
                         val interactiveRowModifier = if (row.uci.isNotBlank() && (onPreviewCandidateMove != null || onPlayCandidateMove != null)) {
                             Modifier.combinedClickable(
-                                onClick = { onPreviewCandidateMove?.invoke(row.uci) },
+                                onClick = { onPreviewCandidateMove?.invoke(row.uci, if (row.isBlunder) row.counterReplyUci else null) },
+                                onLongClick = { onPreviewCandidateMove?.invoke(row.uci, row.counterReplyUci) },
                                 onDoubleClick = { onPlayCandidateMove?.invoke(row.uci) }
                             )
                         } else {
@@ -1159,8 +1170,10 @@ internal fun VerticalProMoveCard(
                             )
 
                             if (row.isBlunder) {
+                                val reasonBase = AppStrings.t(LocalAppBn.current, row.blunderReason ?: "Tactical risk")
+                                val fullReason = if (!row.counterReplySan.isNullOrBlank()) "$reasonBase → ${row.counterReplySan}" else reasonBase
                                 Text(
-                                    text = AppStrings.t(LocalAppBn.current, row.blunderReason ?: "Tactical risk"),
+                                    text = fullReason,
                                     color = Color(0xFFFDA4AF),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
@@ -1374,5 +1387,48 @@ internal fun ComposeGlassEvalBar(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun MiniEvalSparkline(
+    evalHistoryCp: List<Int>,
+    modifier: Modifier = Modifier
+) {
+    if (evalHistoryCp.size < 2) return
+    val lastCp = evalHistoryCp.last()
+    val strokeCol = when {
+        lastCp >= 120 -> Color(0xFF34D399)
+        lastCp <= -120 -> Color(0xFFF87171)
+        else -> Color(0xFF38BDF8)
+    }
+    Canvas(
+        modifier = modifier
+            .width(46.dp)
+            .height(14.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color(0x330F172A))
+            .padding(horizontal = 3.dp, vertical = 2.dp)
+    ) {
+        val midY = size.height / 2f
+        drawLine(
+            color = Color.White.copy(alpha = 0.16f),
+            start = Offset(0f, midY),
+            end = Offset(size.width, midY),
+            strokeWidth = 0.8f
+        )
+        val path = Path()
+        val count = evalHistoryCp.size
+        evalHistoryCp.forEachIndexed { idx, cp ->
+            val x = if (count <= 1) 0f else (idx.toFloat() / (count - 1)) * size.width
+            val norm = (cp.coerceIn(-600, 600) / 600f)
+            val y = (midY - norm * (size.height * 0.45f)).coerceIn(0f, size.height)
+            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path = path,
+            color = strokeCol,
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+        )
     }
 }

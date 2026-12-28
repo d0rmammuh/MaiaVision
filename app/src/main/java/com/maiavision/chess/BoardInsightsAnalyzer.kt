@@ -12,7 +12,9 @@ enum class KingSafetyLevel(val label: String, val emoji: String, val colorHex: S
 
 data class PassedPawnInfo(
     val square: Square,
-    val isWhite: Boolean
+    val isWhite: Boolean,
+    val stepsToPromote: Int = 4,
+    val isUnstoppable: Boolean = false
 )
 
 data class WdlProbs(
@@ -191,13 +193,20 @@ object BoardInsightsAnalyzer {
 
     fun findPassedPawns(board: ChessBoard): List<PassedPawnInfo> {
         val result = ArrayList<PassedPawnInfo>()
+        var whiteNonKingCount = 0
+        var blackNonKingCount = 0
+        for (i in 0 until 64) {
+            val piece = board.pieceAtIndex(i) ?: continue
+            if (piece.type != PieceType.KING && piece.type != PieceType.PAWN) {
+                if (piece.color == Color.WHITE) whiteNonKingCount++ else blackNonKingCount++
+            }
+        }
         for (i in 0 until 64) {
             val p = board.pieceAtIndex(i) ?: continue
             if (p.type != PieceType.PAWN) continue
             val f = i and 7
             val r = i ushr 3
             val isWhite = p.color == Color.WHITE
-            // Only highlight meaningful passed pawns (past the 3rd rank for White, 6th for Black)
             if (isWhite && r < 3) continue
             if (!isWhite && r > 4) continue
 
@@ -216,7 +225,27 @@ object BoardInsightsAnalyzer {
                 if (blockedByEnemyPawn) break
             }
             if (!blockedByEnemyPawn) {
-                result.add(PassedPawnInfo(Square(i), isWhite))
+                val steps = if (isWhite) (7 - r) else r
+                val oppPiecesLeft = if (isWhite) blackNonKingCount else whiteNonKingCount
+                val enemyKingSq = board.findKing(if (isWhite) Color.BLACK else Color.WHITE)
+                val promoSq = Square.of(f, if (isWhite) 7 else 0)
+                val pathClear = (1..steps).all { step ->
+                    val checkR = if (isWhite) r + step else r - step
+                    checkR in 0..7 && board.pieceAt(f, checkR) == null
+                }
+                val oppTurnBonus = if ((isWhite && board.sideToMove == Color.BLACK) || (!isWhite && board.sideToMove == Color.WHITE)) 1 else 0
+                val kingDist = enemyKingSq?.let {
+                    maxOf(abs(it.file - promoSq.file), abs(it.rank - promoSq.rank))
+                } ?: 8
+                val unstoppable = oppPiecesLeft == 0 && pathClear && (steps + oppTurnBonus < kingDist)
+                result.add(
+                    PassedPawnInfo(
+                        square = Square(i),
+                        isWhite = isWhite,
+                        stepsToPromote = steps,
+                        isUnstoppable = unstoppable
+                    )
+                )
             }
         }
         return result

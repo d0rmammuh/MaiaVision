@@ -416,7 +416,21 @@ internal object AppStrings {
         "Play 2+ moves to render Advantage Graph" to "অ্যাডভান্টেজ গ্রাফ দেখতে অন্তত ২টি চাল খেলুন",
         "No critical Blunders, Mistakes, Misses, or Brilliant moves yet!" to "এখনো কোনো গুরুত্বপূর্ণ ব্লান্ডার, ভুল বা ব্রিলিয়ান্ট চাল নেই!",
         "Got it" to "বুঝেছি",
-        "What's New" to "নতুন কী আছে"
+        "What's New" to "নতুন কী আছে",
+        "King Escape-Net Ring" to "কিং এস্কেপ-নেট রিং",
+        "Show safe escape squares when King is exposed" to "রাজা বিপদে থাকলে নিরাপদ পালানোর ঘর দেখান",
+        "Move Trail & Capture Ripple" to "মুভ ট্রেইল ও ক্যাপচার রিপল",
+        "Highlight last move squares with capture wave" to "শেষ চালের ঘর ও ক্যাপচার ওয়েভ হাইলাইট করুন",
+        "Live Eval Sparkline" to "লাইভ ইভ্যাল স্পার্কলাইন",
+        "Mini momentum graph inside Maia Candidates" to "Maia Candidates কার্ডের ভেতর মিনি গ্রাফ",
+        "Battery & Thermal Guard (30fps)" to "ব্যাটারি ও থার্মাল গার্ড (৩০fps)",
+        "Caps continuous danger pulse rate and heavy glow halos" to "টানা পাল্স অ্যানিমেশন রেট ও ভারী গ্লো সীমিত রাখে",
+        "Alert Intensity" to "অ্যালার্টের তীব্রতা",
+        "Silent" to "নীরব",
+        "Soft" to "হালকা",
+        "Normal" to "স্বাভাবিক",
+        "Strong" to "জোরালো",
+        "RECENT" to "সাম্প্রতিক"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */

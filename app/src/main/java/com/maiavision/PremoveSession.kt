@@ -147,6 +147,12 @@ internal class PremoveSession(
     fun blackArrowMove(): Move? = blackArrowUci()?.let { Move.fromUci(it) }
 
     @Synchronized
+    fun branchPlans(): List<SmartPremoveOption> {
+        if (siteCancelRequested || phase != PremovePhase.ARMED_SMART) return emptyList()
+        return plans
+    }
+
+    @Synchronized
     fun statusText(): String = when (phase) {
         PremovePhase.IDLE -> "Premove idle"
         PremovePhase.PREPARING -> "Maia is preparing smart premove..."

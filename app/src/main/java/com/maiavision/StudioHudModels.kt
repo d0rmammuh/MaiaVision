@@ -1,0 +1,216 @@
+package com.maiavision
+
+import com.maiavision.assets.MaiaModelSlot
+import com.maiavision.assets.MaiaSlotStatus
+import com.maiavision.chess.BoardInsights
+import com.maiavision.chess.Color
+import com.maiavision.chess.GameReviewSummary
+import com.maiavision.chess.MoveClassification
+import com.maiavision.chess.Square
+import com.maiavision.chess.WdlProbs
+import com.maiavision.data.OverlayPreferences
+import com.maiavision.engine.MaiaDiagnosticsSnapshot
+
+internal data class ArrowColorPalette(
+    val maia1Hex: String = "#10B981",     // Vibrant Emerald (Maia #1)
+    val maia2Hex: String = "#F59E0B",     // Warm Amber Gold (Maia #2 / Alt #2)
+    val maia3Hex: String = "#A855F7",     // Electric Violet (Maia #3 / Alt #3)
+    val threatHex: String = "#EF4444"     // Crimson Red (Opponent Threat)
+)
+
+internal val PRESET_ARROW_SWATCHES = listOf(
+    "#10B981", // Emerald
+    "#38BDF8", // Sky Blue
+    "#F59E0B", // Amber Gold
+    "#A855F7", // Violet
+    "#EF4444", // Crimson
+    "#EC4899", // Pink
+    "#2DD4BF", // Teal
+    "#84CC16"  // Lime
+)
+
+internal enum class MoveBadgeTier(
+    val symbol: String,
+    val label: String,
+    val colorHex: String,
+    val drawableRes: Int
+) {
+    BRILLIANT("!!", "Brilliant", "#26C2A3", R.drawable.ic_move_brilliant),
+    GREAT("!", "Great", "#749BBF", R.drawable.ic_move_great),
+    BEST("★", "Best", "#5BA829", R.drawable.ic_move_best),
+    EXCELLENT("✓✓", "Excellent", "#6EAF20", R.drawable.ic_move_excellent),
+    GOOD("✓", "Good", "#73A45A", R.drawable.ic_move_good),
+    BOOK("📖", "Book", "#C49A2A", R.drawable.ic_move_book),
+    INACCURACY("?!", "Inaccuracy", "#E8BA02", R.drawable.ic_move_inaccuracy),
+    MISTAKE("?", "Mistake", "#E5820D", R.drawable.ic_move_mistake),
+    MISS("×", "Miss", "#D45959", R.drawable.ic_move_miss),
+    BLUNDER("??", "Blunder", "#CF3120", R.drawable.ic_move_blunder);
+
+    companion object {
+        fun fromClassification(c: MoveClassification): MoveBadgeTier = when (c) {
+            MoveClassification.BRILLIANT -> BRILLIANT
+            MoveClassification.GREAT -> GREAT
+            MoveClassification.BEST -> BEST
+            MoveClassification.EXCELLENT -> EXCELLENT
+            MoveClassification.GOOD -> GOOD
+            MoveClassification.BOOK -> BOOK
+            MoveClassification.INACCURACY -> INACCURACY
+            MoveClassification.MISTAKE -> MISTAKE
+            MoveClassification.MISS -> MISS
+            MoveClassification.BLUNDER -> BLUNDER
+        }
+    }
+}
+
+internal data class LiveMoveBadge(
+    val targetSquare: Square,
+    val tier: MoveBadgeTier,
+    val deltaPawns: Float? = null
+)
+
+internal data class PreMovePreviewItem(
+    val uci: String,
+    val tier: MoveBadgeTier,
+    val evalLabel: String,
+    val accentHex: String = tier.colorHex,
+    val ratingBadge: String = "",
+    val sanMove: String = uci,
+    val probFraction: Float = 0.35f,
+    val isBlunder: Boolean = false,
+    val blunderReason: String? = null,
+    val isConsensus: Boolean = false,
+    val isTopChoice: Boolean = false,
+    val isRecommendedSafe: Boolean = false,
+    val counterReplyUci: String? = null,
+    val counterReplySan: String? = null
+)
+
+internal enum class BotMoveOrigin {
+    ARROW_TAP,
+    BOT
+}
+
+internal data class SessionStatsSnapshot(
+    val gamesPlayedToday: Int = 0,
+    val movesReviewedToday: Int = 0,
+    val avgAccuracyPct: Int = 0,
+    val lastSiteName: String = "Chess.com",
+    val lastOpeningName: String = ""
+)
+
+internal data class WebHudUiState(
+    val prefs: OverlayPreferences = OverlayPreferences(),
+    val botEnabled: Boolean = false,
+    val botPaused: Boolean = false,
+    val botStatus: String = "OFF",
+    val botStatusDetail: String = "Ready to start",
+    val botLastMoveUci: String? = null,
+    val botLastResponseMs: Long = -1L,
+    val botRecentMoves: List<String> = emptyList(),
+    val botSettingsRequestTick: Int = 0,
+    val premoveStatus: String = "Premove idle",
+    val premovePlanSummary: String = "",
+    val premoveArmed: Boolean = false,
+    val premovePreparing: Boolean = false,
+    val premoveSuggestions: List<PreMovePreviewItem> = emptyList(),
+    val onArmManualPremove: (String) -> Unit = {},
+    val onCancelPremove: () -> Unit = {},
+    val onPrepareSmartPremove: () -> Unit = {},
+    val site: String = "Chess.com",
+    val turnLabel: String = "W",
+    val turnSource: String = "",
+    val detectedTimeControl: String = "",
+    val opponentRating: Int? = null,
+    val evalScore: String = "0.0",
+    val whiteWinPct: Int = 50,
+    val accuracyPct: Int = 0,
+    val moveCount: Int = 0,
+    val openingName: String = "Starting Position",
+    val mateBanner: String? = null,
+    val safetyGuardNote: String? = null,
+    val arrowsEnabled: Boolean = true,
+    val myTurnOnly: Boolean = true,
+    val showMultiPv: Boolean = true,
+    val showMoveBadges: Boolean = true,
+    val showTactics: Boolean = true,
+    val manualTurnOverride: Color? = null,
+    val manualFlipOverride: Boolean? = null,
+    val isFlipped: Boolean = false,
+    val isPanelOpen: Boolean = false,
+    val isReviewOpen: Boolean = false,
+    val reviewSummary: GameReviewSummary = GameReviewSummary(0, 0, 0, 0, 0, 0, 100, null, null),
+    val lastBadge: LiveMoveBadge? = null,
+    val preMovePreviews: List<PreMovePreviewItem> = emptyList(),
+    val engineStatusLabel: String = "Maia ONNX",
+    val palette: ArrowColorPalette = ArrowColorPalette(),
+    val adBlockEnabled: Boolean = true,
+    val zenMode: Boolean = false,
+    val continuationLine: String? = null,
+    val opponentBlunderBanner: String? = null,
+    val openingBookStrip: String? = null,
+    val isPuzzleMode: Boolean = false,
+    val savedDockX: Float = 0f,
+    val savedDockY: Float = 0f,
+    val savedTelemetryX: Float = 0f,
+    val savedTelemetryY: Float = 0f,
+    val maiaDiagnostics: MaiaDiagnosticsSnapshot = MaiaDiagnosticsSnapshot(),
+    val isImportingMaia: Boolean = false,
+    val isTestingMaia: Boolean = false,
+    val onnxBanner: OnnxBannerState = OnnxBannerState(),
+    val neonTheme: StudioNeonTheme = StudioNeonTheme.COSMIC_NEON,
+    val boardInsights: BoardInsights = BoardInsights(),
+    val wdlProbs: WdlProbs = WdlProbs(),
+    val maiaInsightNote: String? = null,
+    val soundAlertsEnabled: Boolean = true,
+    val showPassedPawns: Boolean = true,
+    val dockedPanelMode: Boolean = false,
+    val isChangelogOpen: Boolean = false,
+    val activeSlot: MaiaModelSlot? = null,
+    val slotStatuses: List<MaiaSlotStatus> = emptyList(),
+    val autoSwitchModelByTc: Boolean = true,
+    val downloadingSlot: MaiaModelSlot? = null,
+    val downloadProgressPct: Int = 0,
+    val downloadProgressLabel: String = "",
+    val showOnBoardTelemetryHud: Boolean = true,
+    val isSwitchingModel: Boolean = false,
+    val rootAvailable: Boolean? = null,
+    val rootAntiKillRam: Boolean = false,
+    val rootCpuBoost: Boolean = false,
+    val rootRefresh144: Boolean = false,
+    val boardLeftPx: Int = 0,
+    val boardTopPx: Int = 0,
+    val boardRightPx: Int = 0,
+    val boardBottomPx: Int = 0,
+    val uiLanguageBn: Boolean = false,
+    val customBotProfiles: List<BotProfileSpec> = emptyList(),
+    val trapTendency: Int = 50,
+    val candidatesPill: Boolean = true,
+    val activeBotPresetId: String = "",
+    val ownClockMs: Long = -1L,
+    val bestDefenseMoveUci: String? = null,
+    val activeThreatSummary: String? = null,
+    val antiTiltWarning: String? = null,
+    val botTiltStateNote: String? = null
+)
+
+internal data class BotClockUiState(
+    val ownMs: Long = -1L,
+    val oppMs: Long = -1L
+)
+
+internal data class BoardBridgePayload(
+    val fen: String,
+    val flipped: Boolean,
+    val site: String,
+    val turnSrc: String,
+    val playerWhite: Boolean,
+    val ownClockMs: Long,
+    val oppClockMs: Long,
+    val oppRating: Int?,
+    val vw: Double,
+    val vh: Double,
+    val left: Double,
+    val top: Double,
+    val right: Double,
+    val bottom: Double
+)

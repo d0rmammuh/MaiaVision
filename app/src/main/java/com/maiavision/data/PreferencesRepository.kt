@@ -130,6 +130,11 @@ data class OverlayPreferences(
     val premoveMinConfidencePct: Int = 15,
     val premoveResponseDelayMs: Int = 120,
     val keepScreenOnMode: KeepScreenOnMode = KeepScreenOnMode.WHILE_BOT_ACTIVE,
+    val batterySaverAnimations: Boolean = false,
+    val showMoveTrailRipple: Boolean = true,
+    val showKingEscapeNet: Boolean = true,
+    val alertIntensity: Int = 2,
+    val showLiveSparkline: Boolean = true,
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
@@ -189,6 +194,11 @@ class PreferencesRepository(private val context: Context) {
         val KEEP_SCREEN_ON_MODE = stringPreferencesKey("keep_screen_on_mode")
         val BOARD_BADGE_SCALE = floatPreferencesKey("board_badge_scale")
         val AUTO_COMPACT_LOW_CLOCK = booleanPreferencesKey("auto_compact_low_clock")
+        val BATTERY_SAVER_ANIMATIONS = booleanPreferencesKey("battery_saver_animations")
+        val SHOW_MOVE_TRAIL_RIPPLE = booleanPreferencesKey("show_move_trail_ripple")
+        val SHOW_KING_ESCAPE_NET = booleanPreferencesKey("show_king_escape_net")
+        val ALERT_INTENSITY = intPreferencesKey("alert_intensity")
+        val SHOW_LIVE_SPARKLINE = booleanPreferencesKey("show_live_sparkline")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data.map { prefs ->
@@ -241,7 +251,12 @@ class PreferencesRepository(private val context: Context) {
             premoveMaxPredictions = (prefs[Keys.PREMOVE_MAX_PREDICTIONS] ?: 2).coerceIn(1, 3),
             premoveMinConfidencePct = (prefs[Keys.PREMOVE_MIN_CONFIDENCE_PCT] ?: 15).coerceIn(5, 50),
             premoveResponseDelayMs = (prefs[Keys.PREMOVE_RESPONSE_DELAY_MS] ?: 120).coerceIn(0, 1000),
-            keepScreenOnMode = KeepScreenOnMode.fromString(prefs[Keys.KEEP_SCREEN_ON_MODE])
+            keepScreenOnMode = KeepScreenOnMode.fromString(prefs[Keys.KEEP_SCREEN_ON_MODE]),
+            batterySaverAnimations = prefs[Keys.BATTERY_SAVER_ANIMATIONS] ?: false,
+            showMoveTrailRipple = prefs[Keys.SHOW_MOVE_TRAIL_RIPPLE] ?: true,
+            showKingEscapeNet = prefs[Keys.SHOW_KING_ESCAPE_NET] ?: true,
+            alertIntensity = (prefs[Keys.ALERT_INTENSITY] ?: 2).coerceIn(0, 3),
+            showLiveSparkline = prefs[Keys.SHOW_LIVE_SPARKLINE] ?: true
         )
     }
 
@@ -303,7 +318,12 @@ class PreferencesRepository(private val context: Context) {
         maiaHumanLookahead: Boolean? = null,
         maiaLookaheadCandidates: Int? = null,
         maiaLookaheadPolicyPct: Int? = null,
-        maiaValueScoring: Boolean? = null
+        maiaValueScoring: Boolean? = null,
+        batterySaverAnimations: Boolean? = null,
+        showMoveTrailRipple: Boolean? = null,
+        showKingEscapeNet: Boolean? = null,
+        alertIntensity: Int? = null,
+        showLiveSparkline: Boolean? = null
     ) {
         context.dataStore.edit { prefs ->
             arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
@@ -325,6 +345,11 @@ class PreferencesRepository(private val context: Context) {
             maiaLookaheadCandidates?.let { prefs[Keys.MAIA_LOOKAHEAD_CANDIDATES] = it.coerceIn(2, 5) }
             maiaLookaheadPolicyPct?.let { prefs[Keys.MAIA_LOOKAHEAD_POLICY_PCT] = it.coerceIn(40, 90) }
             maiaValueScoring?.let { prefs[Keys.MAIA_VALUE_SCORING] = it }
+            batterySaverAnimations?.let { prefs[Keys.BATTERY_SAVER_ANIMATIONS] = it }
+            showMoveTrailRipple?.let { prefs[Keys.SHOW_MOVE_TRAIL_RIPPLE] = it }
+            showKingEscapeNet?.let { prefs[Keys.SHOW_KING_ESCAPE_NET] = it }
+            alertIntensity?.let { prefs[Keys.ALERT_INTENSITY] = it.coerceIn(0, 3) }
+            showLiveSparkline?.let { prefs[Keys.SHOW_LIVE_SPARKLINE] = it }
         }
     }
 

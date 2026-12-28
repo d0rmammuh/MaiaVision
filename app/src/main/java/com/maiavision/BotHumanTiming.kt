@@ -32,7 +32,8 @@ internal object BotHumanTiming {
         sessionElapsedMs: Long = 0L,
         justLeftOpeningBook: Boolean = false,
         justFacedSurprise: Boolean = false,
-        plyCount: Int = 0
+        plyCount: Int = 0,
+        tiltMomentum: Float = 0f
     ): Decision {
         val base = baseDelayMs.coerceIn(50, 5000).toDouble()
 
@@ -109,18 +110,22 @@ internal object BotHumanTiming {
             plyCount in 1..6 && !fastBullet -> 0.78
             else -> 1.0
         }
-        // Triangular bell jitter (mean of 2 uniforms) feels organic compared to flat uniform jitter.
+        val clampedTilt = tiltMomentum.coerceIn(-1f, 1f)
+        // Human momentum adaptation (Feature #8): negative momentum slightly slows to stabilize; strong positive flows slightly crisper
+        val tiltFactor = when {
+            quickMove -> 1.0
+            clampedTilt <= -0.35f -> 1.0 + (-clampedTilt * 0.22)
+            clampedTilt >= 0.45f -> 1.0 - (clampedTilt * 0.10)
+            else -> 1.0
+        }
         val spread = if (fastBullet) 0.42 else 0.34
         val bell = (random.nextDouble() + random.nextDouble()) * 0.5 - 0.5
         val jitter = (1.0 + bell * 2.0 * spread).coerceIn(0.45, 1.6)
-        // Slow breathing tempo drift across a session (period ~2.5 min) so rhythm never repeats identically.
         val drift = 1.0 + 0.07 * sin(sessionElapsedMs / 24000.0)
-        // Rare human double-check pause on non-obvious, non-scramble turns (~7%).
         val hesitation = if (clockMs >= 8000L && !quickMove && random.nextDouble() < 0.07) {
             1.5 + random.nextDouble() * 0.4
         } else 1.0
 
-        // Out-of-book transition pause and sudden-surprise verification pause.
         val canPause = clockMs <= 0L || clockMs >= 8000L
         val outOfBookExtraMs = if (justLeftOpeningBook && !fastBullet && canPause) {
             320L + (random.nextDouble() * 360.0).toLong()
@@ -129,7 +134,7 @@ internal object BotHumanTiming {
             240L + (random.nextDouble() * 280.0).toLong()
         } else 0L
 
-        val rawMs = base * clockFactor * contextFactor * jitter * drift * hesitation + outOfBookExtraMs + surpriseExtraMs
+        val rawMs = base * clockFactor * contextFactor * tiltFactor * jitter * drift * hesitation + outOfBookExtraMs + surpriseExtraMs
 
         if (clockMs in 1 until 5000L) {
             val floor = if (clockMs < 2000L) 8L else 14L
@@ -155,6 +160,7 @@ internal object BotHumanTiming {
             isRecapture -> Decision(rawMs.toLong().coerceIn(80L, 650L), "recapture-flow")
             outOfBookExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(280L, 2800L), "out-of-book")
             surpriseExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(260L, 2800L), "surprise-check")
+            clampedTilt <= -0.45f && !uncertain -> Decision(rawMs.toLong().coerceIn(200L, 2600L), "calm-stabilize")
             uncertain -> Decision(rawMs.toLong().coerceIn(240L, 2600L), "human-verify")
             plyCount in 1..6 -> Decision(rawMs.toLong().coerceIn(90L, 1800L), "opening-rhythm")
             else -> Decision(rawMs.toLong().coerceIn(100L, 2600L), "human-flow")
