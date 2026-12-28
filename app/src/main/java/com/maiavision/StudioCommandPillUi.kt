@@ -186,7 +186,7 @@ internal fun FloatingPanelDragHandle(
 }
 
 /**
- * Maia Vision v24.0 — Opaque Frosted Glass Floating Command Bar.
+ * Maia Vision v24.1 — Opaque Frosted Glass Floating Command Bar.
  * Supports Expanded, Compact, and Minimized layout states (via 2-finger pinch or drag handle),
  * full Light/Dark theme consistency, clickable Engine Slot switcher, and clear action buttons.
  */

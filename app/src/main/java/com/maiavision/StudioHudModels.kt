@@ -135,6 +135,38 @@ internal data class SessionStatsSnapshot(
     val lastOpeningName: String = ""
 )
 
+internal enum class SystemModuleState {
+    ACTIVE,
+    READY,
+    WARN,
+    IDLE
+}
+
+internal data class SystemHealthItem(
+    val key: String,
+    val name: String,
+    val status: String,
+    val detail: String,
+    val state: SystemModuleState = SystemModuleState.READY
+)
+
+internal data class HumanRealismSnapshot(
+    val targetBandLabel: String = "77-84%",
+    val liveAccuracyPct: Int = 0,
+    val ownMovesCount: Int = 0,
+    val realismScorePct: Int = 85,
+    val top1MatchPct: Int = 0,
+    val timeStdDevMs: Int = 0,
+    val complexityScore: Int = 25,
+    val easyAccuracyPct: Int? = null,
+    val complexAccuracyPct: Int? = null,
+    val lastTimingFormula: String = "Waiting for next bot move",
+    val lastTouchTransport: String = "Human Touch",
+    val accuracyStatus: String = "Calibrating",
+    val cadenceStatus: String = "Collecting",
+    val bookMaxPlies: Int = 9
+)
+
 internal data class WebHudUiState(
     val prefs: OverlayPreferences = OverlayPreferences(),
     val botEnabled: Boolean = false,
@@ -236,7 +268,10 @@ internal data class WebHudUiState(
     val activeThreatSummary: String? = null,
     val antiTiltWarning: String? = null,
     val botTiltStateNote: String? = null,
-    val showBookIndicatorBar: Boolean = true
+    val showBookIndicatorBar: Boolean = true,
+    val realismSnapshot: HumanRealismSnapshot = HumanRealismSnapshot(),
+    val systemHealthItems: List<SystemHealthItem> = emptyList(),
+    val lastSelfCheckSummary: String? = null
 )
 
 internal data class BotClockUiState(

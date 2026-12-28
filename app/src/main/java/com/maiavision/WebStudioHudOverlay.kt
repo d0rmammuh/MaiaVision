@@ -171,7 +171,13 @@ internal fun WebStudioHudOverlay(
     onResetDisplaySettings: () -> Unit,
     onSaveBookBarOffset: (Float, Float) -> Unit,
     onResetBookBarOffset: () -> Unit,
-    onToggleBookIndicatorBar: () -> Unit
+    onToggleBookIndicatorBar: () -> Unit,
+    onRunSystemSelfCheck: () -> Unit = {},
+    onCopyFen: () -> Unit = {},
+    onShowBestDefense: () -> Unit = {},
+    onToggleHumanTouchPhysics: () -> Unit = {},
+    onToggleHumanAccuracyGovernor: () -> Unit = {},
+    onToggleEloScaledBookDepth: () -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -592,7 +598,13 @@ internal fun WebStudioHudOverlay(
                         onToggleFlip = onToggleFlip,
                         onForceSync = onForceSync,
                         onToggleBookIndicatorBar = onToggleBookIndicatorBar,
-                        onResetBookBarOffset = onResetBookBarOffset
+                        onResetBookBarOffset = onResetBookBarOffset,
+                        onRunSystemSelfCheck = onRunSystemSelfCheck,
+                        onCopyFen = onCopyFen,
+                        onShowBestDefense = onShowBestDefense,
+                        onToggleHumanTouchPhysics = onToggleHumanTouchPhysics,
+                        onToggleHumanAccuracyGovernor = onToggleHumanAccuracyGovernor,
+                        onToggleEloScaledBookDepth = onToggleEloScaledBookDepth
                     )
                 }
 

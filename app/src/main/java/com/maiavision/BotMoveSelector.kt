@@ -11,10 +11,17 @@ import com.maiavision.engine.AnalysisResult
 import kotlin.math.exp
 import kotlin.random.Random
 
+internal data class BotMoveDecision(
+    val move: Move,
+    val matchedTop1Policy: Boolean,
+    val appliedTemp: Double,
+    val softInaccuracyPermitted: Boolean
+)
+
 /**
  * Maia-only bot move selector. Never invents a non-Maia fallback move.
- * When Human Lookahead has produced combined scores, that ordering is authoritative and is NOT
- * overwritten by a second hardcoded policy/value re-score here.
+ * When Human Lookahead has produced combined scores, respects BotEngineStyle & Accuracy Governor
+ * calibration so lower/mid ELOs keep authentic human accuracy rather than robotic >92% precision.
  */
 internal object BotMoveSelector {
     fun isBotTurn(board: ChessBoard, mode: BotPlayMode, playerIsWhite: Boolean): Boolean {
@@ -41,8 +48,40 @@ internal object BotMoveSelector {
         varietyPenaltyByUci: Map<String, Float> = emptyMap(),
         trapTendency: Int = 50,
         moveCountPlies: Int = 0,
-        tiltMomentum: Float = 0f
-    ): Move? {
+        tiltMomentum: Float = 0f,
+        temperatureScale: Float = 1.0f,
+        softInaccuracyDropAllowance: Float = 0.0f
+    ): Move? = selectMoveDetailed(
+        board = board,
+        analysis = analysis,
+        style = style,
+        blunderGuard = blunderGuard,
+        humanVariation = humanVariation,
+        random = random,
+        humanEnhance = humanEnhance,
+        varietyPenaltyByUci = varietyPenaltyByUci,
+        trapTendency = trapTendency,
+        moveCountPlies = moveCountPlies,
+        tiltMomentum = tiltMomentum,
+        temperatureScale = temperatureScale,
+        softInaccuracyDropAllowance = softInaccuracyDropAllowance
+    )?.move
+
+    fun selectMoveDetailed(
+        board: ChessBoard,
+        analysis: AnalysisResult,
+        style: BotEngineStyle,
+        blunderGuard: Boolean,
+        humanVariation: Boolean,
+        random: Random = Random.Default,
+        humanEnhance: Boolean = true,
+        varietyPenaltyByUci: Map<String, Float> = emptyMap(),
+        trapTendency: Int = 50,
+        moveCountPlies: Int = 0,
+        tiltMomentum: Float = 0f,
+        temperatureScale: Float = 1.0f,
+        softInaccuracyDropAllowance: Float = 0.0f
+    ): BotMoveDecision? {
         val legalMoves = MoveGenerator.generateLegalMoves(board)
         if (legalMoves.isEmpty()) return null
 
@@ -63,12 +102,13 @@ internal object BotMoveSelector {
         }.distinctBy { it.move.toUci() }.take(5)
 
         if (pool.isEmpty()) return null
+        val top1PolicyMove = pool.maxByOrNull { it.probability ?: 0f }?.move
 
         val maxPol = pool.maxOf { (it.probability ?: 0.01f).coerceAtLeast(0.005f) }.coerceAtLeast(0.005f)
         val hasLookahead = humanEnhance && analysis.maiaLookaheadScores.isNotEmpty()
         val fallbackPolicyWeight = when {
             !humanEnhance -> 1.0f
-            style == BotEngineStyle.MAIA_HUMAN -> 0.68f
+            style == BotEngineStyle.MAIA_HUMAN -> 0.72f
             style == BotEngineStyle.MAIA_VALUE -> 0.30f
             else -> 0.50f
         }
@@ -95,8 +135,9 @@ internal object BotMoveSelector {
         val scored = pool.mapIndexed { idx, rec ->
             val polNorm = ((rec.probability ?: 0.01f).coerceAtLeast(0.005f) / maxPol).coerceIn(0f, 1f)
             val vWin = analysis.maiaMoveWinProbs[rec.move]
+            val lookScore = analysis.maiaLookaheadScores[rec.move] ?: (bestLookahead - 0.10f)
             val baseScore = when {
-                hasLookahead -> analysis.maiaLookaheadScores[rec.move] ?: (bestLookahead - 0.10f)
+                hasLookahead -> lookScore
                 humanEnhance && vWin != null -> {
                     val valueWeight = 1f - fallbackPolicyWeight
                     val valSignal = (0.5f + (vWin.coerceIn(0f, 1f) - 0.5f) * 3.0f).coerceIn(0f, 1f)
@@ -182,9 +223,20 @@ internal object BotMoveSelector {
             return res
         }
 
+        var softInaccuracyPermitted = false
         val guardPool = if (blunderGuard) {
             val safe = scored.filter { (_, mv) ->
-                mv !in analysis.blunderMoves && !isHardUnsafe(mv)
+                if (isHardUnsafe(mv)) return@filter false
+                val blunderReason = analysis.blunderMoves[mv] ?: return@filter true
+                // Always block hard tactical blunders (Mate in 1 / Hangs -3+), even when Accuracy Governor eases.
+                if (!blunderReason.startsWith("Value -")) return@filter false
+                if (softInaccuracyDropAllowance <= 0.01f) return@filter false
+                val prob = pool.firstOrNull { it.move == mv }?.probability ?: 0f
+                val vWin = analysis.maiaMoveWinProbs[mv]
+                val drop = if (bestVWin != null && vWin != null) (bestVWin - vWin).coerceAtLeast(0f) else 1f
+                val allow = prob >= 0.24f && drop <= softInaccuracyDropAllowance
+                if (allow) softInaccuracyPermitted = true
+                allow
             }
             if (safe.isNotEmpty()) safe else scored
         } else {
@@ -192,11 +244,20 @@ internal object BotMoveSelector {
         }
 
         val pickPool = guardPool.take(3)
-        if (!humanVariation || pickPool.size == 1) return pickPool.first().second
+        if (!humanVariation || pickPool.size == 1) {
+            val mv = pickPool.first().second
+            return BotMoveDecision(mv, mv == top1PolicyMove, 0.0, softInaccuracyPermitted)
+        }
 
-        // Human-like plausibility softmax: top intuition dominates, close seconds/thirds occur naturally.
+        // Style-differentiated human plausibility softmax scaled by Accuracy Governor temperature.
         val bestScore = pickPool.first().first
-        val temp = if (hasLookahead) 0.075 else 0.09
+        val baseTemp = when {
+            style == BotEngineStyle.MAIA_HUMAN -> 0.115
+            style == BotEngineStyle.MAIA_VALUE -> 0.048
+            hasLookahead -> 0.080
+            else -> 0.092
+        }
+        val temp = (baseTemp * temperatureScale.coerceIn(0.60f, 1.85f)).coerceIn(0.03, 0.22)
         val weights = pickPool.mapIndexed { idx, (score, _) ->
             val priorProb = pool.firstOrNull { it.move == pickPool[idx].second }?.probability ?: 0.1f
             val priorRatio = (priorProb / maxPol).coerceIn(0.15f, 1f)
@@ -207,9 +268,13 @@ internal object BotMoveSelector {
         var ticket = random.nextFloat() * total
         for (i in weights.indices) {
             ticket -= weights[i]
-            if (ticket <= 0f) return pickPool[i].second
+            if (ticket <= 0f) {
+                val chosen = pickPool[i].second
+                return BotMoveDecision(chosen, chosen == top1PolicyMove, temp, softInaccuracyPermitted)
+            }
         }
-        return pickPool.last().second
+        val fallbackMove = pickPool.last().second
+        return BotMoveDecision(fallbackMove, fallbackMove == top1PolicyMove, temp, softInaccuracyPermitted)
     }
 
     private fun pieceValuePawns(type: PieceType): Int = when (type) {

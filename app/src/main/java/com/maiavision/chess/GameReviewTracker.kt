@@ -346,6 +346,12 @@ class GameReviewTracker {
         return ((est / 50) * 50).coerceIn(400, 2800)
     }
 
+    fun ownReviewedMovesCount(isWhite: Boolean): Int =
+        if (isWhite) whiteMoveAccuracies.size else blackMoveAccuracies.size
+
+    fun sideAccuracyPct(isWhite: Boolean): Int =
+        aggregateAccuracy(if (isWhite) whiteMoveAccuracies else blackMoveAccuracies)
+
     fun summary(): GameReviewSummary {
         val wc = countSide(whiteClassifications)
         val bc = countSide(blackClassifications)

@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -203,6 +204,15 @@ class WebChessActivity : ComponentActivity() {
     private var antiTiltJob: Job? = null
     private var defenseHideJob: Job? = null
     private var previewHideJob: Job? = null
+    private val botMoveDelaysMs = ArrayDeque<Long>()
+    private var botMovesPlayedCount: Int = 0
+    private var botTop1MatchesCount: Int = 0
+    private val easyMoveAccuracies = ArrayList<Int>()
+    private val complexMoveAccuracies = ArrayList<Int>()
+    private var lastTimingFormulaNote: String = "Waiting for next bot move"
+    private var lastTouchTransportNote: String = "Human Touch"
+    private var lastOpeningBookNote: String? = null
+    private var lastSelectedComplexityScore: Int = 25
 
     private fun previewCandidateOnBoard(uci: String, counterUci: String? = null) {
         val mv = Move.fromUci(uci) ?: return
@@ -758,7 +768,21 @@ class WebChessActivity : ComponentActivity() {
                         onResetDisplaySettings = { resetDisplaySettingsToDefault() },
                         onSaveBookBarOffset = { dx, dy -> saveBookBarOffset(dx, dy) },
                         onResetBookBarOffset = { resetBookBarOffset() },
-                        onToggleBookIndicatorBar = { toggleBookIndicatorBar() }
+                        onToggleBookIndicatorBar = { toggleBookIndicatorBar() },
+                        onRunSystemSelfCheck = { runSystemSelfCheckAudit() },
+                        onCopyFen = { copyFenToClipboard() },
+                        onShowBestDefense = { flashBestDefenseMove() },
+                        onToggleHumanTouchPhysics = {
+                            updateBotPrefs { it.copy(humanTouchPhysics = !it.humanTouchPhysics) }
+                        },
+                        onToggleHumanAccuracyGovernor = {
+                            updateBotPrefs { it.copy(humanAccuracyGovernor = !it.humanAccuracyGovernor) }
+                            restartBotTurnWithCurrentSettings(reanalyze = true)
+                        },
+                        onToggleEloScaledBookDepth = {
+                            updateBotPrefs { it.copy(eloScaledBookDepth = !it.eloScaledBookDepth) }
+                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                        }
                     )
                 }
             }
@@ -956,6 +980,16 @@ class WebChessActivity : ComponentActivity() {
             )
 
             val playerColor = if (lastPlayerIsWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
+            if (lastMovedByColor == playerColor) {
+                val lastAcc = gameReview.summary().reviewedMoves.lastOrNull()?.accuracyPct
+                if (lastAcc != null) {
+                    if (lastSelectedComplexityScore >= 52) {
+                        complexMoveAccuracies.add(lastAcc)
+                    } else {
+                        easyMoveAccuracies.add(lastAcc)
+                    }
+                }
+            }
             // Feature #8: Track Human Tilt / Momentum across recent moves
             val deltaPawns = gameReview.lastDeltaPawns ?: 0f
             tiltMomentum = if (lastMovedByColor == playerColor) {
@@ -1162,9 +1196,52 @@ class WebChessActivity : ComponentActivity() {
             tiltMomentum >= 0.45f -> botUiText("🔥 Flow State", "🔥 ছন্দে আছে")
             else -> null
         }
+        val diag = engineCoordinator.getMaiaDiagnostics()
+        val ownReviewed = gameReview.ownReviewedMovesCount(lastPlayerIsWhite)
+        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(lastPlayerIsWhite) else summary.estimatedAccuracyPct
+        val compScore = lastBoard?.let { HumanRealismEngine.computeComplexityScore(it) } ?: lastSelectedComplexityScore
+        lastSelectedComplexityScore = compScore
+        val govProfile = HumanRealismEngine.calibrateAccuracyGovernor(
+            targetElo = currentPrefs.maiaElo1,
+            liveAccuracyPct = liveOwnAcc,
+            ownReviewedMoves = ownReviewed,
+            complexityScore = compScore,
+            plyCount = summary.moveCount,
+            ownClockMs = myClockMs,
+            enabled = currentPrefs.humanAccuracyGovernor,
+            eloScaledBookDepth = currentPrefs.eloScaledBookDepth
+        )
+        val realismSnap = HumanRealismEngine.buildTelemetrySnapshot(
+            targetElo = currentPrefs.maiaElo1,
+            liveOwnAccuracyPct = liveOwnAcc,
+            ownReviewedMoves = ownReviewed,
+            botMovesPlayed = botMovesPlayedCount,
+            top1Matches = botTop1MatchesCount,
+            recentDelaysMs = botMoveDelaysMs.toList(),
+            easyAccuracies = easyMoveAccuracies.toList(),
+            complexAccuracies = complexMoveAccuracies.toList(),
+            complexityScore = compScore,
+            lastTimingFormula = lastTimingFormulaNote,
+            lastTouchTransport = lastTouchTransportNote,
+            governorProfile = govProfile
+        )
+        val healthList = HumanRealismEngine.buildLiveSystemHealth(
+            prefs = currentPrefs,
+            diagnostics = diag,
+            lastAnalysis = res,
+            board = lastBoard,
+            governor = govProfile,
+            realism = realismSnap,
+            botEnabled = hudState.botEnabled,
+            isTimeScramble = isTimeScrambleMode,
+            threatsCount = immediateThreats.size,
+            trapActive = activeOpeningTrap != null,
+            premoveArmed = hudState.premoveArmed,
+            lastBookName = lastOpeningBookNote
+        )
         hudState = hudState.copy(
             engineStatusLabel = engLabel,
-            maiaDiagnostics = engineCoordinator.getMaiaDiagnostics(),
+            maiaDiagnostics = diag,
             evalScore = nextEvalScore,
             whiteWinPct = nextWhiteWinPct,
             wdlProbs = nextWdl,
@@ -1177,7 +1254,9 @@ class WebChessActivity : ComponentActivity() {
             safetyGuardNote = safetyNote,
             mateBanner = mateText,
             continuationLine = lineText,
-            botTiltStateNote = tiltBadge
+            botTiltStateNote = tiltBadge,
+            realismSnapshot = realismSnap,
+            systemHealthItems = healthList
         )
     }
 
@@ -1323,6 +1402,13 @@ class WebChessActivity : ComponentActivity() {
         lastKnownWinProb = null
         tiltMomentum = 0f
         fastMoveTimestamps.clear()
+        botMoveDelaysMs.clear()
+        botMovesPlayedCount = 0
+        botTop1MatchesCount = 0
+        easyMoveAccuracies.clear()
+        complexMoveAccuracies.clear()
+        lastTimingFormulaNote = "Waiting for next bot move"
+        lastOpeningBookNote = null
         antiTiltJob?.cancel()
         defenseHideJob?.cancel()
         previewHideJob?.cancel()
@@ -1379,7 +1465,8 @@ class WebChessActivity : ComponentActivity() {
             wdlProbs = WdlProbs(),
             evalScore = "0.0",
             whiteWinPct = 50,
-            reviewSummary = gameReview.summary()
+            reviewSummary = gameReview.summary(),
+            realismSnapshot = HumanRealismSnapshot()
         )
         syncPremoveUi(force = true)
         pushCanvasState()
@@ -1398,6 +1485,13 @@ class WebChessActivity : ComponentActivity() {
         prevEvalWhiteCp = null
         tiltMomentum = 0f
         fastMoveTimestamps.clear()
+        botMoveDelaysMs.clear()
+        botMovesPlayedCount = 0
+        botTop1MatchesCount = 0
+        easyMoveAccuracies.clear()
+        complexMoveAccuracies.clear()
+        lastTimingFormulaNote = "Waiting for next bot move"
+        lastOpeningBookNote = null
         antiTiltJob?.cancel()
         defenseHideJob?.cancel()
         positionEvalCpCache.clear()
@@ -1582,6 +1676,30 @@ class WebChessActivity : ComponentActivity() {
         Toast.makeText(this, botUiText("PGN copied (${gameReview.getUciMoves().size} moves)", "PGN কপি হয়েছে (${gameReview.getUciMoves().size}টি চাল)"), Toast.LENGTH_SHORT).show()
     }
 
+    private fun copyFenToClipboard() {
+        val fen = lastBoard?.toFen() ?: ChessBoard.startingPosition().toFen()
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Maia Vision FEN", fen))
+        Toast.makeText(this, botUiText("FEN copied to clipboard", "FEN ক্লিপবোর্ডে কপি হয়েছে"), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun runSystemSelfCheckAudit() {
+        val diag = engineCoordinator.getMaiaDiagnostics()
+        val ownReviewed = gameReview.ownReviewedMovesCount(lastPlayerIsWhite)
+        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(lastPlayerIsWhite) else hudState.accuracyPct
+        val (_, summary) = HumanRealismEngine.runSelfCheckAudit(
+            board = lastBoard,
+            prefs = currentPrefs,
+            diagnostics = diag,
+            lastAnalysis = lastAnalysis,
+            liveAccuracyPct = liveOwnAcc,
+            ownReviewedMoves = ownReviewed
+        )
+        hudState = hudState.copy(lastSelfCheckSummary = summary)
+        updateHudFromAnalysis(lastAnalysis)
+        Toast.makeText(this, summary, Toast.LENGTH_SHORT).show()
+    }
+
     private fun jumpToMoveOnWebSite(plyIndex: Int) {
         if (hudState.botEnabled) pauseBot(botUiText("Paused: Browsing move history", "মুভ হিস্ট্রি দেখা হচ্ছে — বট বিরতি"))
         val js = ChessSiteDomBridge.buildJumpToPlyJs(plyIndex)
@@ -1596,6 +1714,11 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun botUiText(en: String, bn: String): String = if (hudState.uiLanguageBn) bn else en
+
+    private fun humanSquareJitter(): Float {
+        val r = kotlin.random.Random.Default
+        return ((r.nextFloat() + r.nextFloat()) * 0.5f - 0.5f) * 0.24f
+    }
 
     private fun executeMoveOnWebBoard(
         move: Move,
@@ -1639,7 +1762,13 @@ class WebChessActivity : ComponentActivity() {
         if (isLichessBoard) {
             return performNativeLichessTapMove(resolvedMove, promotionChar, positionFen)
         }
-        if (forceNative) {
+        val preferHumanNativeDrag = origin == BotMoveOrigin.BOT &&
+            currentPrefs.humanTouchPhysics &&
+            !currentPrefs.botInstantMoveAnim &&
+            !currentPrefs.bulletTurboMode &&
+            !isTimeScrambleMode &&
+            lastSiteBoardRect != null
+        if (forceNative || preferHumanNativeDrag) {
             return performNativeBoardDrag(resolvedMove, promotionChar)
         }
 
@@ -1647,6 +1776,7 @@ class WebChessActivity : ComponentActivity() {
         val toAlg = resolvedMove.to.toAlgebraic()
         val animateFlag = !(origin == BotMoveOrigin.BOT && (currentPrefs.botInstantMoveAnim || currentPrefs.bulletTurboMode))
         val js = ChessSiteDomBridge.buildChessComMoveJs(fromAlg, toAlg, promotionChar, animateFlag)
+        lastTouchTransportNote = "Site JS API"
 
         webView.evaluateJavascript(js) { result ->
             if (isDestroyed) return@evaluateJavascript
@@ -1667,7 +1797,7 @@ class WebChessActivity : ComponentActivity() {
         return true
     }
 
-    /** Lichess: clean trusted select-then-destination taps; never leaves synthetic pointer-drag timers running. */
+    /** Lichess: clean trusted select-then-destination taps with natural human square offsets and tap timing. */
     private fun performNativeLichessTapMove(move: Move, promotionChar: String, expectedFen: String): Boolean {
         cancelActiveNativeDrag()
         val rect = lastSiteBoardRect ?: return false
@@ -1678,29 +1808,34 @@ class WebChessActivity : ComponentActivity() {
         val sqH = rect.height() / 8f
         val (fromRow, fromCol) = ChessBoard.squareToVisualRowCol(move.from, lastSiteBoardFlipped)
         val (toRow, toCol) = ChessBoard.squareToVisualRowCol(move.to, lastSiteBoardFlipped)
-        val sx = rect.left + (fromCol + 0.5f) * sqW
-        val sy = rect.top + (fromRow + 0.5f) * sqH
-        val ex = rect.left + (toCol + 0.5f) * sqW
-        val ey = rect.top + (toRow + 0.5f) * sqH
+        val useHumanOffsets = currentPrefs.humanTouchPhysics && !isTimeScrambleMode
+        val sx = rect.left + (fromCol + 0.5f + if (useHumanOffsets) humanSquareJitter() else 0f) * sqW
+        val sy = rect.top + (fromRow + 0.5f + if (useHumanOffsets) humanSquareJitter() else 0f) * sqH
+        val ex = rect.left + (toCol + 0.5f + if (useHumanOffsets) humanSquareJitter() else 0f) * sqW
+        val ey = rect.top + (toRow + 0.5f + if (useHumanOffsets) humanSquareJitter() else 0f) * sqH
+        val tapGapMs = if (useHumanOffsets) kotlin.random.Random.Default.nextLong(92L, 178L) else 125L
+        val tapHoldMs = if (useHumanOffsets) kotlin.random.Random.Default.nextLong(22L, 46L) else 28L
+        lastTouchTransportNote = if (useHumanOffsets) "Human Tap (±offset, ${tapGapMs}ms)" else "Direct Tap"
+
         webView.evaluateJavascript(
             """(function(){try{if(window.__maiaCgCancel)window.__maiaCgCancel();window.__maiaCgToken=(window.__maiaCgToken||0)+1;var cg=document.querySelector('cg-board');if(cg&&window.PointerEvent){cg.dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,cancelable:true,pointerId:1,pointerType:'mouse',isPrimary:true}));}}catch(e){}})();""",
             null
         )
         val downTime = SystemClock.uptimeMillis() + 35L
         webMoveHandler.postAtTime(
-            Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) dispatchWebTapAt(sx, sy, downTime, dragToken) },
+            Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) dispatchWebTapAt(sx, sy, downTime, dragToken, tapHoldMs) },
             dragToken, downTime
         )
         webMoveHandler.postAtTime(
-            Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) dispatchWebTapAt(ex, ey, downTime + 125L, dragToken) },
-            dragToken, downTime + 125L
+            Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) dispatchWebTapAt(ex, ey, downTime + tapGapMs, dragToken, tapHoldMs) },
+            dragToken, downTime + tapGapMs
         )
         if (promotionChar.isNotEmpty()) {
             webMoveHandler.postAtTime(
                 Runnable {
                     if (!isDestroyed && activeNativeDragToken === dragToken) tapLichessPromotionNative(promotionChar)
                 },
-                dragToken, downTime + 270L
+                dragToken, downTime + tapGapMs + 145L
             )
         }
         webMoveHandler.postAtTime(
@@ -1708,12 +1843,12 @@ class WebChessActivity : ComponentActivity() {
                 if (isDestroyed || activeNativeDragToken !== dragToken) return@Runnable
                 if (lastBoard?.toFen() == expectedFen) afterWebMoveDispatched("")
             },
-            dragToken, downTime + 420L
+            dragToken, downTime + tapGapMs + 290L
         )
         return true
     }
 
-    private fun dispatchWebTapAt(x: Float, y: Float, downTime: Long, token: Any) {
+    private fun dispatchWebTapAt(x: Float, y: Float, downTime: Long, token: Any, holdMs: Long = 28L) {
         if (isDestroyed || activeNativeDragToken !== token) return
         val realDown = SystemClock.uptimeMillis()
         dispatchWebTouch(MotionEvent.ACTION_DOWN, x, y, realDown)
@@ -1721,7 +1856,7 @@ class WebChessActivity : ComponentActivity() {
             Runnable {
                 if (!isDestroyed && activeNativeDragToken === token) dispatchWebTouch(MotionEvent.ACTION_UP, x, y, realDown)
             },
-            token, realDown + 28L
+            token, realDown + holdMs.coerceIn(18L, 65L)
         )
     }
 
@@ -1751,34 +1886,46 @@ class WebChessActivity : ComponentActivity() {
         val sqH = rect.height() / 8f
         val (fromRow, fromCol) = ChessBoard.squareToVisualRowCol(move.from, lastSiteBoardFlipped)
         val (toRow, toCol) = ChessBoard.squareToVisualRowCol(move.to, lastSiteBoardFlipped)
-        val sx = rect.left + (fromCol + 0.5f) * sqW
-        val sy = rect.top + (fromRow + 0.5f) * sqH
-        val ex = rect.left + (toCol + 0.5f) * sqW
-        val ey = rect.top + (toRow + 0.5f) * sqH
+        val useCurvedHuman = currentPrefs.humanTouchPhysics && !isTimeScrambleMode && !currentPrefs.botInstantMoveAnim
+        val sx = rect.left + (fromCol + 0.5f + if (useCurvedHuman) humanSquareJitter() else 0f) * sqW
+        val sy = rect.top + (fromRow + 0.5f + if (useCurvedHuman) humanSquareJitter() else 0f) * sqH
+        val ex = rect.left + (toCol + 0.5f + if (useCurvedHuman) humanSquareJitter() else 0f) * sqW
+        val ey = rect.top + (toRow + 0.5f + if (useCurvedHuman) humanSquareJitter() else 0f) * sqH
         val downTime = SystemClock.uptimeMillis()
 
         val fastTouch = isBotBulletFastMode() || currentPrefs.botInstantMoveAnim
-        val moveSteps = if (fastTouch) 3 else 5
-        val stepIntervalMs = if (fastTouch) 12L else 20L
-        val upAfterMs = if (fastTouch) 46L else 130L
+        val rng = kotlin.random.Random.Default
+        val moveSteps = if (fastTouch) 3 else if (useCurvedHuman) rng.nextInt(6, 9) else 5
+        val baseIntervalMs = if (fastTouch) 12L else if (useCurvedHuman) rng.nextLong(15L, 24L) else 20L
+        val upAfterMs = if (fastTouch) 46L else (moveSteps * baseIntervalMs + if (useCurvedHuman) rng.nextLong(22L, 48L) else 30L)
         val afterTickMs = if (fastTouch) 70L else 180L
+
+        // Quadratic Bezier perpendicular micro-arc for natural finger trajectory
+        val dx = ex - sx
+        val dy = ey - sy
+        val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+        val arcMag = if (useCurvedHuman) (rng.nextFloat() * 2f - 1f) * minOf(sqW * 0.24f, 16f) else 0f
+        val ctrlX = (sx + ex) * 0.5f + (-dy / dist) * arcMag
+        val ctrlY = (sy + ey) * 0.5f + (dx / dist) * arcMag
+        lastTouchTransportNote = if (useCurvedHuman) "Curved Bezier Drag" else "Direct Drag"
 
         dispatchWebTouch(MotionEvent.ACTION_DOWN, sx, sy, downTime)
         for (step in 1..moveSteps) {
-            val fraction = step / (moveSteps + 1f)
+            val rawT = step / (moveSteps + 1f)
+            // Ease-in-out timing & curve coordinate
+            val easedT = rawT * rawT * (3f - 2f * rawT)
+            val oneMinus = 1f - easedT
+            val px = oneMinus * oneMinus * sx + 2f * oneMinus * easedT * ctrlX + easedT * easedT * ex
+            val py = oneMinus * oneMinus * sy + 2f * oneMinus * easedT * ctrlY + easedT * easedT * ey
+            val jitterMs = if (useCurvedHuman) rng.nextLong(-3L, 5L) else 0L
             webMoveHandler.postAtTime(
                 Runnable {
                     if (!isDestroyed) {
-                        dispatchWebTouch(
-                            MotionEvent.ACTION_MOVE,
-                            sx + (ex - sx) * fraction,
-                            sy + (ey - sy) * fraction,
-                            downTime
-                        )
+                        dispatchWebTouch(MotionEvent.ACTION_MOVE, px, py, downTime)
                     }
                 },
                 dragToken,
-                downTime + step * stepIntervalMs
+                downTime + (step * baseIntervalMs + jitterMs).coerceAtLeast(8L)
             )
         }
         webMoveHandler.postAtTime(
@@ -2036,16 +2183,37 @@ class WebChessActivity : ComponentActivity() {
             val current = lastBoard ?: return false
             if (current.toFen() != positionKey || res.fen != positionKey || res.isAnalyzing) return false
             if (!isBotAnalysisReadyForMove(current, res) || !analysisHasSourceForStyle(current, res)) return false
-            val selected = BotMoveSelector.selectMove(
+            val isOurWhite = current.sideToMove == com.maiavision.chess.Color.WHITE
+            val ownReviewed = gameReview.ownReviewedMovesCount(isOurWhite)
+            val liveAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(isOurWhite) else hudState.accuracyPct
+            val compScore = HumanRealismEngine.computeComplexityScore(current)
+            val gov = HumanRealismEngine.calibrateAccuracyGovernor(
+                targetElo = currentPrefs.maiaElo1,
+                liveAccuracyPct = liveAcc,
+                ownReviewedMoves = ownReviewed,
+                complexityScore = compScore,
+                plyCount = gameReview.getUciMoves().size,
+                ownClockMs = myClockMs,
+                enabled = currentPrefs.humanAccuracyGovernor,
+                eloScaledBookDepth = currentPrefs.eloScaledBookDepth
+            )
+            val decision = BotMoveSelector.selectMoveDetailed(
                 board = current,
                 analysis = res,
                 style = currentPrefs.botEngineStyle,
                 blunderGuard = currentPrefs.botBlunderGuard,
                 humanVariation = false,
                 humanEnhance = currentPrefs.botHumanEnhance,
+                varietyPenaltyByUci = if (currentPrefs.botOpeningVariety) {
+                    openingVarietyMemory.varietyPenalties(gameReview.getUciMoves())
+                } else emptyMap(),
                 trapTendency = trapTendency,
-                moveCountPlies = gameReview.getUciMoves().size
+                moveCountPlies = gameReview.getUciMoves().size,
+                tiltMomentum = tiltMomentum,
+                temperatureScale = gov.temperatureScale,
+                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance
             ) ?: return false
+            val selected = decision.move
             cancelBotTimerOnly()
             val ok = executeMoveOnWebBoard(selected, BotMoveOrigin.BOT, forceNative = false)
             if (ok) {
@@ -2137,13 +2305,30 @@ class WebChessActivity : ComponentActivity() {
         val sessionUcis = gameReview.getUciMoves()
         if (currentPrefs.botOpeningVariety) openingVarietyMemory.onPosition(sessionUcis)
 
-        // Preloaded ECO Opening Book fast path: first 12 plies, <5ms lookup, no engine wait.
+        val compScore = HumanRealismEngine.computeComplexityScore(board)
+        lastSelectedComplexityScore = compScore
+        val isOurWhite = board.sideToMove == com.maiavision.chess.Color.WHITE
+        val ownReviewed = gameReview.ownReviewedMovesCount(isOurWhite)
+        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(isOurWhite) else hudState.accuracyPct
+        val gov = HumanRealismEngine.calibrateAccuracyGovernor(
+            targetElo = currentPrefs.maiaElo1,
+            liveAccuracyPct = liveOwnAcc,
+            ownReviewedMoves = ownReviewed,
+            complexityScore = compScore,
+            plyCount = sessionUcis.size,
+            ownClockMs = myClockMs,
+            enabled = currentPrefs.humanAccuracyGovernor,
+            eloScaledBookDepth = currentPrefs.eloScaledBookDepth
+        )
+
+        // Preloaded ECO Opening Book fast path with ELO-scaled depth.
         val bookChoice = if (currentPrefs.botOpeningBookEnabled) {
             OpeningBook.selectBookMove(
                 uciMoves = sessionUcis,
                 board = board,
                 legalMoves = legalMoves,
                 humanVariation = currentPrefs.botHumanVariation,
+                maxPlies = gov.openingBookMaxPlies,
                 avoidUcis = if (currentPrefs.botOpeningVariety) openingVarietyMemory.recentBookChoices(sessionUcis) else emptySet()
             )
         } else {
@@ -2152,6 +2337,7 @@ class WebChessActivity : ComponentActivity() {
 
         if (bookChoice != null) {
             wasInOpeningBookLastTurn = true
+            lastOpeningBookNote = bookChoice.displayName
             val timing = BotHumanTiming.compute(
                 baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
                 clockMs = myClockMs,
@@ -2164,8 +2350,13 @@ class WebChessActivity : ComponentActivity() {
                 legalMoveCount = legalMoves.size,
                 opponentLastTo = lastMoveToSquare,
                 sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs,
-                plyCount = sessionUcis.size
+                plyCount = sessionUcis.size,
+                tiltMomentum = tiltMomentum,
+                complexityScore = compScore
             )
+            botMoveDelaysMs.addLast(timing.delayMs)
+            while (botMoveDelaysMs.size > 24) botMoveDelaysMs.removeFirst()
+            lastTimingFormulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
             startBotMoveJob(
                 board = board,
                 positionKey = positionKey,
@@ -2189,7 +2380,7 @@ class WebChessActivity : ComponentActivity() {
             return
         }
 
-        val move = BotMoveSelector.selectMove(
+        val decision = BotMoveSelector.selectMoveDetailed(
             board = board,
             analysis = res,
             style = currentPrefs.botEngineStyle,
@@ -2201,8 +2392,11 @@ class WebChessActivity : ComponentActivity() {
             } else emptyMap(),
             trapTendency = trapTendency,
             moveCountPlies = sessionUcis.size,
-            tiltMomentum = tiltMomentum
+            tiltMomentum = tiltMomentum,
+            temperatureScale = gov.temperatureScale,
+            softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance
         )
+        val move = decision?.move
         if (move == null) {
             botSession.markAnalyzing()
             hudState = hudState.copy(
@@ -2211,6 +2405,8 @@ class WebChessActivity : ComponentActivity() {
             )
             return
         }
+        botMovesPlayedCount++
+        if (decision.matchedTop1Policy) botTop1MatchesCount++
 
         val styleName = when (currentPrefs.botEngineStyle) {
             BotEngineStyle.MAIA_HUMAN -> if (currentPrefs.botHumanEnhance) "Maia Human" else "Maia Policy"
@@ -2240,8 +2436,12 @@ class WebChessActivity : ComponentActivity() {
             justLeftOpeningBook = justLeftBook,
             justFacedSurprise = justSurprised,
             plyCount = sessionUcis.size,
-            tiltMomentum = tiltMomentum
+            tiltMomentum = tiltMomentum,
+            complexityScore = compScore
         )
+        botMoveDelaysMs.addLast(timing.delayMs)
+        while (botMoveDelaysMs.size > 24) botMoveDelaysMs.removeFirst()
+        lastTimingFormulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
         startBotMoveJob(
             board = board,
             positionKey = positionKey,
@@ -2264,7 +2464,7 @@ class WebChessActivity : ComponentActivity() {
     ) {
         val generation = botSession.generation()
         if (!botSession.beginDelay(generation, move.toUci())) return
-        val safeDelay = delayMs.coerceIn(0L, 5000L)
+        val safeDelay = delayMs.coerceIn(0L, 9000L)
         val fastBullet = isBotBulletFastMode()
         val san = try { BoardInsightsAnalyzer.moveToSan(board, move) } catch (_: Exception) { move.toUci() }
 
@@ -3105,6 +3305,9 @@ class WebChessActivity : ComponentActivity() {
             premoveMinConfidencePct = d.premoveMinConfidencePct,
             premoveResponseDelayMs = d.premoveResponseDelayMs,
             keepScreenOnMode = d.keepScreenOnMode,
+            humanTouchPhysics = d.humanTouchPhysics,
+            humanAccuracyGovernor = d.humanAccuracyGovernor,
+            eloScaledBookDepth = d.eloScaledBookDepth,
             speedPreset = SpeedPreset.AUTO
         )
         currentPrefs = reset
@@ -3450,13 +3653,21 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
+    private fun activeVibrator(): Vibrator? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
+
     private fun triggerDoubleTapHaptic() {
         val level = currentPrefs.alertIntensity.coerceIn(0, 3)
         if (level == 0) return
         val amp = when (level) { 1 -> 90; 2 -> 170; else -> 255 }
         try {
-            @Suppress("DEPRECATION")
-            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            val vib = activeVibrator() ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 45, 70, 55), intArrayOf(0, amp, 0, amp), -1))
             } else {
@@ -3473,8 +3684,7 @@ class WebChessActivity : ComponentActivity() {
         val dur = when (level) { 1 -> 24L; 2 -> 40L; else -> 65L }
         val amp = when (level) { 1 -> 85; 2 -> 165; else -> 255 }
         try {
-            @Suppress("DEPRECATION")
-            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            val vib = activeVibrator() ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vib.vibrate(VibrationEffect.createOneShot(dur, amp))
             } else {
@@ -3847,7 +4057,7 @@ class WebChessActivity : ComponentActivity() {
             else -> 90L
         }
         try {
-            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            val vib = activeVibrator() ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vib.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
             } else {

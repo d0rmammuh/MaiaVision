@@ -15,7 +15,7 @@ import kotlin.random.Random
  * rhythm and rare natural hesitation pauses (no fixed narrow metronome bands).
  */
 internal object BotHumanTiming {
-    data class Decision(val delayMs: Long, val label: String)
+    data class Decision(val delayMs: Long, val label: String, val breakdown: String = "")
 
     fun compute(
         baseDelayMs: Int,
@@ -33,7 +33,8 @@ internal object BotHumanTiming {
         justLeftOpeningBook: Boolean = false,
         justFacedSurprise: Boolean = false,
         plyCount: Int = 0,
-        tiltMomentum: Float = 0f
+        tiltMomentum: Float = 0f,
+        complexityScore: Int = 35
     ): Decision {
         val base = baseDelayMs.coerceIn(50, 5000).toDouble()
 
@@ -43,7 +44,8 @@ internal object BotHumanTiming {
             val maxJ = if (fastBullet) 1.08 else 1.15
             val jitter = if (humanVariation) minJ + random.nextDouble() * (maxJ - minJ) else 1.0
             val floor = if (clockMs in 1 until 3000L) 10L else 20L
-            return Decision((base * jitter).toLong().coerceIn(floor, 5000L), "fixed-delay")
+            val delay = (base * jitter).toLong().coerceIn(floor, 5000L)
+            return Decision(delay, "fixed-delay", "Base ${baseDelayMs}ms (fixed)")
         }
 
         val top = analysis.maiaTopMoves.firstOrNull()
@@ -79,22 +81,22 @@ internal object BotHumanTiming {
             if (clockMs in 1 until 5000L) {
                 val floor = if (clockMs < 2000L) 8L else 15L
                 val factor = when { quickMove -> 0.7; uncertain -> 1.35; else -> 1.0 }
-                return Decision((scaled * factor).toLong().coerceAtLeast(floor), if (quickMove) "scramble-quick" else "scramble")
+                return Decision((scaled * factor).toLong().coerceAtLeast(floor), if (quickMove) "scramble-quick" else "scramble", "Det scramble")
             }
             if (quickMove) {
                 val d = (scaled * 0.52).toLong()
-                return if (fastBullet) Decision(d.coerceIn(30L, 60L), "quick-recapture")
-                else Decision(d.coerceIn(60L, 420L), "clear-plan")
+                return if (fastBullet) Decision(d.coerceIn(30L, 60L), "quick-recapture", "Det quick")
+                else Decision(d.coerceIn(60L, 420L), "clear-plan", "Det clear")
             }
             if (uncertain) {
                 val extra = if (fastBullet) 120L else 180L
-                return if (fastBullet) Decision((scaled.coerceAtMost(80.0).toLong() + extra).coerceIn(150L, 300L), "complex-guard")
-                else Decision((scaled.toLong() + extra).coerceIn(220L, 2400L), "complex-think")
+                return if (fastBullet) Decision((scaled.coerceAtMost(80.0).toLong() + extra).coerceIn(150L, 300L), "complex-guard", "Det complex")
+                else Decision((scaled.toLong() + extra).coerceIn(220L, 2400L), "complex-think", "Det complex")
             }
-            return Decision(scaled.toLong().coerceAtLeast(25L), "normal")
+            return Decision(scaled.toLong().coerceAtLeast(25L), "normal", "Det normal")
         }
 
-        // Continuous clock curve — no step jumps between 4s/10s/20s/45s thresholds.
+        // Continuous clock curve — no step jumps between thresholds.
         val clockSec = (clockMs / 1000.0).coerceAtLeast(0.0)
         val clockFactor = when {
             clockMs <= 0L -> 1.0
@@ -104,37 +106,53 @@ internal object BotHumanTiming {
         val contextFactor = when {
             isRecapture -> 0.50
             legalMoveCount == 1 -> 0.42
-            uncertain -> 1.30
+            uncertain -> 1.32
             singlePlan -> 0.68
             givesCheck -> 0.86
-            plyCount in 1..6 && !fastBullet -> 0.78
+            plyCount in 1..6 && !fastBullet -> 0.74
             else -> 1.0
         }
+        val clampedComp = complexityScore.coerceIn(5, 100)
+        val complexityFactor = when {
+            quickMove -> 0.92
+            clampedComp >= 65 -> 1.28 + ((clampedComp - 65) / 35.0) * 0.26
+            clampedComp <= 22 -> 0.82
+            else -> 0.92 + ((clampedComp - 22) / 43.0) * 0.30
+        }
         val clampedTilt = tiltMomentum.coerceIn(-1f, 1f)
-        // Human momentum adaptation (Feature #8): negative momentum slightly slows to stabilize; strong positive flows slightly crisper
         val tiltFactor = when {
             quickMove -> 1.0
-            clampedTilt <= -0.35f -> 1.0 + (-clampedTilt * 0.22)
+            clampedTilt <= -0.35f -> 1.0 + (-clampedTilt * 0.24)
             clampedTilt >= 0.45f -> 1.0 - (clampedTilt * 0.10)
             else -> 1.0
         }
-        val spread = if (fastBullet) 0.42 else 0.34
+        val spread = if (fastBullet) 0.42 else 0.36
         val bell = (random.nextDouble() + random.nextDouble()) * 0.5 - 0.5
-        val jitter = (1.0 + bell * 2.0 * spread).coerceIn(0.45, 1.6)
+        val jitter = (1.0 + bell * 2.0 * spread).coerceIn(0.45, 1.65)
         val drift = 1.0 + 0.07 * sin(sessionElapsedMs / 24000.0)
-        val hesitation = if (clockMs >= 8000L && !quickMove && random.nextDouble() < 0.07) {
-            1.5 + random.nextDouble() * 0.4
+        val hesitation = if (clockMs >= 8000L && !quickMove && random.nextDouble() < 0.08) {
+            1.55 + random.nextDouble() * 0.45
         } else 1.0
 
         val canPause = clockMs <= 0L || clockMs >= 8000L
         val outOfBookExtraMs = if (justLeftOpeningBook && !fastBullet && canPause) {
-            320L + (random.nextDouble() * 360.0).toLong()
+            340L + (random.nextDouble() * 420.0).toLong()
         } else 0L
         val surpriseExtraMs = if (justFacedSurprise && !fastBullet && (clockMs <= 0L || clockMs >= 6000L)) {
-            240L + (random.nextDouble() * 280.0).toLong()
+            260L + (random.nextDouble() * 340.0).toLong()
+        } else 0L
+        // v24.1 Deep-calculate moment in complex non-bullet positions when plenty of clock remains
+        val isDeepComplex = !fastBullet && !quickMove && clampedComp >= 58 && (uncertain || gap < 0.18f) && (clockMs <= 0L || clockMs >= 35_000L)
+        val deepCalcExtraMs = if (isDeepComplex && random.nextDouble() < 0.42) {
+            val maxExtra = if (clockMs > 0L) (clockMs * 0.09).toLong().coerceIn(800L, 4200L) else 3200L
+            (750L + random.nextDouble() * maxExtra).toLong()
         } else 0L
 
-        val rawMs = base * clockFactor * contextFactor * tiltFactor * jitter * drift * hesitation + outOfBookExtraMs + surpriseExtraMs
+        val rawMs = base * clockFactor * contextFactor * complexityFactor * tiltFactor * jitter * drift * hesitation +
+            outOfBookExtraMs + surpriseExtraMs + deepCalcExtraMs
+
+        fun fmt(d: Double) = String.format(java.util.Locale.US, "%.2f", d)
+        val breakdownStr = "Clk ${fmt(clockFactor)} × Ctx ${fmt(contextFactor)} × Cmp ${fmt(complexityFactor)} × Tilt ${fmt(tiltFactor)}"
 
         if (clockMs in 1 until 5000L) {
             val floor = if (clockMs < 2000L) 8L else 14L
@@ -144,26 +162,28 @@ internal object BotHumanTiming {
                 uncertain -> "scramble-guard"
                 else -> "scramble-flow"
             }
-            return Decision(rawMs.toLong().coerceIn(floor, cap), label)
+            return Decision(rawMs.toLong().coerceIn(floor, cap), label, breakdownStr)
         }
 
         if (fastBullet) {
             return when {
-                isRecapture -> Decision(rawMs.toLong().coerceIn(18L, 135L), "recapture-reflex")
-                quickMove -> Decision(rawMs.toLong().coerceIn(25L, 160L), "instinct-quick")
-                uncertain -> Decision(rawMs.toLong().coerceIn(115L, 480L), "tactical-check")
-                else -> Decision(rawMs.toLong().coerceIn(32L, 720L), "human-bullet-flow")
+                isRecapture -> Decision(rawMs.toLong().coerceIn(18L, 135L), "recapture-reflex", breakdownStr)
+                quickMove -> Decision(rawMs.toLong().coerceIn(25L, 160L), "instinct-quick", breakdownStr)
+                uncertain -> Decision(rawMs.toLong().coerceIn(115L, 480L), "tactical-check", breakdownStr)
+                else -> Decision(rawMs.toLong().coerceIn(32L, 720L), "human-bullet-flow", breakdownStr)
             }
         }
 
+        val upperBoundMs = if (deepCalcExtraMs > 0L) 7200L else if (clampedComp >= 60) 4200L else 2800L
         return when {
-            isRecapture -> Decision(rawMs.toLong().coerceIn(80L, 650L), "recapture-flow")
-            outOfBookExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(280L, 2800L), "out-of-book")
-            surpriseExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(260L, 2800L), "surprise-check")
-            clampedTilt <= -0.45f && !uncertain -> Decision(rawMs.toLong().coerceIn(200L, 2600L), "calm-stabilize")
-            uncertain -> Decision(rawMs.toLong().coerceIn(240L, 2600L), "human-verify")
-            plyCount in 1..6 -> Decision(rawMs.toLong().coerceIn(90L, 1800L), "opening-rhythm")
-            else -> Decision(rawMs.toLong().coerceIn(100L, 2600L), "human-flow")
+            isRecapture -> Decision(rawMs.toLong().coerceIn(80L, 650L), "recapture-flow", breakdownStr)
+            deepCalcExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(1600L, upperBoundMs), "deep-calculate", breakdownStr)
+            outOfBookExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(280L, upperBoundMs), "out-of-book", breakdownStr)
+            surpriseExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(260L, upperBoundMs), "surprise-check", breakdownStr)
+            clampedTilt <= -0.45f && !uncertain -> Decision(rawMs.toLong().coerceIn(200L, upperBoundMs), "calm-stabilize", breakdownStr)
+            uncertain -> Decision(rawMs.toLong().coerceIn(240L, upperBoundMs), "human-verify", breakdownStr)
+            plyCount in 1..6 -> Decision(rawMs.toLong().coerceIn(90L, 1800L), "opening-rhythm", breakdownStr)
+            else -> Decision(rawMs.toLong().coerceIn(100L, upperBoundMs), "human-flow", breakdownStr)
         }
     }
 }

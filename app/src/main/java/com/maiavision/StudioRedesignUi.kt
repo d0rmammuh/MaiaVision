@@ -53,6 +53,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BarChart
@@ -86,13 +88,12 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -299,10 +300,16 @@ internal fun ProSettingsDrawer(
     onSetTrapTendency: (Int) -> Unit,
     onToggleCandidatesPill: () -> Unit,
     onResetDisplaySettings: () -> Unit,
-    onToggleFlip: () -> Unit,
-    onForceSync: () -> Unit,
-    onToggleBookIndicatorBar: () -> Unit,
-    onResetBookBarOffset: () -> Unit
+    onToggleFlip: () -> Unit = {},
+    onForceSync: () -> Unit = {},
+    onToggleBookIndicatorBar: () -> Unit = {},
+    onResetBookBarOffset: () -> Unit = {},
+    onRunSystemSelfCheck: () -> Unit = {},
+    onCopyFen: () -> Unit = {},
+    onShowBestDefense: () -> Unit = {},
+    onToggleHumanTouchPhysics: () -> Unit = {},
+    onToggleHumanAccuracyGovernor: () -> Unit = {},
+    onToggleEloScaledBookDepth: () -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     var activeSubScreen by remember { mutableStateOf(ProSubScreen.MAIN) }
@@ -540,9 +547,14 @@ internal fun ProSettingsDrawer(
                                                 onLoadSite = onLoadSite,
                                                 onOpenReview = onOpenReview,
                                                 onCopyPgn = onCopyPgn,
+                                                onCopyFen = onCopyFen,
                                                 onToggleFlip = onToggleFlip,
                                                 onForceSync = onForceSync,
-                                                onToggleBookIndicatorBar = onToggleBookIndicatorBar
+                                                onToggleBookIndicatorBar = onToggleBookIndicatorBar,
+                                                onToggleZenMode = onToggleZenMode,
+                                                onToggleAdBlock = onToggleAdBlock,
+                                                onShowBestDefense = onShowBestDefense,
+                                                onRunSystemSelfCheck = onRunSystemSelfCheck
                                             )
 
                                             1 -> ProEngineTab(
@@ -583,7 +595,10 @@ internal fun ProSettingsDrawer(
                                                 onTogglePref = onTogglePref,
                                                 onSetTrapTendency = onSetTrapTendency,
                                                 onPickArrowColor = { activeColorPicker = it },
-                                                onUpdatePalette = onUpdatePalette
+                                                onUpdatePalette = onUpdatePalette,
+                                                onToggleHumanTouchPhysics = onToggleHumanTouchPhysics,
+                                                onToggleHumanAccuracyGovernor = onToggleHumanAccuracyGovernor,
+                                                onToggleEloScaledBookDepth = onToggleEloScaledBookDepth
                                             )
 
                                             else -> ProDisplayTab(
@@ -725,12 +740,18 @@ private fun ProPlayTab(
     onCopyPgn: () -> Unit,
     onToggleFlip: () -> Unit,
     onForceSync: () -> Unit,
-    onToggleBookIndicatorBar: () -> Unit
+    onToggleBookIndicatorBar: () -> Unit,
+    onCopyFen: () -> Unit = {},
+    onToggleZenMode: () -> Unit = {},
+    onToggleAdBlock: () -> Unit = {},
+    onShowBestDefense: () -> Unit = {},
+    onRunSystemSelfCheck: () -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     val bn = LocalAppBn.current
     val clockState by clockFlow.collectAsState()
     val bh = state.bookHud
+    val realism = state.realismSnapshot
     val phaseAccent = when (bh.phaseStatus) {
         BookPhaseStatus.IN_BOOK -> pal.success
         BookPhaseStatus.OUT_OF_BOOK -> pal.warning
@@ -852,7 +873,19 @@ private fun ProPlayTab(
     }
 
     // 2. Match Telemetry: Clock Differential, WDL%, Material + Captured Pieces, King Safety
-    ProSectionCard(heading = "Match Telemetry") {
+    ProSectionCard(
+        heading = "Match Telemetry",
+        headerAction = {
+            MvBadge(
+                text = state.evalScore.ifBlank { "0.0" },
+                color = when {
+                    state.whiteWinPct >= 52 -> pal.success
+                    state.whiteWinPct <= 48 -> pal.danger
+                    else -> pal.primary
+                }
+            )
+        }
+    ) {
         // Clocks + Opponent Rating
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -908,7 +941,7 @@ private fun ProPlayTab(
             }
         }
 
-        // Material Balance + Captured Pieces
+        // Material Balance + Captured Pieces + King Safety
         val mat = state.boardInsights.material
         val whiteCapStr = mat.whiteCaptured.joinToString("") {
             com.maiavision.chess.BoardInsightsAnalyzer.pieceGlyph(it, isWhite = false)
@@ -970,15 +1003,215 @@ private fun ProPlayTab(
         }
     }
 
-    // 3. Quick Actions Grid
+    // 3. Human Accuracy & Realism Monitor (v24.1 Core Inspector)
+    ProSectionCard(
+        heading = if (bn) "মানুষী অ্যাকুরেসি ও রিয়েলিজম মনিটর" else "Human Accuracy & Realism",
+        headerAction = {
+            MvBadge(
+                text = "${realism.realismScorePct}% Human",
+                color = when {
+                    realism.realismScorePct >= 82 -> pal.success
+                    realism.realismScorePct >= 65 -> pal.warning
+                    else -> pal.danger
+                }
+            )
+        }
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.elevatedSurface)
+                    .border(1.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
+                    .padding(9.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (bn) "টার্গেট vs লাইভ" else "Target vs Live", color = pal.textMuted, fontSize = 10.sp)
+                    Text(
+                        text = if (realism.ownMovesCount > 0) "${realism.liveAccuracyPct}% (${realism.targetBandLabel})" else realism.targetBandLabel,
+                        color = pal.primary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(realism.accuracyStatus, color = pal.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.elevatedSurface)
+                    .border(1.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
+                    .padding(9.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (bn) "টাইম বৈচিত্র্য & Top-1" else "Time σ & Top-1", color = pal.textMuted, fontSize = 10.sp)
+                    Text(
+                        text = "${realism.timeStdDevMs}ms · Top1 ${realism.top1MatchPct}%",
+                        color = if (realism.cadenceStatus.contains("⚠")) pal.warning else pal.success,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Cmp ${realism.complexityScore} · Book ≤${realism.bookMaxPlies}p",
+                        color = pal.textSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (realism.easyAccuracyPct != null || realism.complexAccuracyPct != null) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    text = if (bn) "সহজ vs জটিল অ্যাকুরেসি:" else "Easy vs Complex Split:",
+                    color = pal.textMuted,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = "${realism.easyAccuracyPct?.let { "$it%" } ?: "—"} / ${realism.complexAccuracyPct?.let { "$it%" } ?: "—"}",
+                    color = pal.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        Text(
+            text = "⏱ ${realism.lastTimingFormula} · 👆 ${realism.lastTouchTransport}",
+            color = pal.textSecondary,
+            fontSize = 10.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+
+    // 4. System Health Matrix + 1-Tap Verify All Systems
+    ProSectionCard(
+        heading = if (bn) "সিস্টেম হেলথ ও ভেরিফিকেশন" else "System Health & Self-Check",
+        headerAction = {
+            MvBadge(
+                text = "${state.systemHealthItems.count { it.state == SystemModuleState.ACTIVE || it.state == SystemModuleState.READY }}/${state.systemHealthItems.size.coerceAtLeast(8)}",
+                color = pal.primary
+            )
+        }
+    ) {
+        val healthItems = state.systemHealthItems
+        if (healthItems.isNotEmpty()) {
+            val rows = healthItems.chunked(2)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                rows.forEach { pair ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pair.forEach { item ->
+                            val dotColor = when (item.state) {
+                                SystemModuleState.ACTIVE -> pal.success
+                                SystemModuleState.READY -> pal.primary
+                                SystemModuleState.WARN -> pal.warning
+                                SystemModuleState.IDLE -> pal.textMuted
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(pal.elevatedSurface)
+                                    .border(1.dp, dotColor.copy(alpha = 0.28f), RoundedCornerShape(9.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                                        Text(item.name, color = pal.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(item.status, color = dotColor, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(item.detail, color = pal.textMuted, fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        ProButton(
+            label = if (bn) "সব সিস্টেম পরীক্ষা করুন (Verify All)" else "Verify All Systems (Self-Check)",
+            modifier = Modifier.fillMaxWidth(),
+            icon = Icons.Rounded.VerifiedUser,
+            accent = pal.success,
+            solid = true,
+            onClick = onRunSystemSelfCheck
+        )
+        if (!state.lastSelfCheckSummary.isNullOrBlank()) {
+            Text(
+                text = state.lastSelfCheckSummary,
+                color = if (state.lastSelfCheckSummary.contains("✓")) pal.success else pal.warning,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+
+    // 5. Position & Threat Radar
+    ProSectionCard(heading = if (bn) "পজিশন ও থ্রেট রাডার" else "Position & Threat Radar") {
+        val wSafety = state.boardInsights.whiteKingSafety.name
+        val bSafety = state.boardInsights.blackKingSafety.name
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                text = if (bn) "রাজা নিরাপত্তা: সাদা $wSafety · কালো $bSafety" else "King Safety: W $wSafety · B $bSafety",
+                color = pal.textSecondary,
+                fontSize = 11.sp
+            )
+            Text(
+                text = if (bn) "পাস্ট পন: ${state.boardInsights.passedPawns.size}" else "Passed: ${state.boardInsights.passedPawns.size}",
+                color = pal.primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        if (!state.activeThreatSummary.isNullOrBlank() || state.bestDefenseMoveUci != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = state.activeThreatSummary ?: if (bn) "সেরা ডিফেন্স চাল প্রস্তুত" else "Best defense move ready",
+                    color = pal.warning,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (state.bestDefenseMoveUci != null) {
+                    Spacer(Modifier.width(8.dp))
+                    ProButton(
+                        label = if (bn) "ডিফেন্স দেখুন" else "Show Defense",
+                        icon = Icons.Rounded.Shield,
+                        accent = pal.success,
+                        height = 34.dp,
+                        onClick = onShowBestDefense
+                    )
+                }
+            }
+        }
+    }
+
+    // 6. Quick Actions & Export
     ProSectionCard(heading = "Quick Actions") {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ProButton("Review", Modifier.weight(1f), icon = Icons.Rounded.BarChart, onClick = onOpenReview)
-            ProButton("Copy PGN", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy, accent = MvColors.TextPrimary, onClick = onCopyPgn)
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProButton("Flip Board", Modifier.weight(1f), icon = Icons.Rounded.SwapHoriz, accent = pal.secondary, onClick = onToggleFlip)
-            ProButton("Sync Board", Modifier.weight(1f), icon = Icons.Rounded.Refresh, accent = pal.success, onClick = onForceSync)
+            ProButton("Copy PGN", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy, accent = pal.textPrimary, onClick = onCopyPgn)
+            ProButton("FEN", Modifier.weight(0.75f), icon = Icons.Rounded.ContentCopy, accent = pal.secondary, onClick = onCopyFen)
         }
         ProSettingRow(
             title = "Movable Book HUD Bar",
@@ -990,7 +1223,7 @@ private fun ProPlayTab(
         )
     }
 
-    // 4. Platform + pace + turn
+    // 7. Game Setup & Quick Controls
     ProSectionCard(heading = "Game Setup") {
         ProMiniLabel("Platform")
         ProSegmentedControl(
@@ -1035,6 +1268,39 @@ private fun ProPlayTab(
                 active = state.manualTurnOverride != null,
                 modifier = Modifier.weight(1f),
                 onClick = onToggleTurnOverride
+            )
+        }
+        ProMiniLabel(if (bn) "বোর্ড কুইক কন্ট্রোল" else "Quick Board Controls")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProTogglePill(
+                label = if (bn) "ফ্লিপ বোর্ড" else "Flip Board",
+                active = state.manualFlipOverride != null,
+                icon = Icons.Rounded.SwapHoriz,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleFlip
+            )
+            ProTogglePill(
+                label = if (bn) "ফোর্স সিঙ্ক" else "Force Sync",
+                active = false,
+                icon = Icons.Rounded.Sync,
+                modifier = Modifier.weight(1f),
+                onClick = onForceSync
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProTogglePill(
+                label = if (bn) "জেন মোড" else "Zen Mode",
+                active = state.zenMode,
+                icon = Icons.Rounded.Eco,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleZenMode
+            )
+            ProTogglePill(
+                label = if (bn) "অ্যাড ব্লক" else "Ad Block",
+                active = state.adBlockEnabled,
+                icon = Icons.Rounded.Block,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleAdBlock
             )
         }
     }
@@ -2287,7 +2553,7 @@ private fun ProDisplayTab(
         ProSettingRow(
             title = "Sound & Haptic Alerts",
             description = "Micro-tones & vibration on Blunder & Mate",
-            icon = Icons.Rounded.VolumeUp,
+            icon = Icons.AutoMirrored.Rounded.VolumeUp,
             iconTint = MvColors.WarningYellow,
             checked = state.soundAlertsEnabled,
             onToggle = onToggleSoundAlerts
@@ -2311,7 +2577,7 @@ private fun ProDisplayTab(
         ProSettingRow(
             title = "Tablet Docked Side-Panel",
             description = "Dock Studio flush to right edge",
-            icon = Icons.Rounded.ViewSidebar,
+            icon = Icons.AutoMirrored.Rounded.ViewSidebar,
             iconTint = MvColors.PrimaryCyan,
             checked = state.dockedPanelMode,
             onToggle = onToggleDockedPanel
@@ -2454,7 +2720,10 @@ private fun ProBotTab(
     onTogglePref: ((OverlayPreferences) -> OverlayPreferences) -> Unit,
     onSetTrapTendency: (Int) -> Unit,
     onPickArrowColor: (UniversalColorPickerTarget) -> Unit,
-    onUpdatePalette: (ArrowColorPalette) -> Unit
+    onUpdatePalette: (ArrowColorPalette) -> Unit,
+    onToggleHumanTouchPhysics: () -> Unit = {},
+    onToggleHumanAccuracyGovernor: () -> Unit = {},
+    onToggleEloScaledBookDepth: () -> Unit = {}
 ) {
     val clockState by clockFlow.collectAsState()
     val botProgress by delayProgressFlow.collectAsState()
@@ -2967,6 +3236,33 @@ private fun ProBotTab(
             iconTint = MvColors.PrimaryCyan,
             checked = state.prefs.botInstantMoveAnim,
             onToggle = onToggleBotInstantAnim
+        )
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProSettingRow(
+            title = if (bn) "মানুষী অ্যাকুরেসি গভর্নর" else "Human Accuracy Governor",
+            description = if (bn) "টার্গেট ELO অনুযায়ী অ্যাকুরেসি ব্যালেন্স রাখে (রোবটিক >৯২% এড়ায়)।" else "Calibrates temperature & minor inaccuracies to match target ELO accuracy.",
+            icon = Icons.Rounded.VerifiedUser,
+            iconTint = MvColors.SuccessGreen,
+            checked = state.prefs.humanAccuracyGovernor,
+            onToggle = onToggleHumanAccuracyGovernor
+        )
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProSettingRow(
+            title = if (bn) "ELO-ভিত্তিক ওপেনিং বুক ডেপথ" else "ELO-Scaled Opening Book",
+            description = if (bn) "কম/মাঝারি ELO-তে ৫–৯ প্লাই পরেই নিজস্ব চিন্তায় খেলে।" else "Adjusts book depth (5–12 plies) by ELO so openings stay realistic.",
+            icon = Icons.Rounded.AutoAwesome,
+            iconTint = MvColors.WarningYellow,
+            checked = state.prefs.eloScaledBookDepth,
+            onToggle = onToggleEloScaledBookDepth
+        )
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProSettingRow(
+            title = if (bn) "মানুষী টাচ ও কার্ভড ড্র্যাগ" else "Human Touch & Curved Drag",
+            description = if (bn) "ঘরের কেন্দ্রে না ট্যাপ করে প্রাকৃতিক অফসেট ও হালকা বেজিয়ার কার্ভ ব্যবহার করে।" else "Applies natural square micro-offsets, variable tap speed, and Bezier drag arcs.",
+            icon = Icons.Rounded.TouchApp,
+            iconTint = MvColors.SecondaryPurple,
+            checked = state.prefs.humanTouchPhysics,
+            onToggle = onToggleHumanTouchPhysics
         )
     }
 

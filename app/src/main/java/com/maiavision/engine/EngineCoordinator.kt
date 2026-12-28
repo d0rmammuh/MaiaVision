@@ -227,7 +227,8 @@ class EngineCoordinator(
             elo1Moves = maiaRes.maia1Top3,
             elo2Moves = maiaRes.maia2Top3,
             elo1 = prefs.maiaElo1,
-            elo2 = prefs.maiaElo2
+            elo2 = prefs.maiaElo2,
+            preservePrimaryAccuracy = prefs.humanAccuracyGovernor
         )
 
         val lookaheadPool = (maiaRes.maia1Top3 + maiaRes.maia2Top3 + mergedTop)
@@ -238,6 +239,13 @@ class EngineCoordinator(
         // Honor the user's full Human Lookahead candidate count (batched Pass 1 costs one ONNX call regardless).
         if (prefs.maiaHumanLookahead && !isTimeScramble && lookaheadPool.size >= 2) {
             val maxLookahead = prefs.maiaLookaheadCandidates.coerceIn(2, 5)
+            val stylePolicyBias = if (prefs.botActiveForEngine) {
+                when (prefs.botEngineStyle) {
+                    com.maiavision.data.BotEngineStyle.MAIA_HUMAN -> 10
+                    com.maiavision.data.BotEngineStyle.MAIA_VALUE -> -12
+                    com.maiavision.data.BotEngineStyle.MAIA_BALANCED -> 0
+                }
+            } else 0
             val outcome = maiaEngine.refineWithHumanLookaheadDetailed(
                 board = board,
                 history = history,
@@ -245,7 +253,7 @@ class EngineCoordinator(
                 selfElo = prefs.maiaElo1,
                 oppoElo = effectiveOppoElo,
                 maxCandidates = maxLookahead,
-                policyWeightPct = prefs.maiaLookaheadPolicyPct.coerceIn(40, 90),
+                policyWeightPct = (prefs.maiaLookaheadPolicyPct + stylePolicyBias).coerceIn(40, 90),
                 enableSecondPly = !lightweight
             )
             currentCoroutineContext().ensureActive()
@@ -505,10 +513,14 @@ class EngineCoordinator(
         elo1Moves: List<EngineMoveRecommendation>,
         elo2Moves: List<EngineMoveRecommendation>,
         elo1: Int,
-        elo2: Int
+        elo2: Int,
+        preservePrimaryAccuracy: Boolean = true
     ): Pair<List<EngineMoveRecommendation>, Boolean> {
         if (elo1Moves.isEmpty() && elo2Moves.isEmpty()) return emptyList<EngineMoveRecommendation>() to false
         val sameElo = elo1 == elo2 || elo2Moves.isEmpty()
+        // When Accuracy Governor is active at lower/mid ELOs, prevent a much higher Secondary ELO
+        // from silently replacing Primary ELO's natural human candidates with 2100+ moves.
+        val suppressHigherEloLeak = preservePrimaryAccuracy && elo1 <= 1650 && elo2 > elo1 + 250
         val out = ArrayList<EngineMoveRecommendation>(3)
         val used = HashSet<Move>(4)
 
@@ -522,7 +534,7 @@ class EngineCoordinator(
             used.add(e1First.move)
         }
 
-        if (!sameElo) {
+        if (!sameElo && !suppressHigherEloLeak) {
             val e2Pick = elo2Moves.firstOrNull { it.move !in used }
             if (e2Pick != null) {
                 val pct = ((e2Pick.probability ?: 0f) * 100f).toInt().coerceIn(1, 99)
@@ -533,7 +545,7 @@ class EngineCoordinator(
 
         val pool = ArrayList<Pair<EngineMoveRecommendation, Int>>(8)
         elo1Moves.forEach { if (it.move !in used) pool.add(it to elo1) }
-        if (!sameElo) elo2Moves.forEach { if (it.move !in used) pool.add(it to elo2) }
+        if (!sameElo && !suppressHigherEloLeak) elo2Moves.forEach { if (it.move !in used) pool.add(it to elo2) }
         pool.sortByDescending { it.first.probability ?: 0f }
 
         for ((rec, srcElo) in pool) {

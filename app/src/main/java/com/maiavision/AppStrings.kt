@@ -465,7 +465,15 @@ internal object AppStrings {
         "Display Refresh" to "ডিসপ্লে রিফ্রেশ",
         "Engine-Active Profile" to "ইঞ্জিন-সক্রিয় প্রোফাইল",
         "Adaptive Max Refresh Rate" to "সর্বোচ্চ রিফ্রেশ রেট",
-        "Refresh" to "রিফ্রেশ"
+        "Refresh" to "রিফ্রেশ",
+        "Platform" to "প্ল্যাটফর্ম",
+        "Site Sync Speed (Polling)" to "সাইট সিঙ্ক স্পিড (পোলিং)",
+        "Turn Control" to "টার্ন কন্ট্রোল",
+        "Game Setup" to "গেম সেটআপ",
+        "No-Animation Instant Move" to "অ্যানিমেশন ছাড়া তাৎক্ষণিক চাল",
+        "Opening Book Fast-Path" to "ওপেনিং বুক ফাস্ট-পাথ",
+        "Opening Variety Memory" to "ওপেনিং ভ্যারাইটি মেমোরি",
+        "Bot Blunder Guard" to "বট ব্লান্ডার গার্ড"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */
