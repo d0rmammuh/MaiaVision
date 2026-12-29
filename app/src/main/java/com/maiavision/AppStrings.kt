@@ -492,7 +492,22 @@ internal object AppStrings {
         "Blunder Shield" to "ব্লান্ডার শিল্ড",
         "Target ELO 1 (Self)" to "টার্গেট ELO ১ (নিজের)",
         "Dual-ELO Consensus" to "ডুয়াল-ELO কনসেনসাস",
-        "Target ELO 2 (Opponent)" to "টার্গেট ELO ২ (প্রতিপক্ষ)"
+        "Target ELO 2 (Opponent)" to "টার্গেট ELO ২ (প্রতিপক্ষ)",
+        "Reset Dock" to "ডক রিসেট",
+        "Reset Book" to "বুক রিসেট",
+        "Reset Display" to "ডিসপ্লে রিসেট",
+        "App Update" to "অ্যাপ আপডেট",
+        "Curved" to "বাঁকানো",
+        "Straight" to "সোজা",
+        "Clean" to "পরিচ্ছন্ন",
+        "Rank" to "র‍্যাংক",
+        "Full" to "সম্পূর্ণ",
+        "Corners" to "কর্নার",
+        "Off" to "বন্ধ",
+        "Dots" to "ডটস",
+        "Top-1" to "টপ-১",
+        "Top-3" to "টপ-৩",
+        "Dual" to "ডুয়াল"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */

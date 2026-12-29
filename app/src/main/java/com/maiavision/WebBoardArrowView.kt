@@ -112,6 +112,37 @@ internal class WebBoardArrowView(context: Context) : View(context) {
     private var lastPlayedToSq: Square? = null
     private var captureRippleProgress: Float = 1f
     private var captureRippleAnimator: ValueAnimator? = null
+    private var touchDimAlpha: Float = 1.0f
+    private var touchDimAnimator: ValueAnimator? = null
+    private var userBoardTouchActive: Boolean = false
+    private var squareControlGrid: IntArray? = null
+    private val squareControlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val edgeWdlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val mateHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    fun setUserBoardTouchActive(active: Boolean) {
+        if (userBoardTouchActive == active) return
+        userBoardTouchActive = active
+        val target = if (active && prefs.focusTouchDimming) 0.22f else 1.0f
+        touchDimAnimator?.cancel()
+        if (!prefs.arrowAnimationEnabled) {
+            touchDimAlpha = target
+            invalidate()
+            return
+        }
+        touchDimAnimator = ValueAnimator.ofFloat(touchDimAlpha, target).apply {
+            duration = if (active) 90L else 170L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                touchDimAlpha = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
 
     private var arrowDrawProgress: Float = 1.0f
     private var arrowDrawAnimator: ValueAnimator? = null
@@ -503,6 +534,7 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         badgePopAnimator?.cancel(); badgePopAnimator = null
         badgeRippleAnimator?.cancel(); badgeRippleAnimator = null
         captureRippleAnimator?.cancel(); captureRippleAnimator = null
+        touchDimAnimator?.cancel(); touchDimAnimator = null
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -538,7 +570,8 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         premoveBranches: List<Square> = emptyList(),
         kingEscapeInfos: List<KingEscapeInfo> = emptyList(),
         hasDefenseAction: Boolean = false,
-        trapGuidance: TrapGuidanceAlert? = null
+        trapGuidance: TrapGuidanceAlert? = null,
+        controlGrid: IntArray? = null
     ) {
         val isNewAlert = alertText != null && alertKind > 0 &&
             (alertText != boardAlertText || alertKind != boardAlertKind)
@@ -547,6 +580,8 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         this.kingEscapeInfos = kingEscapeInfos
         this.alertHasDefenseAction = hasDefenseAction
         this.activeTrapGuidance = trapGuidance
+        this.squareControlGrid = if (p.showSquareControl) controlGrid else null
+        if (!p.focusTouchDimming) touchDimAlpha = 1.0f
         this.palette = palette
         cachedMaia1Color = runCatching { Color.parseColor(palette.maia1Hex) }.getOrElse { Color.parseColor("#10B981") }
         cachedMaia2Color = runCatching { Color.parseColor(palette.maia2Hex) }.getOrElse { Color.parseColor("#F59E0B") }
@@ -737,7 +772,24 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         val sqH = boardRect.height() / 8f
         val sqSize = minOf(sqW, sqH)
 
-        // Feature #12: Smooth last-move trail & capture/check micro-ripple
+        // Display Feature #1: Focus Touch Dimming while user holds/drags a piece on board
+        val applyTouchDim = prefs.focusTouchDimming && touchDimAlpha < 0.99f
+        val dimLayerCount = if (applyTouchDim) {
+            canvas.saveLayerAlpha(
+                boardRect.left - 36f,
+                boardRect.top - 36f,
+                boardRect.right + 36f,
+                boardRect.bottom + 36f,
+                (touchDimAlpha.coerceIn(0.18f, 1f) * 255).toInt()
+            )
+        } else -1
+
+        // Display Feature #5: Square Control Tint Overlay
+        if (prefs.showSquareControl && !isTimeScramble && squareControlGrid != null) {
+            drawSquareControlTint(canvas, sqW, sqH)
+        }
+
+        // Display Feature #9: Last-Move Accent Style & Capture Ripple
         if (prefs.showMoveTrailRipple) {
             drawMoveTrailAndCaptureRipple(canvas, sqW, sqH, sqSize)
         }
@@ -774,6 +826,9 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         }
 
         if (showOnBoardTelemetryHud) drawSmartKingSafetyBadges(canvas, sqW, sqH)
+        if (prefs.showMateRadar && !prefs.stealthDotMode && lastKnownEvalMate != null) {
+            drawMateRadarCrownHalo(canvas, lastKnownEvalMate!!, sqW, sqH, sqSize)
+        }
         if (prefs.showKingEscapeNet && kingEscapeInfos.isNotEmpty()) {
             drawKingEscapeNet(canvas, sqW, sqH, sqSize)
         }
@@ -807,6 +862,8 @@ internal class WebBoardArrowView(context: Context) : View(context) {
                 compareBy<Int> { if (isRecUnsafe(visibleMaia[it])) 0 else 1 }.thenByDescending { it }
             )
 
+            // Display Feature #2: Smart Curved Multi-PV Arrows to avoid corridor collisions
+            val useSmartCurve = prefs.arrowCurveMode == "CURVED" && visibleMaia.size > 1
             for (displayIdx in drawOrder) {
                 val rec = visibleMaia[displayIdx]
                 val originalRank = analysis.maiaTopMoves.indexOfFirst { it.move == rec.move }.coerceAtLeast(0)
@@ -842,25 +899,42 @@ internal class WebBoardArrowView(context: Context) : View(context) {
                 if (isPromotedSafe) {
                     drawSafeMoveGlowingSquares(canvas, rec.move, sqW, sqH, Color.rgb(16, 185, 129), strong = true)
                 }
-                drawCustomArrow(canvas, rec.move, arrowCol, 0f, sqSize, alphaScale, widthScale, dashed = isUnsafeMaia)
+                val curveAmt = if (!useSmartCurve || displayIdx == 0) {
+                    0f
+                } else {
+                    val primary = visibleMaia.first().move
+                    val sharesOriginOrTarget = rec.move.from == primary.from || rec.move.to == primary.to
+                    val sign = if (displayIdx % 2 == 1) 1f else -1f
+                    if (sharesOriginOrTarget) sign * 0.58f else sign * 0.28f
+                }
+                drawCustomArrow(
+                    canvas, rec.move, arrowCol, 0f, sqSize, alphaScale, widthScale,
+                    dashed = isUnsafeMaia, curveScale = curveAmt
+                )
+                // Display Feature #3: Candidate Label Depth (CLEAN / RANK / FULL)
                 if (prefs.showEvalTags) {
-                    val ratingTag = when {
-                        originalRank == 0 -> "${rec.elo ?: prefs.maiaElo1}"
-                        originalRank == 1 && rec.elo != null -> "${rec.elo}"
-                        else -> if (uiLanguageBn) "বিকল্প" else "Alt"
+                    val tagMode = prefs.arrowTagMode
+                    val criticalTag = isUnsafeMaia || rec.mateIn == 1 || (isPromotedSafe && hasAnyBlunder)
+                    if (tagMode != "CLEAN" || criticalTag) {
+                        val ratingTag = when {
+                            originalRank == 0 -> "${rec.elo ?: prefs.maiaElo1}"
+                            originalRank == 1 && rec.elo != null -> "${rec.elo}"
+                            else -> if (uiLanguageBn) "বিকল্প" else "Alt"
+                        }
+                        val tagBody = when {
+                            isUnsafeMaia -> if (uiLanguageBn) "✕ খেলবেন না" else "✕ Avoid"
+                            rec.mateIn == 1 -> if (uiLanguageBn) "★ মেট ১" else "★ Mate 1"
+                            isPromotedSafe && hasAnyBlunder -> "${if (uiLanguageBn) "✓ নিরাপদ" else "✓ Safe"} · ${rec.tagText}"
+                            tagMode == "RANK" -> if (originalRank == 0 && analysis.dualEloAgreedOnTop) "★ #1" else "#${originalRank + 1}"
+                            originalRank == 0 && analysis.dualEloAgreedOnTop -> "★ $ratingTag"
+                            else -> "$ratingTag · ${rec.tagText}"
+                        }
+                        val pillColor = if (isUnsafeMaia) Color.rgb(239, 68, 68) else arrowCol
+                        drawSingleTagPill(
+                            canvas, tx, ty, sqSize, tagBody, pillColor,
+                            rec.mateIn == 1 || (isPromotedSafe && hasAnyBlunder), isUnsafeMaia
+                        )
                     }
-                    val tagBody = when {
-                        isUnsafeMaia -> if (uiLanguageBn) "✕ খেলবেন না" else "✕ Avoid"
-                        rec.mateIn == 1 -> if (uiLanguageBn) "★ মেট ১" else "★ Mate 1"
-                        isPromotedSafe && hasAnyBlunder -> "${if (uiLanguageBn) "✓ নিরাপদ" else "✓ Safe"} · ${rec.tagText}"
-                        originalRank == 0 && analysis.dualEloAgreedOnTop -> "★ $ratingTag"
-                        else -> "$ratingTag · ${rec.tagText}"
-                    }
-                    val pillColor = if (isUnsafeMaia) Color.rgb(239, 68, 68) else arrowCol
-                    drawSingleTagPill(
-                        canvas, tx, ty, sqSize, tagBody, pillColor,
-                        rec.mateIn == 1 || (isPromotedSafe && hasAnyBlunder), isUnsafeMaia
-                    )
                 }
             }
         }
@@ -917,9 +991,99 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             drawMoveClassificationBadge(canvas, badge, sqW, sqH)
         }
 
+        // Display Feature #6: Edge WDL Advantage Bar along inside right edge of board
+        if (prefs.showEdgeWdlBar) {
+            drawEdgeWdlBar(canvas, sqSize)
+        }
+
         val alertMsg = boardAlertText
         if (alertMsg != null && boardAlertKind > 0) {
             drawBoardAlertPill(canvas, alertMsg, boardAlertKind, sqSize)
+        }
+
+        if (dimLayerCount >= 0) {
+            canvas.restoreToCount(dimLayerCount)
+        }
+    }
+
+    private fun drawSquareControlTint(canvas: Canvas, sqW: Float, sqH: Float) {
+        val grid = squareControlGrid ?: return
+        if (grid.size != 64) return
+        val op = prefs.squareHighlightOpacity.coerceIn(0.30f, 1.0f)
+        for (idx in 0 until 64) {
+            val score = grid[idx]
+            if (score == 0) continue
+            val (row, col) = ChessBoard.squareToVisualRowCol(Square(idx), isFlipped)
+            val l = boardRect.left + col * sqW + 1.5f
+            val t = boardRect.top + row * sqH + 1.5f
+            val r = l + sqW - 3f
+            val b = t + sqH - 3f
+            squareControlPaint.color = when {
+                score == 99 -> Color.argb((42 * op).toInt().coerceIn(14, 72), 245, 158, 11) // contested amber
+                score > 0 -> Color.argb((30 * op).toInt().coerceIn(10, 56), 16, 185, 129)   // white control emerald
+                else -> Color.argb((30 * op).toInt().coerceIn(10, 56), 168, 85, 247)       // black control violet
+            }
+            canvas.drawRect(l, t, r, b, squareControlPaint)
+        }
+    }
+
+    private fun drawEdgeWdlBar(canvas: Canvas, sqSize: Float) {
+        val total = wdlProbs.whitePct + wdlProbs.drawPct + wdlProbs.blackPct
+        if (total <= 0) return
+        val wFrac = (wdlProbs.whitePct.toFloat() / total).coerceIn(0.02f, 0.96f)
+        val dFrac = (wdlProbs.drawPct.toFloat() / total).coerceIn(0f, 1f - wFrac)
+        val barW = (sqSize * 0.09f).coerceIn(5f, 10f)
+        val pad = 3f
+        val barRight = boardRect.right - pad
+        val barLeft = barRight - barW
+        val barTop = boardRect.top + pad
+        val barBottom = boardRect.bottom - pad
+        val barH = (barBottom - barTop).coerceAtLeast(24f)
+
+        val whiteColor = Color.argb(225, 241, 245, 249)
+        val drawColor = Color.argb(200, 100, 116, 139)
+        val blackColor = Color.argb(225, 15, 23, 42)
+
+        val whiteAtBottom = !isFlipped
+        val wH = barH * wFrac
+        val dH = barH * dFrac
+
+        squareRect.set(barLeft, barTop, barRight, barBottom)
+        edgeWdlPaint.color = Color.argb(120, 15, 23, 42)
+        canvas.drawRoundRect(squareRect, barW / 2f, barW / 2f, edgeWdlPaint)
+
+        if (whiteAtBottom) {
+            val bH = (barH - wH - dH).coerceAtLeast(0f)
+            edgeWdlPaint.color = blackColor
+            canvas.drawRect(barLeft, barTop, barRight, barTop + bH, edgeWdlPaint)
+            edgeWdlPaint.color = drawColor
+            canvas.drawRect(barLeft, barTop + bH, barRight, barTop + bH + dH, edgeWdlPaint)
+            edgeWdlPaint.color = whiteColor
+            canvas.drawRect(barLeft, barTop + bH + dH, barRight, barBottom, edgeWdlPaint)
+        } else {
+            edgeWdlPaint.color = whiteColor
+            canvas.drawRect(barLeft, barTop, barRight, barTop + wH, edgeWdlPaint)
+            edgeWdlPaint.color = drawColor
+            canvas.drawRect(barLeft, barTop + wH, barRight, barTop + wH + dH, edgeWdlPaint)
+            edgeWdlPaint.color = blackColor
+            canvas.drawRect(barLeft, barTop + wH + dH, barRight, barBottom, edgeWdlPaint)
+        }
+    }
+
+    private fun drawMateRadarCrownHalo(canvas: Canvas, mateIn: Int, sqW: Float, sqH: Float, sqSize: Float) {
+        val kingSq = (if (mateIn > 0) blackKingSquare else whiteKingSquare) ?: return
+        val (cx, cy) = squareCenter(kingSq)
+        val anim = if (prefs.arrowAnimationEnabled) dangerPulsePhase else 0.8f
+        val r = sqSize * (0.40f + anim * 0.06f)
+        mateHaloPaint.color = Color.argb((180 + anim * 65).toInt().coerceIn(140, 255), 251, 191, 36)
+        mateHaloPaint.strokeWidth = (sqSize * 0.052f).coerceIn(2.6f, 5.8f)
+        canvas.drawCircle(cx, cy, r, mateHaloPaint)
+        if (prefs.showEvalTags) {
+            val label = if (uiLanguageBn) "♔ মেট ${abs(mateIn)}" else "♔ Mate ${abs(mateIn)}"
+            drawSingleTagPill(
+                canvas, cx, (cy - sqH * 0.34f).coerceAtLeast(boardRect.top + 14f),
+                sqSize, label, Color.rgb(245, 158, 11), highlightBorder = true, isDangerFill = false
+            )
         }
     }
 
@@ -927,19 +1091,42 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         val fromSq = lastPlayedFromSq
         val toSq = lastPlayedToSq
         val trailColor = Color.rgb(56, 189, 248)
-        if (fromSq != null) {
-            drawEnhancedSquareHighlight(canvas, fromSq, sqW, sqH, trailColor, SquareHighlightKind.LAST_MOVE_SAFE, isFromSquare = true)
-        }
-        if (toSq != null) {
-            drawEnhancedSquareHighlight(canvas, toSq, sqW, sqH, trailColor, SquareHighlightKind.LAST_MOVE_SAFE, isFromSquare = false)
-
-            if (captureRippleProgress < 0.99f) {
-                val (cx, cy) = squareCenter(toSq)
-                val r = sqSize * (0.30f + captureRippleProgress * 0.45f)
-                badgeRipplePaint.color = Color.argb(((1f - captureRippleProgress) * 195f).toInt().coerceIn(0, 195), 56, 189, 248)
-                badgeRipplePaint.strokeWidth = (sqSize * 0.055f * (1f - captureRippleProgress * 0.55f)).coerceAtLeast(2f)
-                canvas.drawCircle(cx, cy, r, badgeRipplePaint)
+        val style = prefs.lastMoveHighlightStyle
+        if (style == "CORNERS") {
+            val op = prefs.squareHighlightOpacity.coerceIn(0.30f, 1.0f)
+            val arm = (sqSize * 0.22f).coerceIn(7f, 20f)
+            safeSqBracketPaint.strokeWidth = (sqSize * 0.055f).coerceIn(2.5f, 5.5f)
+            safeSqBracketPaint.color = Color.argb((225 * op).toInt().coerceIn(80, 255), 56, 189, 248)
+            for (sq in listOfNotNull(fromSq, toSq)) {
+                val (cx, cy) = squareCenter(sq)
+                val l = cx - sqW * 0.45f
+                val t = cy - sqH * 0.45f
+                val r = cx + sqW * 0.45f
+                val b = cy + sqH * 0.45f
+                canvas.drawLine(l, t + arm, l, t, safeSqBracketPaint)
+                canvas.drawLine(l, t, l + arm, t, safeSqBracketPaint)
+                canvas.drawLine(r - arm, t, r, t, safeSqBracketPaint)
+                canvas.drawLine(r, t, r, t + arm, safeSqBracketPaint)
+                canvas.drawLine(l, b - arm, l, b, safeSqBracketPaint)
+                canvas.drawLine(l, b, l + arm, b, safeSqBracketPaint)
+                canvas.drawLine(r - arm, b, r, b, safeSqBracketPaint)
+                canvas.drawLine(r, b, r, b - arm, safeSqBracketPaint)
             }
+        } else {
+            val kind = if (style == "NEON") SquareHighlightKind.SELECTED_PREVIEW else SquareHighlightKind.LAST_MOVE_SAFE
+            if (fromSq != null) {
+                drawEnhancedSquareHighlight(canvas, fromSq, sqW, sqH, trailColor, kind, isFromSquare = true)
+            }
+            if (toSq != null) {
+                drawEnhancedSquareHighlight(canvas, toSq, sqW, sqH, trailColor, kind, isFromSquare = false)
+            }
+        }
+        if (toSq != null && captureRippleProgress < 0.99f) {
+            val (cx, cy) = squareCenter(toSq)
+            val r = sqSize * (0.30f + captureRippleProgress * 0.45f)
+            badgeRipplePaint.color = Color.argb(((1f - captureRippleProgress) * 195f).toInt().coerceIn(0, 195), 56, 189, 248)
+            badgeRipplePaint.strokeWidth = (sqSize * 0.055f * (1f - captureRippleProgress * 0.55f)).coerceAtLeast(2f)
+            canvas.drawCircle(cx, cy, r, badgeRipplePaint)
         }
     }
 
@@ -1390,21 +1577,28 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             val b = sqTop + sqH - basePad
             squareRect.set(l, t, r, b)
 
-            // 1. Breathing crimson radial inner glow
-            val innerAlpha = ((if (isCritical) 48 else 32) + anim * (if (isCritical) 52 else 36)).toInt().coerceIn(24, 115)
-            val rimAlpha = ((if (isCritical) 90 else 65) + anim * 60).toInt().coerceIn(50, 175)
-            dangerFillPaint.alpha = 255
-            dangerFillPaint.shader = RadialGradient(
-                cx, cy, sqSize * 0.56f,
-                intArrayOf(
-                    Color.argb((innerAlpha * 0.45f).toInt(), 239, 68, 68),
-                    Color.argb(rimAlpha, 220, 38, 38)
-                ),
-                null,
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRoundRect(squareRect, cornerR, cornerR, dangerFillPaint)
-            dangerFillPaint.shader = null
+            // 1. Severity-scaled danger heatmap radial inner glow
+            if (prefs.showDangerHeatmap) {
+                val innerAlpha = ((if (isCritical) 52 else 34) + anim * (if (isCritical) 54 else 38)).toInt().coerceIn(26, 120)
+                val rimAlpha = ((if (isCritical) 96 else 68) + anim * 62).toInt().coerceIn(52, 182)
+                val coreRgb = when {
+                    isCritical -> Triple(239, 68, 68)
+                    item.netGainPawns >= 3 -> Triple(249, 115, 22)
+                    else -> Triple(245, 158, 11)
+                }
+                dangerFillPaint.alpha = 255
+                dangerFillPaint.shader = RadialGradient(
+                    cx, cy, sqSize * 0.56f,
+                    intArrayOf(
+                        Color.argb((innerAlpha * 0.48f).toInt(), coreRgb.first, coreRgb.second, coreRgb.third),
+                        Color.argb(rimAlpha, 220, 38, 38)
+                    ),
+                    null,
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRoundRect(squareRect, cornerR, cornerR, dangerFillPaint)
+                dangerFillPaint.shader = null
+            }
 
             // 2. Expanding outer shockwave ring
             if (prefs.arrowAnimationEnabled && !prefs.batterySaverAnimations) {
@@ -1899,7 +2093,8 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         solidBlack: Boolean = false,
         opaque: Boolean = false,
         registerForTap: Boolean = true,
-        alphaOverride: Int? = null
+        alphaOverride: Int? = null,
+        curveScale: Float = 0f
     ) {
         val (fx, fy) = squareCenter(move.from)
         val (tx, ty) = squareCenter(move.to)
@@ -1973,6 +2168,44 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             arrowPath.close()
 
             gradStartX = t1x; gradStartY = t1y
+            gradEndX = tipX; gradEndY = tipY
+        } else if (abs(curveScale) > 0.05f && dist > sqSize * 1.15f) {
+            val ux = (ex - sx) / dist
+            val uy = (ey - sy) / dist
+            val nx = -uy
+            val ny = ux
+
+            val curveBulge = curveScale.coerceIn(-0.9f, 0.9f) * sqSize * 0.72f
+            val tipX = ex - ux * tipTrim
+            val tipY = ey - uy * tipTrim
+            val x0 = sx + ux * startTrim
+            val y0 = sy + uy * startTrim
+            val ctrlX = (sx + tipX) * 0.5f + nx * curveBulge
+            val ctrlY = (sy + tipY) * 0.5f + ny * curveBulge
+
+            // Align arrowhead tangent with incoming curve direction at tip
+            val tdX = tipX - ctrlX
+            val tdY = tipY - ctrlY
+            val tLen = hypot(tdX.toDouble(), tdY.toDouble()).toFloat().coerceAtLeast(1f)
+            val tux = tdX / tLen
+            val tuy = tdY / tLen
+            val tnx = -tuy
+            val tny = tux
+
+            val sHeadLen = headLen.coerceAtMost((dist - startTrim - tipTrim) * 0.65f).coerceAtLeast(10f)
+            val hbX = tipX - tux * sHeadLen
+            val hbY = tipY - tuy * sHeadLen
+
+            arrowPath.moveTo(x0 + nx * halfS, y0 + ny * halfS)
+            arrowPath.quadTo(ctrlX + nx * halfS, ctrlY + ny * halfS, hbX + tnx * halfS, hbY + tny * halfS)
+            arrowPath.lineTo(hbX + tnx * headHalfW, hbY + tny * headHalfW)
+            arrowPath.lineTo(tipX, tipY)
+            arrowPath.lineTo(hbX - tnx * headHalfW, hbY - tny * headHalfW)
+            arrowPath.lineTo(hbX - tnx * halfS, hbY - tny * halfS)
+            arrowPath.quadTo(ctrlX - nx * halfS, ctrlY - ny * halfS, x0 - nx * halfS, y0 - ny * halfS)
+            arrowPath.close()
+
+            gradStartX = x0; gradStartY = y0
             gradEndX = tipX; gradEndY = tipY
         } else {
             val ux = (ex - sx) / dist

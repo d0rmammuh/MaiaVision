@@ -348,4 +348,24 @@ object BoardInsightsAnalyzer {
         }
         return sb.toString()
     }
+
+    /**
+     * Sub-millisecond square control grid:
+     *  +1 = White controls, -1 = Black controls, 99 = contested by both sides, 0 = quiet.
+     */
+    fun computeSquareControlGrid(board: ChessBoard): IntArray {
+        val grid = IntArray(64)
+        for (idx in 0 until 64) {
+            val sq = Square(idx)
+            val w = board.isSquareAttacked(sq, Color.WHITE)
+            val b = board.isSquareAttacked(sq, Color.BLACK)
+            grid[idx] = when {
+                w && b -> 99
+                w -> 1
+                b -> -1
+                else -> 0
+            }
+        }
+        return grid
+    }
 }

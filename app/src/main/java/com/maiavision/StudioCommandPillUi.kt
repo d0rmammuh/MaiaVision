@@ -212,6 +212,7 @@ internal fun MaiaCommandPillV2(
     gestureLayerEnabled: Boolean = true,
     forceCompact: Boolean = false,
     panelMode: FloatingPanelMode = FloatingPanelMode.EXPANDED,
+    hudGlassOpacity: Float = 0.94f,
     whiteWinPct: Int = 50,
     lookaheadActive: Boolean = false,
     onExpandFromMini: () -> Unit = {}
@@ -250,18 +251,21 @@ internal fun MaiaCommandPillV2(
         transitionSpec = { fadeIn(tween(170)).togetherWith(fadeOut(tween(120))) },
         label = "commandPillCollapse"
     ) { collapsed ->
+        val glassAlpha = hudGlassOpacity.coerceIn(0.60f, 1.0f)
         if (collapsed) {
             Surface(
                 shape = CircleShape,
-                color = pal.pillSurface.copy(alpha = 0.97f),
+                color = pal.pillSurface.copy(alpha = glassAlpha),
                 border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(pal.primary, pal.secondary))),
                 shadowElevation = 12.dp,
-                modifier = Modifier.clickable {
-                    onWakeDock()
-                    isCollapsed = false
-                    if (forceCompact) manualExpandDuringCompact = true
-                    if (panelMode == FloatingPanelMode.MINIMIZED) onExpandFromMini()
-                }
+                modifier = Modifier
+                    .isolateOverlayTouches()
+                    .clickable {
+                        onWakeDock()
+                        isCollapsed = false
+                        if (forceCompact) manualExpandDuringCompact = true
+                        if (panelMode == FloatingPanelMode.MINIMIZED) onExpandFromMini()
+                    }
             ) {
                 Row(
                     modifier = Modifier.height(38.dp).padding(horizontal = 13.dp),
@@ -278,15 +282,16 @@ internal fun MaiaCommandPillV2(
         } else {
             val cardShape = RoundedCornerShape(if (isCompactLayout) 22.dp else 26.dp)
             val cardSurfaceBg = if (pal.isDark) {
-                Brush.verticalGradient(listOf(Color(0xFC101933), Color(0xFE080D1C)))
+                Brush.verticalGradient(listOf(Color(0xFF101933).copy(alpha = glassAlpha), Color(0xFF080D1C).copy(alpha = glassAlpha)))
             } else {
-                Brush.verticalGradient(listOf(Color(0xFCFFFFFF), Color(0xFEF1F5F9)))
+                Brush.verticalGradient(listOf(Color(0xFFFFFFFF).copy(alpha = glassAlpha), Color(0xFFF1F5F9).copy(alpha = glassAlpha)))
             }
             val rowHeight = if (isCompactLayout) 42.dp else 48.dp
 
             Surface(
                 shape = cardShape,
                 color = Color.Transparent,
+                modifier = Modifier.isolateOverlayTouches(),
                 border = BorderStroke(
                     1.2.dp,
                     Brush.horizontalGradient(
@@ -558,6 +563,7 @@ internal fun BotQuickBar(
     uiLanguageBn: Boolean = false,
     bulletTurbo: Boolean = false,
     panelMode: FloatingPanelMode = FloatingPanelMode.EXPANDED,
+    hudGlassOpacity: Float = 0.94f,
     onToggleBot: () -> Unit,
     onTogglePause: () -> Unit,
     onToggleBulletTurbo: () -> Unit = {},
@@ -565,6 +571,7 @@ internal fun BotQuickBar(
     modifier: Modifier = Modifier,
     lastMoveMs: Long = -1L
 ) {
+    val glassAlpha = hudGlassOpacity.coerceIn(0.60f, 1.0f)
     val pal = LocalMvPalette.current
     val mvType = LocalMvTypography.current
     val clockState by clockFlow.collectAsState()
@@ -607,14 +614,14 @@ internal fun BotQuickBar(
         if (!isExpanded) {
             Surface(
                 shape = CircleShape,
-                color = pal.pillSurface.copy(alpha = 0.97f),
+                color = pal.pillSurface.copy(alpha = glassAlpha),
                 border = BorderStroke(
                     1.dp,
                     if (bulletTurbo && enabled) pal.warning.copy(alpha = 0.68f)
                     else accent.copy(alpha = if (enabled) 0.56f else 0.34f)
                 ),
                 shadowElevation = 12.dp,
-                modifier = modifier.widthIn(max = CommandDockCardWidth)
+                modifier = modifier.widthIn(max = CommandDockCardWidth).isolateOverlayTouches()
             ) {
                 Row(
                     modifier = Modifier
@@ -731,7 +738,7 @@ internal fun BotQuickBar(
             val cardShape = RoundedCornerShape(22.dp)
             Surface(
                 shape = cardShape,
-                color = pal.cardSurfaceBottom,
+                color = pal.cardSurfaceBottom.copy(alpha = glassAlpha),
                 border = BorderStroke(
                     1.1.dp,
                     Brush.horizontalGradient(
@@ -739,11 +746,11 @@ internal fun BotQuickBar(
                     )
                 ),
                 shadowElevation = 14.dp,
-                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
+                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth().isolateOverlayTouches()
             ) {
                 Column(
                     modifier = Modifier
-                        .background(Brush.verticalGradient(listOf(pal.cardSurface, pal.cardSurfaceBottom)))
+                        .background(Brush.verticalGradient(listOf(pal.cardSurface.copy(alpha = glassAlpha), pal.cardSurfaceBottom.copy(alpha = glassAlpha))))
                         .padding(11.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1012,11 +1019,13 @@ internal fun VerticalProMoveCard(
     onToggleCandidatesPill: (() -> Unit)? = null,
     autoCompactTriggered: Boolean = false,
     panelMode: FloatingPanelMode = FloatingPanelMode.EXPANDED,
+    hudGlassOpacity: Float = 0.94f,
     evalHistoryCp: List<Int> = emptyList(),
     onPreviewCandidateMove: ((String, String?) -> Unit)? = null,
     onPlayCandidateMove: ((String) -> Unit)? = null
 ) {
     if (rows.isEmpty()) return
+    val glassAlpha = hudGlassOpacity.coerceIn(0.60f, 1.0f)
     val pal = LocalMvPalette.current
     val mvType = LocalMvTypography.current
     var isMinimized by rememberSaveable { mutableStateOf(false) }
@@ -1034,16 +1043,18 @@ internal fun VerticalProMoveCard(
         if (minimized) {
             Surface(
                 shape = CircleShape,
-                color = pal.pillSurface.copy(alpha = 0.97f),
+                color = pal.pillSurface.copy(alpha = glassAlpha),
                 border = BorderStroke(
                     1.dp,
                     Brush.horizontalGradient(listOf(pal.primary.copy(alpha = 0.85f), pal.secondary.copy(alpha = 0.85f)))
                 ),
                 shadowElevation = 12.dp,
-                modifier = modifier.clickable {
-                    isMinimized = false
-                    if (autoCompactTriggered) manualExpandDuringCompact = true
-                }
+                modifier = modifier
+                    .isolateOverlayTouches()
+                    .clickable {
+                        isMinimized = false
+                        if (autoCompactTriggered) manualExpandDuringCompact = true
+                    }
             ) {
                 Row(
                     modifier = Modifier.height(38.dp).padding(horizontal = 13.dp),
@@ -1090,7 +1101,7 @@ internal fun VerticalProMoveCard(
             val cardShape = RoundedCornerShape(22.dp)
             Surface(
                 shape = cardShape,
-                color = pal.cardSurfaceBottom,
+                color = pal.cardSurfaceBottom.copy(alpha = glassAlpha),
                 border = BorderStroke(
                     1.1.dp,
                     Brush.horizontalGradient(
@@ -1102,11 +1113,11 @@ internal fun VerticalProMoveCard(
                     )
                 ),
                 shadowElevation = 14.dp,
-                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
+                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth().isolateOverlayTouches()
             ) {
                 Column(
                     modifier = Modifier
-                        .background(Brush.verticalGradient(listOf(pal.cardSurface, pal.cardSurfaceBottom)))
+                        .background(Brush.verticalGradient(listOf(pal.cardSurface.copy(alpha = glassAlpha), pal.cardSurfaceBottom.copy(alpha = glassAlpha))))
                         .padding(horizontal = 11.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -1400,7 +1411,7 @@ internal fun ComposeGlassEvalBar(
             )
         ),
         shadowElevation = 10.dp,
-        modifier = modifier.width(34.dp)
+        modifier = modifier.width(34.dp).isolateOverlayTouches()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {

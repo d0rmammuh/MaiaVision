@@ -16,7 +16,8 @@ internal data class BotMoveDecision(
     val move: Move,
     val matchedTop1Policy: Boolean,
     val appliedTemp: Double,
-    val softInaccuracyPermitted: Boolean
+    val softInaccuracyPermitted: Boolean,
+    val reasonTag: String = ""
 )
 
 /**
@@ -262,7 +263,8 @@ internal object BotMoveSelector {
         val pickPool = guardPool.take(sampleCap)
         if (!humanVariation || pickPool.size == 1) {
             val mv = pickPool.first().second
-            return BotMoveDecision(mv, mv == top1PolicyMove, 0.0, softInaccuracyPermitted)
+            val rankIdx = (pool.indexOfFirst { it.move == mv } + 1).coerceAtLeast(1)
+            return BotMoveDecision(mv, mv == top1PolicyMove, 0.0, softInaccuracyPermitted, "Pol #$rankIdx · Fixed")
         }
 
         // Clean calibrated plausibility sampling (eliminates double-squaring policy collapse).
@@ -280,12 +282,15 @@ internal object BotMoveSelector {
             style == BotEngineStyle.MAIA_VALUE -> (0.22f + extraPolShift * 0.35f).coerceIn(0.18f, 0.48f)
             else -> (0.46f + extraPolShift * 0.55f).coerceIn(0.40f, 0.78f)
         }
+        val tacticalBlindBoost = policyBoostWeight > 0.08f && softInaccuracyDropAllowance >= 0.07f
         val weights = pickPool.map { (score, mv) ->
             val priorProb = (pool.firstOrNull { it.move == mv }?.probability ?: 0.08f).coerceAtLeast(0.02f)
             val polRatio = (priorProb / maxPol).coerceIn(0.08f, 1.0f).toDouble()
             val polComponent = polRatio.pow(1.0 / policyTemp).toFloat()
             val valComponent = exp(((score - bestScore) / temp).coerceIn(-6.0, 0.0)).toFloat()
-            (policyMix * polComponent + (1f - policyMix) * valComponent).coerceAtLeast(0.002f)
+            val isSoftInacc = analysis.blunderMoves[mv]?.startsWith("Value -") == true
+            val humanAppealBoost = if (tacticalBlindBoost && isSoftInacc && priorProb >= 0.15f) 1.16f else 1.0f
+            ((policyMix * polComponent + (1f - policyMix) * valComponent) * humanAppealBoost).coerceAtLeast(0.002f)
         }
         val total = weights.sum().coerceAtLeast(0.0001f)
         var ticket = random.nextFloat() * total
@@ -293,11 +298,19 @@ internal object BotMoveSelector {
             ticket -= weights[i]
             if (ticket <= 0f) {
                 val chosen = pickPool[i].second
-                return BotMoveDecision(chosen, chosen == top1PolicyMove, temp, softInaccuracyPermitted)
+                val rankIdx = (pool.indexOfFirst { it.move == chosen } + 1).coerceAtLeast(1)
+                val isSoft = analysis.blunderMoves[chosen]?.startsWith("Value -") == true
+                val rTag = when {
+                    isSoft -> "Pol #$rankIdx · Soft"
+                    rankIdx > 1 -> "Pol #$rankIdx · Spread"
+                    else -> "Pol #1"
+                }
+                return BotMoveDecision(chosen, chosen == top1PolicyMove, temp, softInaccuracyPermitted, rTag)
             }
         }
         val fallbackMove = pickPool.last().second
-        return BotMoveDecision(fallbackMove, fallbackMove == top1PolicyMove, temp, softInaccuracyPermitted)
+        val fbRank = (pool.indexOfFirst { it.move == fallbackMove } + 1).coerceAtLeast(1)
+        return BotMoveDecision(fallbackMove, fallbackMove == top1PolicyMove, temp, softInaccuracyPermitted, "Pol #$fbRank · Spread")
     }
 
     private fun pieceValuePawns(type: PieceType): Int = when (type) {

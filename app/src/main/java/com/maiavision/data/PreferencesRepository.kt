@@ -146,6 +146,15 @@ data class OverlayPreferences(
     val humanRealismIntensityPct: Int = 100,
     val dualEloConsensusEnabled: Boolean = false,
     val openingBookMode: String = "ELO_SCALED",
+    val focusTouchDimming: Boolean = true,
+    val arrowCurveMode: String = "CURVED",
+    val arrowTagMode: String = "FULL",
+    val showDangerHeatmap: Boolean = true,
+    val showSquareControl: Boolean = false,
+    val showEdgeWdlBar: Boolean = true,
+    val showMateRadar: Boolean = true,
+    val hudGlassOpacity: Float = 0.94f,
+    val lastMoveHighlightStyle: String = "SUBTLE",
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
@@ -221,6 +230,15 @@ class PreferencesRepository(private val context: Context) {
         val HUMAN_REALISM_INTENSITY_PCT = intPreferencesKey("human_realism_intensity_pct")
         val DUAL_ELO_CONSENSUS = booleanPreferencesKey("dual_elo_consensus")
         val OPENING_BOOK_MODE = stringPreferencesKey("opening_book_mode")
+        val FOCUS_TOUCH_DIMMING = booleanPreferencesKey("focus_touch_dimming")
+        val ARROW_CURVE_MODE = stringPreferencesKey("arrow_curve_mode")
+        val ARROW_TAG_MODE = stringPreferencesKey("arrow_tag_mode")
+        val SHOW_DANGER_HEATMAP = booleanPreferencesKey("show_danger_heatmap")
+        val SHOW_SQUARE_CONTROL = booleanPreferencesKey("show_square_control")
+        val SHOW_EDGE_WDL_BAR = booleanPreferencesKey("show_edge_wdl_bar")
+        val SHOW_MATE_RADAR = booleanPreferencesKey("show_mate_radar")
+        val HUD_GLASS_OPACITY = floatPreferencesKey("hud_glass_opacity")
+        val LAST_MOVE_HIGHLIGHT_STYLE = stringPreferencesKey("last_move_highlight_style")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data.map { prefs ->
@@ -293,7 +311,16 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.BOT_OPENING_BOOK] == false -> "OFF"
                 prefs[Keys.ELO_SCALED_BOOK_DEPTH] == false -> "STANDARD"
                 else -> "ELO_SCALED"
-            }
+            },
+            focusTouchDimming = prefs[Keys.FOCUS_TOUCH_DIMMING] ?: true,
+            arrowCurveMode = prefs[Keys.ARROW_CURVE_MODE] ?: "CURVED",
+            arrowTagMode = prefs[Keys.ARROW_TAG_MODE] ?: "FULL",
+            showDangerHeatmap = prefs[Keys.SHOW_DANGER_HEATMAP] ?: true,
+            showSquareControl = prefs[Keys.SHOW_SQUARE_CONTROL] ?: false,
+            showEdgeWdlBar = prefs[Keys.SHOW_EDGE_WDL_BAR] ?: true,
+            showMateRadar = prefs[Keys.SHOW_MATE_RADAR] ?: true,
+            hudGlassOpacity = (prefs[Keys.HUD_GLASS_OPACITY] ?: 0.94f).coerceIn(0.60f, 1.0f),
+            lastMoveHighlightStyle = prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] ?: "SUBTLE"
         )
     }
 
@@ -363,7 +390,16 @@ class PreferencesRepository(private val context: Context) {
         showLiveSparkline: Boolean? = null,
         squareHighlightOpacity: Float? = null,
         squareGlowStyle: String? = null,
-        dualEloConsensusEnabled: Boolean? = null
+        dualEloConsensusEnabled: Boolean? = null,
+        focusTouchDimming: Boolean? = null,
+        arrowCurveMode: String? = null,
+        arrowTagMode: String? = null,
+        showDangerHeatmap: Boolean? = null,
+        showSquareControl: Boolean? = null,
+        showEdgeWdlBar: Boolean? = null,
+        showMateRadar: Boolean? = null,
+        hudGlassOpacity: Float? = null,
+        lastMoveHighlightStyle: String? = null
     ) {
         context.dataStore.edit { prefs ->
             arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
@@ -393,6 +429,15 @@ class PreferencesRepository(private val context: Context) {
             squareHighlightOpacity?.let { prefs[Keys.SQUARE_HIGHLIGHT_OPACITY] = it.coerceIn(0.25f, 1.0f) }
             squareGlowStyle?.let { prefs[Keys.SQUARE_GLOW_STYLE] = it }
             dualEloConsensusEnabled?.let { prefs[Keys.DUAL_ELO_CONSENSUS] = it }
+            focusTouchDimming?.let { prefs[Keys.FOCUS_TOUCH_DIMMING] = it }
+            arrowCurveMode?.let { prefs[Keys.ARROW_CURVE_MODE] = it }
+            arrowTagMode?.let { prefs[Keys.ARROW_TAG_MODE] = it }
+            showDangerHeatmap?.let { prefs[Keys.SHOW_DANGER_HEATMAP] = it }
+            showSquareControl?.let { prefs[Keys.SHOW_SQUARE_CONTROL] = it }
+            showEdgeWdlBar?.let { prefs[Keys.SHOW_EDGE_WDL_BAR] = it }
+            showMateRadar?.let { prefs[Keys.SHOW_MATE_RADAR] = it }
+            hudGlassOpacity?.let { prefs[Keys.HUD_GLASS_OPACITY] = it.coerceIn(0.60f, 1.0f) }
+            lastMoveHighlightStyle?.let { prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] = it }
         }
     }
 

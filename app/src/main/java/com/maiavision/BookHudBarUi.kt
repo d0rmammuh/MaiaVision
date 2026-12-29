@@ -130,6 +130,7 @@ internal fun MovableBookIndicatorBar(
     ownClockRect: UiRectPx,
     oppClockRect: UiRectPx,
     uiLanguageBn: Boolean,
+    hudGlassOpacity: Float = 0.94f,
     onSaveOffset: (Float, Float) -> Unit,
     onResetOffset: () -> Unit,
     onOpenPlayTab: () -> Unit
@@ -185,7 +186,7 @@ internal fun MovableBookIndicatorBar(
 
     Surface(
         shape = RoundedCornerShape(6.dp),
-        color = pal.pillSurface.copy(alpha = 0.96f),
+        color = pal.pillSurface.copy(alpha = hudGlassOpacity.coerceIn(0.60f, 1.0f)),
         border = BorderStroke(
             1.1.dp,
             Brush.horizontalGradient(
@@ -197,6 +198,7 @@ internal fun MovableBookIndicatorBar(
             .offset { IntOffset(safeX.roundToInt(), safeY.roundToInt()) }
             .onSizeChanged { barSize = it }
             .width(barWidthDp)
+            .isolateOverlayTouches()
             .pointerInput(defaultX, defaultY, overlaySize, barSize) {
                 detectDragGestures(
                     onDragEnd = { onSaveOffset(dragDx, dragDy) },

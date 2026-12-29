@@ -184,7 +184,9 @@ internal fun WebStudioHudOverlay(
     onSetHumanAccuracyBias: (Int) -> Unit = {},
     onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
-    onSetOpeningBookMode: (String) -> Unit = {}
+    onSetOpeningBookMode: (String) -> Unit = {},
+    onApplyDisplayProfile: (String) -> Unit = {},
+    onSaveDisplayProfile: (String) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -248,6 +250,12 @@ internal fun WebStudioHudOverlay(
         LocalMvPalette provides mvPalette,
         LocalMvTypography provides mvType
     ) {
+        val configuration = LocalConfiguration.current
+        val isTabletWidth = configuration.screenWidthDp >= 600
+        val isPhonePortrait = !isTabletWidth && configuration.screenHeightDp > configuration.screenWidthDp
+        val isDockedPanel = state.dockedPanelMode && isTabletWidth
+        val hudAlpha = state.prefs.hudGlassOpacity.coerceIn(0.60f, 1.0f)
+
         Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlaySize = it }) {
             val boardW = state.boardRightPx - state.boardLeftPx
             val boardH = state.boardBottomPx - state.boardTopPx
@@ -284,11 +292,38 @@ internal fun WebStudioHudOverlay(
                     ownClockRect = state.ownClockRectPx,
                     oppClockRect = state.oppClockRectPx,
                     uiLanguageBn = state.uiLanguageBn,
+                    hudGlassOpacity = hudAlpha,
                     onSaveOffset = onSaveBookBarOffset,
                     onResetOffset = onResetBookBarOffset,
                     onOpenPlayTab = {
                         if (!state.isPanelOpen) onTogglePanel()
                     }
+                )
+            }
+
+            // Full-viewport touch-isolating backdrop scrim when Drawer/Sheet is open in floating mode
+            AnimatedVisibility(
+                visible = state.isPanelOpen && !isDockedPanel,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(mvPalette.scrim.copy(alpha = 0.44f))
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    if (ev.changes.any { !it.pressed && it.previousPressed }) {
+                                        onTogglePanel()
+                                    }
+                                    ev.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                        .isolateOverlayTouches()
                 )
             }
 
@@ -362,7 +397,8 @@ internal fun WebStudioHudOverlay(
                                     dockOffsetY = ny
                                 }
                             )
-                        },
+                        }
+                        .isolateOverlayTouches(),
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -425,7 +461,7 @@ internal fun WebStudioHudOverlay(
                             if (state.continuationLine != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = mvPalette.pillSurface.copy(alpha = 0.96f),
+                                    color = mvPalette.pillSurface.copy(alpha = hudAlpha),
                                     border = BorderStroke(
                                         0.9.dp,
                                         Brush.horizontalGradient(
@@ -450,6 +486,7 @@ internal fun WebStudioHudOverlay(
                                     onToggleCandidatesPill = onToggleCandidatesPill,
                                     autoCompactTriggered = lowClockCompact,
                                     panelMode = panelMode,
+                                    hudGlassOpacity = hudAlpha,
                                     evalHistoryCp = if (state.prefs.showLiveSparkline) state.reviewSummary.evalHistoryWhiteCp else emptyList(),
                                     onPreviewCandidateMove = { uci, counterUci -> onPreviewCandidateMove(uci, counterUci) },
                                     onPlayCandidateMove = onPlayCandidateMove,
@@ -485,6 +522,7 @@ internal fun WebStudioHudOverlay(
                                 uiLanguageBn = state.uiLanguageBn,
                                 bulletTurbo = state.prefs.bulletTurboMode,
                                 panelMode = panelMode,
+                                hudGlassOpacity = hudAlpha,
                                 onToggleBot = onToggleBot,
                                 onTogglePause = onToggleBotPause,
                                 onToggleBulletTurbo = onToggleBulletTurbo,
@@ -518,6 +556,7 @@ internal fun WebStudioHudOverlay(
                                 gestureLayerEnabled = state.prefs.gestureLayerEnabled,
                                 forceCompact = lowClockCompact,
                                 panelMode = panelMode,
+                                hudGlassOpacity = hudAlpha,
                                 whiteWinPct = state.whiteWinPct,
                                 lookaheadActive = state.prefs.maiaHumanLookahead,
                                 onExpandFromMini = {
@@ -533,10 +572,6 @@ internal fun WebStudioHudOverlay(
                 LaunchedEffect(state.botSettingsRequestTick) {
                     if (state.botSettingsRequestTick > 0) selectedSettingsTab = 2
                 }
-                val configuration = LocalConfiguration.current
-                val isTabletWidth = configuration.screenWidthDp >= 600
-                val isPhonePortrait = !isTabletWidth && configuration.screenHeightDp > configuration.screenWidthDp
-                val isDockedPanel = state.dockedPanelMode && isTabletWidth
                 AnimatedVisibility(
                     visible = state.isPanelOpen,
                     enter = if (isPhonePortrait) slideInVertically(initialOffsetY = { it }) + fadeIn(tween(220))
@@ -633,7 +668,9 @@ internal fun WebStudioHudOverlay(
                         onSetHumanAccuracyBias = onSetHumanAccuracyBias,
                         onSetHumanRealismIntensity = onSetHumanRealismIntensity,
                         onApplyRealismPreset = onApplyRealismPreset,
-                        onSetOpeningBookMode = onSetOpeningBookMode
+                        onSetOpeningBookMode = onSetOpeningBookMode,
+                        onApplyDisplayProfile = onApplyDisplayProfile,
+                        onSaveDisplayProfile = onSaveDisplayProfile
                     )
                 }
 

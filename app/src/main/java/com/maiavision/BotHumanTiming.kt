@@ -105,19 +105,25 @@ internal object BotHumanTiming {
             else -> 0.26 + 0.74 * ((clockSec - 4.0) / 56.0).coerceIn(0.0, 1.0).pow(0.62)
         }
         val contextFactor = when {
-            isRecapture -> 0.50
-            legalMoveCount == 1 -> 0.42
+            isRecapture -> 0.44
+            legalMoveCount == 1 -> 0.38
             uncertain -> 1.32
             singlePlan -> 0.68
             givesCheck -> 0.86
-            plyCount in 1..6 && !fastBullet -> 0.74
+            plyCount in 1..12 && !fastBullet -> 0.76
             else -> 1.0
         }
         val clampedComp = complexityScore.coerceIn(5, 100)
+        val phaseFactor = when {
+            fastBullet -> 1.0
+            plyCount in 1..12 && !uncertain -> 0.78
+            plyCount >= 52 && clampedComp <= 26 && !uncertain -> 0.74
+            else -> 1.0
+        }
         val complexityFactor = when {
-            quickMove -> 0.92
+            quickMove -> 0.90
             clampedComp >= 65 -> 1.28 + ((clampedComp - 65) / 35.0) * 0.26
-            clampedComp <= 22 -> 0.82
+            clampedComp <= 22 -> 0.80
             else -> 0.92 + ((clampedComp - 22) / 43.0) * 0.30
         }
         val clampedTilt = tiltMomentum.coerceIn(-1f, 1f)
@@ -152,11 +158,11 @@ internal object BotHumanTiming {
             ((550.0 * baseScale) + random.nextDouble() * maxExtra).toLong()
         } else 0L
 
-        val rawMs = base * clockFactor * contextFactor * complexityFactor * tiltFactor * jitter * drift * hesitation +
+        val rawMs = base * clockFactor * contextFactor * phaseFactor * complexityFactor * tiltFactor * jitter * drift * hesitation +
             outOfBookExtraMs + surpriseExtraMs + deepCalcExtraMs
 
         fun fmt(d: Double) = String.format(java.util.Locale.US, "%.2f", d)
-        val breakdownStr = "Clk ${fmt(clockFactor)} × Ctx ${fmt(contextFactor)} × Cmp ${fmt(complexityFactor)} × Tilt ${fmt(tiltFactor)}"
+        val breakdownStr = "Clk ${fmt(clockFactor)} × Ctx ${fmt(contextFactor)} × Ph ${fmt(phaseFactor)} × Cmp ${fmt(complexityFactor)}"
 
         if (clockMs in 1 until 5000L) {
             val floor = if (clockMs < 2000L) 8L else 14L
@@ -181,14 +187,15 @@ internal object BotHumanTiming {
         val upperBoundMs = if (deepCalcExtraMs > 0L) 7200L else if (clampedComp >= 60) 4200L else 2800L
         val deepFloorMs = (base * 1.45).toLong().coerceIn(650L, 1600L)
         return when {
-            isRecapture -> Decision(rawMs.toLong().coerceIn(80L, 650L), "recapture-flow", breakdownStr)
+            legalMoveCount == 1 -> Decision(rawMs.toLong().coerceIn(220L, 460L), "forced-reflex", breakdownStr)
+            isRecapture -> Decision(rawMs.toLong().coerceIn(240L, 540L), "recapture-reflex", breakdownStr)
             deepCalcExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(deepFloorMs, upperBoundMs), "deep-calculate", breakdownStr)
             outOfBookExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(280L, upperBoundMs), "out-of-book", breakdownStr)
             surpriseExtraMs > 0L -> Decision(rawMs.toLong().coerceIn(260L, upperBoundMs), "surprise-check", breakdownStr)
             clampedTilt <= -0.45f && !uncertain -> Decision(rawMs.toLong().coerceIn(200L, upperBoundMs), "calm-stabilize", breakdownStr)
             uncertain -> Decision(rawMs.toLong().coerceIn(240L, upperBoundMs), "human-verify", breakdownStr)
-            plyCount in 1..6 -> Decision(rawMs.toLong().coerceIn(90L, 1800L), "opening-rhythm", breakdownStr)
-            else -> Decision(rawMs.toLong().coerceIn(100L, upperBoundMs), "human-flow", breakdownStr)
+            plyCount in 1..12 -> Decision(rawMs.toLong().coerceIn(110L, 1600L), "opening-rhythm", breakdownStr)
+            else -> Decision(rawMs.toLong().coerceIn(120L, upperBoundMs), "human-flow", breakdownStr)
         }
     }
 }

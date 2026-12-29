@@ -171,7 +171,8 @@ internal data class HumanRealismSnapshot(
     val cadenceStatus: String = "Collecting",
     val bookMaxPlies: Int = 9,
     val temperatureScale: Float = 1.0f,
-    val softInaccuracyDropAllowance: Float = 0.0f
+    val softInaccuracyDropAllowance: Float = 0.0f,
+    val lastBrainReason: String = ""
 )
 
 internal data class WebHudUiState(
@@ -280,7 +281,9 @@ internal data class WebHudUiState(
     val showBookIndicatorBar: Boolean = true,
     val realismSnapshot: HumanRealismSnapshot = HumanRealismSnapshot(),
     val systemHealthItems: List<SystemHealthItem> = emptyList(),
-    val lastSelfCheckSummary: String? = null
+    val lastSelfCheckSummary: String? = null,
+    val activeDisplayProfileId: String = "",
+    val savedDisplayProfileIds: Set<String> = emptySet()
 )
 
 internal data class BotClockUiState(

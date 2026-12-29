@@ -123,6 +123,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.SolidColor
@@ -329,7 +331,9 @@ internal fun ProSettingsDrawer(
     onSetHumanAccuracyBias: (Int) -> Unit = {},
     onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
-    onSetOpeningBookMode: (String) -> Unit = {}
+    onSetOpeningBookMode: (String) -> Unit = {},
+    onApplyDisplayProfile: (String) -> Unit = {},
+    onSaveDisplayProfile: (String) -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     var activeSubScreen by remember { mutableStateOf(ProSubScreen.MAIN) }
@@ -361,12 +365,16 @@ internal fun ProSettingsDrawer(
                 .padding(bottom = 58.dp)
         }
 
+        val hudAlpha = state.prefs.hudGlassOpacity.coerceIn(0.60f, 1.0f)
         Box(
             modifier = drawerBaseMod
                 .clip(drawerShape)
                 .background(
                     androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(pal.glassBackdropTop, pal.glassBackdropBottom)
+                        listOf(
+                            pal.glassBackdropTop.copy(alpha = hudAlpha),
+                            pal.glassBackdropBottom.copy(alpha = hudAlpha)
+                        )
                     )
                 )
                 .border(
@@ -376,6 +384,7 @@ internal fun ProSettingsDrawer(
                     ),
                     drawerShape
                 )
+                .isolateOverlayTouches()
         ) {
             Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
                 if (isCompactSheet) {
@@ -653,7 +662,9 @@ internal fun ProSettingsDrawer(
                                                 onToggleCandidatesPill = onToggleCandidatesPill,
                                                 onResetDisplaySettings = onResetDisplaySettings,
                                                 onToggleBookIndicatorBar = onToggleBookIndicatorBar,
-                                                onResetBookBarOffset = onResetBookBarOffset
+                                                onResetBookBarOffset = onResetBookBarOffset,
+                                                onApplyDisplayProfile = onApplyDisplayProfile,
+                                                onSaveDisplayProfile = onSaveDisplayProfile
                                             )
                                         }
                                     }
@@ -1915,34 +1926,6 @@ private fun ProEngineTab(
         )
     }
 
-    // Quick Link to Human & Bot Studio
-    MvCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val sumTitle = if (bn) "বট ও মানুষী রিয়েলিজম স্টুডিও" else "Bot & Human Realism Studio"
-                val sumSub = if (bn) "পারসোনা, অ্যাকুরেসি গভর্নর (${realism.targetBandLabel}), প্রিমুভ ও টাইমিং"
-                    else "Persona, Accuracy Governor (${realism.targetBandLabel}), Premove & Timing"
-                Text(sumTitle, style = mvType.forText(mvType.cardTitle, sumTitle), color = MvColors.TextPrimary)
-                Text(sumSub, style = mvType.forText(mvType.captionRegular, sumSub), color = MvColors.TextSecondary)
-            }
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MvColors.PrimaryCyan.copy(alpha = 0.14f))
-                    .border(0.9.dp, MvColors.PrimaryCyan.copy(alpha = 0.45f), CircleShape)
-                    .clickable { onOpenHumanStudio() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                val openLbl = if (bn) "Bot ট্যাবে খুলুন →" else "Open Bot Tab →"
-                Text(openLbl, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), openLbl), color = MvColors.PrimaryCyan, maxLines = 1)
-            }
-        }
-    }
-
     // 4. Model Manager & Root Hardware Navigation
     val installedCount = state.slotStatuses.count { it.isInstalled }
     ProResponsivePair(
@@ -2465,10 +2448,71 @@ private fun ProDisplayTab(
     onToggleCandidatesPill: () -> Unit,
     onResetDisplaySettings: () -> Unit,
     onToggleBookIndicatorBar: () -> Unit,
-    onResetBookBarOffset: () -> Unit
+    onResetBookBarOffset: () -> Unit,
+    onApplyDisplayProfile: (String) -> Unit = {},
+    onSaveDisplayProfile: (String) -> Unit = {}
 ) {
-    // A. Display Preset
-    ProSectionCard(heading = "Display Preset") {
+    val bn = LocalAppBn.current
+    var arrowsSectionOpen by rememberSaveable { mutableStateOf(false) }
+    var overlaysSectionOpen by rememberSaveable { mutableStateOf(false) }
+    var colorsSectionOpen by rememberSaveable { mutableStateOf(false) }
+    var hudToolsSectionOpen by rememberSaveable { mutableStateOf(false) }
+
+    // Always-visible streamlined Top Control Hub (Theme + Single Arrow Mode + Preset + Display Profiles)
+    ProSectionCard(
+        heading = if (bn) "থিম, প্রিসেট ও অ্যারো মোড" else "Theme, Presets & Arrows"
+    ) {
+        ProMiniLabel(if (bn) "থিম মোড" else "Theme Mode")
+        ProSegmentedControl(
+            options = listOf("Dark", "Light", "System"),
+            selectedIndex = when (state.themeMode) {
+                AppThemeMode.DARK -> 0
+                AppThemeMode.LIGHT -> 1
+                AppThemeMode.SYSTEM -> 2
+            },
+            onSelect = { idx ->
+                onSelectThemeMode(when (idx) { 1 -> AppThemeMode.LIGHT; 2 -> AppThemeMode.SYSTEM; else -> AppThemeMode.DARK })
+            }
+        )
+
+        ProMiniLabel(if (bn) "বোর্ড অ্যারো (৪টি সুইচের বদলে ১টি)" else "Board Arrows")
+        val arrowModeIdx = when {
+            !state.arrowsEnabled -> 0
+            state.prefs.stealthDotMode -> 1
+            !state.showMultiPv -> 2
+            state.prefs.showMaia2 -> 4
+            else -> 3
+        }
+        ProSegmentedControl(
+            options = listOf("Off", "Dots", "Top-1", "Top-3", "Dual"),
+            selectedIndex = arrowModeIdx,
+            onSelect = { idx ->
+                when (idx) {
+                    0 -> if (state.arrowsEnabled) onToggleArrows()
+                    1 -> {
+                        if (!state.arrowsEnabled) onToggleArrows()
+                        onTogglePref { it.copy(stealthDotMode = true) }
+                    }
+                    2 -> {
+                        if (!state.arrowsEnabled) onToggleArrows()
+                        if (state.showMultiPv) onToggleMultiPv()
+                        onTogglePref { it.copy(stealthDotMode = false, showMaia1 = true, showMaia2 = false) }
+                    }
+                    3 -> {
+                        if (!state.arrowsEnabled) onToggleArrows()
+                        if (!state.showMultiPv) onToggleMultiPv()
+                        onTogglePref { it.copy(stealthDotMode = false, showMaia1 = true, showMaia2 = false) }
+                    }
+                    else -> {
+                        if (!state.arrowsEnabled) onToggleArrows()
+                        if (!state.showMultiPv) onToggleMultiPv()
+                        onTogglePref { it.copy(stealthDotMode = false, showMaia1 = true, showMaia2 = true) }
+                    }
+                }
+            }
+        )
+
+        ProMiniLabel(if (bn) "ডিসপ্লে প্রিসেট" else "Display Preset")
         val isStealth = state.prefs.stealthDotMode
         val isMinimal = !state.prefs.stealthDotMode && !state.showTactics && !state.prefs.showThreatArrow && !state.showOnBoardTelemetryHud
         val presetIdx = when {
@@ -2484,7 +2528,7 @@ private fun ProDisplayTab(
                     0 -> {
                         if (!state.arrowsEnabled) onToggleArrows()
                         if (!state.showMultiPv) onToggleMultiPv()
-                        onTogglePref { it.copy(stealthDotMode = false, showMaia1 = true, showMaia2 = true, showThreatArrow = false, showHangingPieces = false, showEvalBar = true, showEvalTags = true) }
+                        onTogglePref { it.copy(stealthDotMode = false, showMaia1 = true, showMaia2 = true, showThreatArrow = false, showHangingPieces = false, showDangerHeatmap = false, showSquareControl = false, showEvalBar = true, showEvalTags = true) }
                         if (state.showTactics) onToggleTactics()
                         if (state.showPassedPawns) onTogglePassedPawns()
                         if (state.showOnBoardTelemetryHud) onToggleOnBoardTelemetryHud()
@@ -2492,7 +2536,7 @@ private fun ProDisplayTab(
                     1 -> {
                         if (!state.arrowsEnabled) onToggleArrows()
                         if (!state.showMultiPv) onToggleMultiPv()
-                        onTogglePref { it.copy(stealthDotMode = false, showMaia1 = true, showMaia2 = true, showThreatArrow = true, showHangingPieces = true, showEvalBar = true, showEvalTags = true) }
+                        onTogglePref { it.copy(stealthDotMode = false, showMaia1 = true, showMaia2 = true, showThreatArrow = true, showHangingPieces = true, showDangerHeatmap = true, showEdgeWdlBar = true, showMateRadar = true, showEvalBar = true, showEvalTags = true) }
                         if (!state.showTactics) onToggleTactics()
                         if (!state.showPassedPawns) onTogglePassedPawns()
                         if (!state.showMoveBadges) onToggleMoveBadges()
@@ -2500,16 +2544,66 @@ private fun ProDisplayTab(
                     }
                     else -> {
                         if (!state.arrowsEnabled) onToggleArrows()
-                        onTogglePref { it.copy(stealthDotMode = true, showThreatArrow = false, showEvalTags = false) }
+                        onTogglePref { it.copy(stealthDotMode = true, showThreatArrow = false, showEvalTags = false, showSquareControl = false, showDangerHeatmap = false) }
                         if (state.showTactics) onToggleTactics()
                     }
                 }
             }
         )
+
+        // Display Feature #10: Custom Display Profile Slots (Bullet / Rapid / Study)
+        ProMiniLabel(if (bn) "ডিসপ্লে প্রোফাইল স্লট (ট্যাপ: চালু · + সেভ)" else "Display Profiles (Tap Apply · Save)")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("BULLET" to "Bullet", "RAPID" to "Rapid", "STUDY" to "Study").forEach { (id, label) ->
+                val isActive = state.activeDisplayProfileId == id
+                val isSaved = id in state.savedDisplayProfileIds
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isActive) MvColors.PrimaryCyan.copy(alpha = 0.20f) else MvColors.ElevatedSurface
+                        )
+                        .border(
+                            1.dp,
+                            if (isActive) MvColors.PrimaryCyan else MvColors.SubtleBorder,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onApplyDisplayProfile(id) }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (isSaved) "$label ★" else label,
+                        color = if (isActive) MvColors.PrimaryCyan else MvColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(MvColors.Background.copy(alpha = 0.65f))
+                            .clickable { onSaveDisplayProfile(id) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+", color = MvColors.PrimaryCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
     }
 
-    // Arrow Style Lab — live persisted thickness, style, preview box, badge scaling and auto-compact controls.
-    ProSectionCard(heading = "Arrow Style Lab") {
+    // 1. Collapsible Arrows & Style Lab
+    CollapsibleProSection(
+        heading = if (bn) "অ্যারো ও স্টাইল ল্যাব" else "Arrows & Style Lab",
+        icon = Icons.Rounded.AutoAwesome,
+        expanded = arrowsSectionOpen,
+        onExpandedChange = { arrowsSectionOpen = it }
+    ) {
         val previewArrowColor = runCatching { ComposeColor(Color.parseColor(state.palette.maia1Hex)) }.getOrElse { MvColors.PrimaryCyan }
         val thicknessPct = (state.prefs.arrowThicknessScale * 100f).roundToInt()
         val opacityPct = (state.prefs.arrowOpacity * 100f).roundToInt()
@@ -2525,7 +2619,7 @@ private fun ProDisplayTab(
         ) {
             Canvas(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(54.dp)
                     .clip(RoundedCornerShape(8.dp))
             ) {
                 val half = size.width / 2f
@@ -2541,40 +2635,11 @@ private fun ProDisplayTab(
                 val baseStroke = (size.minDimension * 0.14f) * state.prefs.arrowThicknessScale.coerceIn(0.6f, 1.5f)
                 val drawCol = previewArrowColor.copy(alpha = state.prefs.arrowOpacity.coerceIn(0.25f, 1f))
                 when (state.prefs.arrowVisualStyle) {
-                    "DASHED" -> {
-                        drawLine(
-                            color = drawCol,
-                            start = start,
-                            end = end,
-                            strokeWidth = baseStroke * 0.9f,
-                            cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f)
-                        )
-                    }
-                    "CLEAN" -> {
-                        drawLine(
-                            color = drawCol,
-                            start = start,
-                            end = end,
-                            strokeWidth = baseStroke * 0.85f,
-                            cap = StrokeCap.Round
-                        )
-                    }
+                    "DASHED" -> drawLine(drawCol, start, end, strokeWidth = baseStroke * 0.9f, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f))
+                    "CLEAN" -> drawLine(drawCol, start, end, strokeWidth = baseStroke * 0.85f, cap = StrokeCap.Round)
                     else -> {
-                        drawLine(
-                            color = drawCol.copy(alpha = (drawCol.alpha * 0.28f)),
-                            start = start,
-                            end = end,
-                            strokeWidth = baseStroke * 1.9f,
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
-                            color = drawCol,
-                            start = start,
-                            end = end,
-                            strokeWidth = baseStroke,
-                            cap = StrokeCap.Round
-                        )
+                        drawLine(drawCol.copy(alpha = (drawCol.alpha * 0.28f)), start, end, strokeWidth = baseStroke * 1.9f, cap = StrokeCap.Round)
+                        drawLine(drawCol, start, end, strokeWidth = baseStroke, cap = StrokeCap.Round)
                     }
                 }
                 val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
@@ -2588,41 +2653,41 @@ private fun ProDisplayTab(
                 drawPath(head, color = drawCol)
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = AppStrings.t(LocalAppBn.current, "Live Arrow Lab Preview"),
-                    color = MvColors.TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-                Text(
-                    text = "${state.prefs.arrowVisualStyle} · ${thicknessPct}% · ${opacityPct}%",
-                    color = MvColors.PrimaryCyan,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-                Text(
-                    text = AppStrings.t(LocalAppBn.current, "Updates style, width, glow & badge scale live"),
-                    color = MvColors.TextMuted,
-                    fontSize = 9.5.sp,
-                    maxLines = 2
-                )
+                Text(AppStrings.t(bn, "Live Arrow Lab Preview"), color = MvColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text("${state.prefs.arrowVisualStyle} · ${state.prefs.arrowCurveMode} · ${thicknessPct}% · ${opacityPct}%", color = MvColors.PrimaryCyan, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(AppStrings.t(bn, "Updates style, curve, width & tags live"), color = MvColors.TextMuted, fontSize = 9.5.sp, maxLines = 2)
             }
         }
-        ProMiniLabel("Arrow Shape & Motion")
+
+        ProMiniLabel(if (bn) "অ্যারো স্টাইল" else "Arrow Style")
         ProSegmentedControl(
             options = listOf("Neon", "Dashed", "Clean"),
-            selectedIndex = when (state.prefs.arrowVisualStyle) {
-                "DASHED" -> 1
-                "CLEAN" -> 2
-                else -> 0
-            },
+            selectedIndex = when (state.prefs.arrowVisualStyle) { "DASHED" -> 1; "CLEAN" -> 2; else -> 0 },
             onSelect = { idx ->
                 val style = when (idx) { 1 -> "DASHED"; 2 -> "CLEAN"; else -> "NEON" }
                 onTogglePref { it.copy(arrowVisualStyle = style, stealthDotMode = false) }
             }
         )
+
+        // Display Feature #2: Smart Curved Multi-PV Arrows
+        ProMiniLabel(if (bn) "স্মার্ট মাল্টি-অ্যারো জ্যামিতি" else "Multi-PV Arrow Shape")
+        ProSegmentedControl(
+            options = listOf("Curved", "Straight"),
+            selectedIndex = if (state.prefs.arrowCurveMode == "STRAIGHT") 1 else 0,
+            onSelect = { idx -> onTogglePref { it.copy(arrowCurveMode = if (idx == 1) "STRAIGHT" else "CURVED") } }
+        )
+
+        // Display Feature #3: Candidate Label Depth
+        ProMiniLabel(if (bn) "অ্যারো লেবেল ডেপথ" else "Arrow Label Depth")
+        ProSegmentedControl(
+            options = listOf("Clean", "Rank", "Full"),
+            selectedIndex = when (state.prefs.arrowTagMode) { "CLEAN" -> 0; "RANK" -> 1; else -> 2 },
+            onSelect = { idx ->
+                val mode = when (idx) { 0 -> "CLEAN"; 1 -> "RANK"; else -> "FULL" }
+                onTogglePref { it.copy(arrowTagMode = mode) }
+            }
+        )
+
         ProCompactSlider(
             label = "Arrow Thickness",
             value = thicknessPct,
@@ -2633,6 +2698,15 @@ private fun ProDisplayTab(
             onValueChange = { onTogglePref { p -> p.copy(arrowThicknessScale = it / 100f) } },
             onFinished = { }
         )
+
+        ProMiniLabel("Board Badge & Tag Size")
+        val badgeIdx = when { state.prefs.boardBadgeScale < 0.92f -> 0; state.prefs.boardBadgeScale > 1.10f -> 2; else -> 1 }
+        ProSegmentedControl(
+            options = listOf("Compact", "Normal", "Large"),
+            selectedIndex = badgeIdx,
+            onSelect = { idx -> onTogglePref { p -> p.copy(boardBadgeScale = when (idx) { 0 -> 0.82f; 2 -> 1.22f; else -> 1.0f }) } }
+        )
+
         ProSettingRow(
             title = "Arrow Entrance Animation",
             description = "Smooth highlight and ripple motion for new arrows",
@@ -2642,309 +2716,242 @@ private fun ProDisplayTab(
             onToggle = { onTogglePref { p -> p.copy(arrowAnimationEnabled = !p.arrowAnimationEnabled) } }
         )
         ProRowDivider()
-        ProMiniLabel("Board Badge & Tag Size")
-        val badgeIdx = when {
-            state.prefs.boardBadgeScale < 0.92f -> 0
-            state.prefs.boardBadgeScale > 1.10f -> 2
-            else -> 1
-        }
-        ProSegmentedControl(
-            options = listOf("Compact", "Normal", "Large"),
-            selectedIndex = badgeIdx,
-            onSelect = { idx ->
-                val scale = when (idx) { 0 -> 0.82f; 2 -> 1.22f; else -> 1.0f }
-                onTogglePref { p -> p.copy(boardBadgeScale = scale) }
+        // Display Feature #1: Focus Touch Dimming
+        ProSettingRow(
+            title = if (bn) "পিস ধরলে অ্যারো হালকা" else "Focus Touch Dimming",
+            description = if (bn) "বোর্ডে পিস টানার সময় অ্যারো ও ব্যাজ অটো হালকা হয়" else "Auto-dims arrows & badges while dragging pieces on board",
+            icon = Icons.Rounded.TouchApp,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.prefs.focusTouchDimming,
+            onToggle = { onTogglePref { p -> p.copy(focusTouchDimming = !p.focusTouchDimming) } }
+        )
+    }
+
+    // 2. Collapsible Board Intelligence Overlays (Existing + 5 New Board Overlays)
+    CollapsibleProSection(
+        heading = if (bn) "বোর্ড ইন্টেলিজেন্স ওভারলে" else "Board Intelligence Overlays",
+        icon = Icons.Rounded.BarChart,
+        expanded = overlaysSectionOpen,
+        onExpandedChange = { overlaysSectionOpen = it }
+    ) {
+        val tacticsOn = state.showTactics || state.prefs.showThreatArrow || state.prefs.showHangingPieces || state.showPassedPawns
+        ProSettingRow(
+            title = "Board Tactics & Threats",
+            description = "Forks, pins, threats & hanging pieces",
+            icon = Icons.Rounded.Warning,
+            iconTint = MvColors.WarningYellow,
+            checked = tacticsOn,
+            onToggle = {
+                val next = !tacticsOn
+                onTogglePref { it.copy(showThreatArrow = next, showHangingPieces = next) }
+                if (state.showTactics != next) onToggleTactics()
+                if (state.showPassedPawns != next) onTogglePassedPawns()
             }
         )
         ProRowDivider()
+        val evalOn = state.prefs.showEvalBar || state.prefs.showEvalTags || state.showMoveBadges
         ProSettingRow(
-            title = "Auto-Compact HUD (<15s)",
-            description = "Auto-shrink Command & Candidates into 1-line pills in low clock",
-            icon = Icons.Rounded.Schedule,
-            iconTint = MvColors.WarningYellow,
-            checked = state.prefs.autoCompactLowClock,
-            onToggle = { onTogglePref { p -> p.copy(autoCompactLowClock = !p.autoCompactLowClock) } }
-        )
-    }
-
-    ProSectionCard(heading = "Gesture Layer") {
-        ProSettingRow(
-            title = "Panel Gestures",
-            description = "Tap header: Engine · Double-tap: Arrows · Long-press: Controls · Swipe: Flip",
-            icon = Icons.Rounded.TouchApp,
+            title = "Eval Bar & Move Badges",
+            description = "Glass eval bar, rating pills & move badges",
+            icon = Icons.Rounded.BarChart,
             iconTint = MvColors.PrimaryCyan,
-            checked = state.prefs.gestureLayerEnabled,
-            onToggle = { onTogglePref { p -> p.copy(gestureLayerEnabled = !p.gestureLayerEnabled) } }
+            checked = evalOn,
+            onToggle = {
+                val next = !evalOn
+                onTogglePref { it.copy(showEvalBar = next, showEvalTags = next) }
+                if (state.showMoveBadges != next) onToggleMoveBadges()
+            }
+        )
+        ProRowDivider()
+        // Display Feature #6: Edge WDL Bar
+        ProSettingRow(
+            title = if (bn) "বোর্ড এজ WDL বার" else "Edge WDL Advantage Bar",
+            description = if (bn) "বোর্ডের ধারে Win/Draw/Loss পাতলা বার দেখায়" else "Slim vertical Win/Draw/Loss bar on board edge",
+            icon = Icons.Rounded.BarChart,
+            iconTint = MvColors.SuccessGreen,
+            checked = state.prefs.showEdgeWdlBar,
+            onToggle = { onTogglePref { it.copy(showEdgeWdlBar = !it.showEdgeWdlBar) } }
+        )
+        ProRowDivider()
+        // Display Feature #4: Piece Danger Heatmap
+        ProSettingRow(
+            title = if (bn) "পিস রিস্ক হিটম্যাপ" else "Piece Danger Heatmap",
+            description = if (bn) "ঝুঁকিপূর্ণ ও আনডিফেন্ডেড পিসের নিচে হিট-গ্লো" else "Severity-colored radial heat glow under hanging pieces",
+            icon = Icons.Rounded.Warning,
+            iconTint = MvColors.DangerRed,
+            checked = state.prefs.showDangerHeatmap,
+            onToggle = { onTogglePref { it.copy(showDangerHeatmap = !it.showDangerHeatmap) } }
+        )
+        ProRowDivider()
+        // Display Feature #5: Square Control Tint
+        ProSettingRow(
+            title = if (bn) "স্কয়ার কন্ট্রোল টিন্ট (স্টাডি)" else "Square Control Tint",
+            description = if (bn) "সাদা/কালো ও কনটেস্টেড ঘরের নিয়ন্ত্রণ রঙ দেখায়" else "Translucent square shade showing White/Black/Contested control",
+            icon = Icons.Rounded.Visibility,
+            iconTint = MvColors.SecondaryPurple,
+            checked = state.prefs.showSquareControl,
+            onToggle = { onTogglePref { it.copy(showSquareControl = !it.showSquareControl) } }
+        )
+        ProRowDivider()
+        // Display Feature #7: Mate Radar & Crown Halo
+        ProSettingRow(
+            title = if (bn) "মেট রাডার ও ক্রাউন হ্যালো" else "Mate Radar & Crown Halo",
+            description = if (bn) "ফোর্সড মেট পেলে কিং-এর চারপাশে গোল্ডেন হ্যালো" else "Golden King halo & Mate-in-N radar pill when forced mate exists",
+            icon = Icons.Rounded.EmojiEvents,
+            iconTint = MvColors.WarningYellow,
+            checked = state.prefs.showMateRadar,
+            onToggle = { onTogglePref { it.copy(showMateRadar = !it.showMateRadar) } }
+        )
+        ProRowDivider()
+        ProSettingRow(
+            title = "King Safety & Escape-Net",
+            description = "Safe / Risk King badges & escape-square dots",
+            icon = Icons.Rounded.Shield,
+            iconTint = MvColors.SuccessGreen,
+            checked = state.showOnBoardTelemetryHud && state.prefs.showKingEscapeNet,
+            onToggle = {
+                val next = !(state.showOnBoardTelemetryHud && state.prefs.showKingEscapeNet)
+                if (state.showOnBoardTelemetryHud != next) onToggleOnBoardTelemetryHud()
+                onTogglePref { it.copy(showKingEscapeNet = next) }
+            }
+        )
+        ProRowDivider()
+        // Display Feature #9: Last Move Accent Style
+        ProMiniLabel(if (bn) "শেষ চালের হাইলাইট স্টাইল" else "Last Move Highlight Style")
+        ProSegmentedControl(
+            options = listOf("Subtle", "Corners", "Neon"),
+            selectedIndex = when (state.prefs.lastMoveHighlightStyle) { "CORNERS" -> 1; "NEON" -> 2; else -> 0 },
+            onSelect = { idx ->
+                val s = when (idx) { 1 -> "CORNERS"; 2 -> "NEON"; else -> "SUBTLE" }
+                onTogglePref { it.copy(lastMoveHighlightStyle = s, showMoveTrailRipple = true) }
+            }
+        )
+        ProSettingRow(
+            title = "Move Trail & Live Sparkline",
+            description = "Capture ripple wave & mini eval momentum graph",
+            icon = Icons.Rounded.GpsFixed,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.prefs.showMoveTrailRipple && state.prefs.showLiveSparkline,
+            onToggle = {
+                val next = !(state.prefs.showMoveTrailRipple && state.prefs.showLiveSparkline)
+                onTogglePref { it.copy(showMoveTrailRipple = next, showLiveSparkline = next) }
+            }
         )
     }
 
-    ProResponsivePair(
-        useTwoColumns = useTwoColumns,
-        first = {
-            ProSectionCard(heading = "Board Overlays") {
-                ProMiniLabel("Arrows")
-                ProSettingRow(
-                    title = "Full Board Arrows",
-                    description = if (state.prefs.stealthDotMode) "Stealth Dots active" else "Full Maia candidate arrows",
-                    icon = Icons.Rounded.Visibility,
-                    iconTint = MvColors.PrimaryCyan,
-                    checked = !state.prefs.stealthDotMode,
-                    onToggle = {
-                        if (!state.arrowsEnabled) onToggleArrows()
-                        onTogglePref { it.copy(stealthDotMode = !it.stealthDotMode, showMaia1 = true, showMaia2 = true) }
-                    }
-                )
-                ProRowDivider()
-                ProSettingRow(
-                    title = "Top-3 Candidate Arrows",
-                    description = "Show all 3 Maia candidates on board",
-                    icon = Icons.Rounded.Star,
-                    iconTint = MvColors.SecondaryPurple,
-                    checked = state.showMultiPv,
-                    onToggle = onToggleMultiPv
-                )
-                ProRowDivider()
-                ProSettingRow(
-                    title = "Primary Maia Arrows",
-                    description = "Show Primary ELO Maia candidates",
-                    icon = Icons.Rounded.Psychology,
-                    iconTint = MvColors.PrimaryCyan,
-                    checked = state.prefs.showMaia1,
-                    onToggle = { onTogglePref { it.copy(showMaia1 = !it.showMaia1) } }
-                )
-                ProRowDivider()
-                ProSettingRow(
-                    title = "Secondary Maia Arrows",
-                    description = "Include Secondary ELO Maia candidates",
-                    icon = Icons.Rounded.Psychology,
-                    iconTint = MvColors.SecondaryPurple,
-                    checked = state.prefs.showMaia2,
-                    onToggle = { onTogglePref { it.copy(showMaia2 = !it.showMaia2) } }
-                )
-                HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
-                ProMiniLabel("Board markers")
-                val tacticsOn = state.showTactics || state.prefs.showThreatArrow || state.prefs.showHangingPieces || state.showPassedPawns
-                ProSettingRow(
-                    title = "Board Tactics & Threats",
-                    description = "Forks, pins, threats & hanging pieces",
-                    icon = Icons.Rounded.Warning,
-                    iconTint = MvColors.WarningYellow,
-                    checked = tacticsOn,
-                    onToggle = {
-                        val next = !tacticsOn
-                        onTogglePref { it.copy(showThreatArrow = next, showHangingPieces = next) }
-                        if (state.showTactics != next) onToggleTactics()
-                        if (state.showPassedPawns != next) onTogglePassedPawns()
-                    }
-                )
-                ProRowDivider()
-                val evalOn = state.prefs.showEvalBar || state.prefs.showEvalTags || state.showMoveBadges
-                ProSettingRow(
-                    title = "Eval Bar & Move Badges",
-                    description = "Glass eval bar, rating pills & badges",
-                    icon = Icons.Rounded.BarChart,
-                    iconTint = MvColors.PrimaryCyan,
-                    checked = evalOn,
-                    onToggle = {
-                        val next = !evalOn
-                        onTogglePref { it.copy(showEvalBar = next, showEvalTags = next) }
-                        if (state.showMoveBadges != next) onToggleMoveBadges()
-                    }
-                )
-                ProRowDivider()
-                ProSettingRow(
-                    title = "King Safety on Board",
-                    description = "Safe / Open / Risk badges on King",
-                    icon = Icons.Rounded.Shield,
-                    iconTint = MvColors.SuccessGreen,
-                    checked = state.showOnBoardTelemetryHud,
-                    onToggle = onToggleOnBoardTelemetryHud
-                )
-                ProRowDivider()
-                ProSettingRow(
-                    title = "King Escape-Net Ring",
-                    description = "Shows safe escape squares when King is exposed",
-                    icon = Icons.Rounded.GpsFixed,
-                    iconTint = MvColors.PrimaryCyan,
-                    checked = state.prefs.showKingEscapeNet,
-                    onToggle = { onTogglePref { it.copy(showKingEscapeNet = !it.showKingEscapeNet) } }
-                )
-                ProRowDivider()
-                ProSettingRow(
-                    title = "Move Trail & Capture Ripple",
-                    description = "Highlight last move squares with capture wave",
-                    icon = Icons.Rounded.AutoAwesome,
-                    iconTint = MvColors.SecondaryPurple,
-                    checked = state.prefs.showMoveTrailRipple,
-                    onToggle = { onTogglePref { it.copy(showMoveTrailRipple = !it.showMoveTrailRipple) } }
-                )
-                ProRowDivider()
-                ProSettingRow(
-                    title = "Live Eval Sparkline",
-                    description = "Mini momentum graph inside Maia Candidates",
-                    icon = Icons.Rounded.BarChart,
-                    iconTint = MvColors.PrimaryCyan,
-                    checked = state.prefs.showLiveSparkline,
-                    onToggle = { onTogglePref { it.copy(showLiveSparkline = !it.showLiveSparkline) } }
+    // 3. Collapsible Colors, Glow & Glass Transparency (1-Line Swatch Strip replaces 9 buttons!)
+    CollapsibleProSection(
+        heading = if (bn) "রঙ, গ্লো ও গ্লাস ট্রান্সপারেন্সি" else "Colors, Glow & Glass",
+        icon = Icons.Rounded.Palette,
+        expanded = colorsSectionOpen,
+        onExpandedChange = { colorsSectionOpen = it }
+    ) {
+        val defaults = remember { ArrowColorPalette() }
+        val swatches = listOf(
+            UniversalColorPickerTarget("Maia #1 (Human)", state.palette.maia1Hex, defaults.maia1Hex) { hex, _ -> onUpdatePalette(state.palette.copy(maia1Hex = hex)) },
+            UniversalColorPickerTarget("Maia #2", state.palette.maia2Hex, defaults.maia2Hex) { hex, _ -> onUpdatePalette(state.palette.copy(maia2Hex = hex)) },
+            UniversalColorPickerTarget("Maia #3", state.palette.maia3Hex, defaults.maia3Hex) { hex, _ -> onUpdatePalette(state.palette.copy(maia3Hex = hex)) },
+            UniversalColorPickerTarget("Threat Arrow", state.palette.threatHex, defaults.threatHex) { hex, _ -> onUpdatePalette(state.palette.copy(threatHex = hex)) },
+            UniversalColorPickerTarget("Trap Arrow", state.palette.trapHex, defaults.trapHex) { hex, _ -> onUpdatePalette(state.palette.copy(trapHex = hex)) },
+            UniversalColorPickerTarget("Tactical Arrow", state.palette.tacticalHex, defaults.tacticalHex) { hex, _ -> onUpdatePalette(state.palette.copy(tacticalHex = hex)) },
+            UniversalColorPickerTarget("User Preview", state.palette.userPreviewHex, defaults.userPreviewHex) { hex, _ -> onUpdatePalette(state.palette.copy(userPreviewHex = hex)) },
+            UniversalColorPickerTarget("Premove Arrow", state.palette.premoveHex, defaults.premoveHex, showOpacity = true, currentOpacity = state.palette.premoveOpacity, defaultOpacity = defaults.premoveOpacity) { hex, opacity ->
+                onUpdatePalette(state.palette.copy(premoveHex = hex, premoveOpacity = opacity))
+            }
+        )
+        ProMiniLabel(if (bn) "সব অ্যারো রঙ (ট্যাপ করুন · R রিসেট)" else "Arrow & Premove Swatches (Tap Dot)")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MvColors.ElevatedSurface.copy(alpha = 0.72f))
+                .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            swatches.forEach { target ->
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(parseHexColorSafe(target.currentHex))
+                        .border(1.5.dp, MvColors.TextPrimary.copy(alpha = 0.7f), CircleShape)
+                        .clickable { onPickArrowColor(target) }
                 )
             }
-        },
-        second = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ProSectionCard(heading = "Board Appearance") {
-                    ProMiniLabel("Theme Mode")
-                    ProSegmentedControl(
-                        options = listOf("Dark", "Light", "System"),
-                        selectedIndex = when (state.themeMode) {
-                            AppThemeMode.DARK -> 0
-                            AppThemeMode.LIGHT -> 1
-                            AppThemeMode.SYSTEM -> 2
-                        },
-                        onSelect = { idx ->
-                            val next = when (idx) {
-                                1 -> AppThemeMode.LIGHT
-                                2 -> AppThemeMode.SYSTEM
-                                else -> AppThemeMode.DARK
-                            }
-                            onSelectThemeMode(next)
-                        }
-                    )
-                    ProCompactSlider(
-                        label = "Arrow Opacity",
-                        value = (state.prefs.arrowOpacity * 100f).roundToInt().coerceIn(45, 100),
-                        minValue = 45,
-                        maxValue = 100,
-                        step = 5,
-                        valueSuffix = "%",
-                        onValueChange = { pct -> onOpacityChange(pct / 100f) },
-                        onFinished = onOpacityCommit
-                    )
-                    ProCompactSlider(
-                        label = "Square Highlight Opacity",
-                        value = (state.prefs.squareHighlightOpacity * 100f).roundToInt().coerceIn(30, 100),
-                        minValue = 30,
-                        maxValue = 100,
-                        step = 5,
-                        valueSuffix = "%",
-                        onValueChange = { pct -> onTogglePref { it.copy(squareHighlightOpacity = pct / 100f) } },
-                        onFinished = {}
-                    )
-                    ProMiniLabel("Square Glow Style")
-                    ProSegmentedControl(
-                        options = listOf("Subtle", "Neon"),
-                        selectedIndex = if (state.prefs.squareGlowStyle == "SUBTLE") 0 else 1,
-                        onSelect = { idx ->
-                            onTogglePref { it.copy(squareGlowStyle = if (idx == 0) "SUBTLE" else "NEON") }
-                        }
-                    )
-                    ProRowDivider()
-                    ProSettingRow(
-                        title = "Battery & Thermal Guard (30fps)",
-                        description = "Caps continuous danger pulse rate and heavy glow halos",
-                        icon = Icons.Rounded.Eco,
-                        iconTint = MvColors.SuccessGreen,
-                        checked = state.prefs.batterySaverAnimations,
-                        onToggle = { onTogglePref { it.copy(batterySaverAnimations = !it.batterySaverAnimations) } }
-                    )
-                }
-
-                // Universal Arrow & Annotation Colors (all 8 types)
-                ProSectionCard(heading = "Arrow Colors") {
-                    val defaults = remember { ArrowColorPalette() }
-                    val categories = listOf(
-                        UniversalColorPickerTarget(
-                            title = "Maia #1 (Human)",
-                            currentHex = state.palette.maia1Hex,
-                            defaultHex = defaults.maia1Hex
-                        ) { hex, _ -> onUpdatePalette(state.palette.copy(maia1Hex = hex)) },
-                        UniversalColorPickerTarget(
-                            title = "Maia #2 / Alt #2",
-                            currentHex = state.palette.maia2Hex,
-                            defaultHex = defaults.maia2Hex
-                        ) { hex, _ -> onUpdatePalette(state.palette.copy(maia2Hex = hex)) },
-                        UniversalColorPickerTarget(
-                            title = "Maia #3 / Alt #3",
-                            currentHex = state.palette.maia3Hex,
-                            defaultHex = defaults.maia3Hex
-                        ) { hex, _ -> onUpdatePalette(state.palette.copy(maia3Hex = hex)) },
-                        UniversalColorPickerTarget(
-                            title = "Threat Arrow",
-                            currentHex = state.palette.threatHex,
-                            defaultHex = defaults.threatHex
-                        ) { hex, _ -> onUpdatePalette(state.palette.copy(threatHex = hex)) },
-                        UniversalColorPickerTarget(
-                            title = "Trap Arrow",
-                            currentHex = state.palette.trapHex,
-                            defaultHex = defaults.trapHex
-                        ) { hex, _ -> onUpdatePalette(state.palette.copy(trapHex = hex)) },
-                        UniversalColorPickerTarget(
-                            title = "Tactical Arrow",
-                            currentHex = state.palette.tacticalHex,
-                            defaultHex = defaults.tacticalHex
-                        ) { hex, _ -> onUpdatePalette(state.palette.copy(tacticalHex = hex)) },
-                        UniversalColorPickerTarget(
-                            title = "User Preview",
-                            currentHex = state.palette.userPreviewHex,
-                            defaultHex = defaults.userPreviewHex
-                        ) { hex, _ -> onUpdatePalette(state.palette.copy(userPreviewHex = hex)) },
-                        UniversalColorPickerTarget(
-                            title = "Premove Arrow",
-                            currentHex = state.palette.premoveHex,
-                            defaultHex = defaults.premoveHex,
-                            showOpacity = true,
-                            currentOpacity = state.palette.premoveOpacity,
-                            defaultOpacity = defaults.premoveOpacity
-                        ) { hex, opacity ->
-                            onUpdatePalette(state.palette.copy(premoveHex = hex, premoveOpacity = opacity))
-                        }
-                    )
-                    categories.chunked(2).forEach { pair ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            pair.forEach { item ->
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(MvDimens.ControlHeight)
-                                        .clip(RoundedCornerShape(MvDimens.ControlRadius))
-                                        .background(MvColors.ElevatedSurface)
-                                        .border(1.dp, MvColors.SubtleBorder.copy(alpha = 0.7f), RoundedCornerShape(MvDimens.ControlRadius))
-                                        .clickable { onPickArrowColor(item) }
-                                        .padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(parseHexColorSafe(item.currentHex))
-                                            .border(1.dp, MvColors.TextPrimary.copy(alpha = 0.55f), CircleShape)
-                                    )
-                                    Text(
-                                        text = AppStrings.t(LocalAppBn.current, item.title),
-                                        color = MvColors.TextPrimary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    ProButton(
-                        label = "Restore Default Colors",
-                        modifier = Modifier.fillMaxWidth(),
-                        icon = Icons.Rounded.RestartAlt,
-                        accent = MvColors.TextSecondary,
-                        onClick = { onUpdatePalette(ArrowColorPalette()) }
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(MvColors.Background)
+                    .border(1.dp, MvColors.SubtleBorder, CircleShape)
+                    .clickable { onUpdatePalette(ArrowColorPalette()) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset Colors", tint = MvColors.TextSecondary, modifier = Modifier.size(14.dp))
             }
         }
-    )
 
-    ProSectionCard(heading = "Interface & Sound") {
+        // Display Feature #8: HUD Glass Transparency Slider
+        ProCompactSlider(
+            label = if (bn) "HUD ও প্যানেল গ্লাস স্বচ্ছতা" else "HUD & Panel Glass Opacity",
+            value = (state.prefs.hudGlassOpacity * 100f).roundToInt().coerceIn(60, 100),
+            minValue = 60,
+            maxValue = 100,
+            step = 5,
+            valueSuffix = "%",
+            accent = MvColors.SecondaryPurple,
+            onValueChange = { pct -> onTogglePref { it.copy(hudGlassOpacity = pct / 100f) } },
+            onFinished = {}
+        )
+        ProCompactSlider(
+            label = "Arrow Opacity",
+            value = (state.prefs.arrowOpacity * 100f).roundToInt().coerceIn(45, 100),
+            minValue = 45,
+            maxValue = 100,
+            step = 5,
+            valueSuffix = "%",
+            onValueChange = { pct -> onOpacityChange(pct / 100f) },
+            onFinished = onOpacityCommit
+        )
+        ProCompactSlider(
+            label = "Square Highlight Opacity",
+            value = (state.prefs.squareHighlightOpacity * 100f).roundToInt().coerceIn(30, 100),
+            minValue = 30,
+            maxValue = 100,
+            step = 5,
+            valueSuffix = "%",
+            onValueChange = { pct -> onTogglePref { it.copy(squareHighlightOpacity = pct / 100f) } },
+            onFinished = {}
+        )
+        ProMiniLabel("Square Glow Style")
+        ProSegmentedControl(
+            options = listOf("Subtle", "Neon"),
+            selectedIndex = if (state.prefs.squareGlowStyle == "SUBTLE") 0 else 1,
+            onSelect = { idx -> onTogglePref { it.copy(squareGlowStyle = if (idx == 0) "SUBTLE" else "NEON") } }
+        )
+    }
+
+    // 4. Collapsible Interface, Sound & 2x2 Compact Maintenance Chips
+    CollapsibleProSection(
+        heading = if (bn) "ইন্টারফেস, সাউন্ড ও রিসেট" else "HUD, Sound & Maintenance",
+        icon = Icons.Rounded.Tune,
+        expanded = hudToolsSectionOpen,
+        onExpandedChange = { hudToolsSectionOpen = it }
+    ) {
+        ProSettingRow(
+            title = "Panel Gestures & Auto-Compact (<15s)",
+            description = "Quick Command gestures + shrink pills on low clock",
+            icon = Icons.Rounded.TouchApp,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.prefs.gestureLayerEnabled && state.prefs.autoCompactLowClock,
+            onToggle = {
+                val next = !(state.prefs.gestureLayerEnabled && state.prefs.autoCompactLowClock)
+                onTogglePref { it.copy(gestureLayerEnabled = next, autoCompactLowClock = next) }
+            }
+        )
+        ProRowDivider()
         ProSettingRow(
             title = "Sound & Haptic Alerts",
             description = "Micro-tones & vibration on Blunder & Mate",
@@ -2958,6 +2965,24 @@ private fun ProDisplayTab(
             options = listOf("Silent", "Soft", "Normal", "Strong"),
             selectedIndex = state.prefs.alertIntensity.coerceIn(0, 3),
             onSelect = { idx -> onTogglePref { it.copy(alertIntensity = idx.coerceIn(0, 3)) } }
+        )
+        ProRowDivider()
+        ProSettingRow(
+            title = "Compact Candidate Pills",
+            description = "Round pill rows inside Floating Candidates Card",
+            icon = Icons.Rounded.Star,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.candidatesPill,
+            onToggle = onToggleCandidatesPill
+        )
+        ProRowDivider()
+        ProSettingRow(
+            title = "Battery & Thermal Guard (30fps)",
+            description = "Caps continuous danger pulse rate and heavy halos",
+            icon = Icons.Rounded.Eco,
+            iconTint = MvColors.SuccessGreen,
+            checked = state.prefs.batterySaverAnimations,
+            onToggle = { onTogglePref { it.copy(batterySaverAnimations = !it.batterySaverAnimations) } }
         )
         ProRowDivider()
         ProSettingRow(
@@ -2995,41 +3020,23 @@ private fun ProDisplayTab(
             checked = state.showBookIndicatorBar,
             onToggle = onToggleBookIndicatorBar
         )
-    }
 
-    ProSectionCard(heading = "Maintenance") {
-        ProButton(
-            label = "Reset Dock Position",
-            modifier = Modifier.fillMaxWidth(),
-            icon = Icons.Rounded.Refresh,
-            accent = MvColors.TextPrimary,
-            onClick = onResetDockOffset
-        )
-        Text(
-            text = AppStrings.t(LocalAppBn.current, "Restores the floating dock to bottom-right if dragged off-screen."),
-            color = MvColors.TextSecondary,
-            fontSize = 11.sp
-        )
-        ProButton(
-            label = "Reset Book Bar Position",
-            modifier = Modifier.fillMaxWidth(),
-            icon = Icons.Rounded.AutoStories,
-            accent = MvColors.PrimaryCyan,
-            onClick = onResetBookBarOffset
-        )
-        ProButton(
-            label = "Reset Display Settings",
-            modifier = Modifier.fillMaxWidth(),
-            icon = Icons.Rounded.RestartAlt,
-            accent = MvColors.WarningYellow,
-            onClick = onResetDisplaySettings
-        )
-        ProButton(
-            label = "Check for App Update (GitHub)",
-            modifier = Modifier.fillMaxWidth(),
-            icon = Icons.Rounded.Download,
-            accent = MvColors.TextPrimary,
-            onClick = onCheckAppUpdate
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProMiniLabel(if (bn) "মেইনটেন্যান্স ও রিসেট" else "Quick Maintenance")
+        ProResponsivePair(
+            useTwoColumns = useTwoColumns,
+            first = {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProButton("Reset Dock", Modifier.weight(1f), Icons.Rounded.Refresh, MvColors.TextPrimary, onClick = onResetDockOffset)
+                    ProButton("Reset Book", Modifier.weight(1f), Icons.Rounded.AutoStories, MvColors.PrimaryCyan, onClick = onResetBookBarOffset)
+                }
+            },
+            second = {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ProButton("Reset Display", Modifier.weight(1f), Icons.Rounded.RestartAlt, MvColors.WarningYellow, onClick = onResetDisplaySettings)
+                    ProButton("App Update", Modifier.weight(1f), Icons.Rounded.Download, MvColors.SuccessGreen, onClick = onCheckAppUpdate)
+                }
+            }
         )
     }
 }
@@ -3257,6 +3264,16 @@ private fun ProBotTab(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (realism.lastBrainReason.isNotBlank()) {
+                val brainTxt = if (bn) "ব্রেইন: ${realism.lastBrainReason}" else "Brain: ${realism.lastBrainReason}"
+                Text(
+                    text = brainTxt,
+                    style = mvType.forText(mvType.captionRegular, brainTxt),
+                    color = MvColors.SecondaryPurple,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (state.liveAdaptedNote.isNotBlank()) {
                 val adaptTxt = "✓ ${state.liveAdaptedNote}"
                 Text(
@@ -3268,6 +3285,12 @@ private fun ProBotTab(
                 )
             }
         }
+
+        ProSegmentedControl(
+            options = listOf("My Side", "White", "Black", "Both"),
+            selectedIndex = BotPlayMode.entries.indexOf(state.prefs.botPlayMode).coerceAtLeast(0),
+            onSelect = { idx -> BotPlayMode.entries.getOrNull(idx)?.let(onSelectBotPlayMode) }
+        )
 
         ProButton(
             label = if (state.botEnabled) { if (bn) "বট বন্ধ করুন" else "Stop Bot" } else { if (bn) "বট চালু করুন" else "Start Bot" },
@@ -3301,9 +3324,9 @@ private fun ProBotTab(
         }
     }
 
-    // 2. Clean Human Realism Studio (No duplicate Engine/ELO sliders)
+    // 2. Clean Human Realism & Tempo Studio (Persona automatically coordinates fine-tune mechanics)
     ProSectionCard(
-        heading = if (bn) "মানুষী প্রোফাইল ও অ্যাকুরেসি" else "Human Profile & Accuracy",
+        heading = if (bn) "মানুষী প্রোফাইল ও টেম্পো" else "Human Profile & Tempo",
         headerAction = {
             MvBadge("Band ${realism.targetBandLabel}", MvColors.PrimaryCyan)
         }
@@ -3314,7 +3337,7 @@ private fun ProBotTab(
             state.prefs.humanRealismIntensityPct in 90..115 && state.prefs.humanAccuracyBiasPct == 0 -> 1
             else -> -1
         }
-        ProMiniLabel(if (bn) "মানুষী পারসোনা" else "Human Persona")
+        ProMiniLabel(if (bn) "মানুষী পারসোনা (সব মেকানিক্স অটো-ম্যানেজড)" else "Human Persona (Auto-Tunes Mechanics)")
         ProSegmentedControl(
             options = if (bn) listOf("আল্ট্রা হিউম্যান", "ব্যালেন্সড", "শার্প") else listOf("Ultra Human", "Balanced", "Sharp"),
             selectedIndex = activePersonaIdx,
@@ -3328,31 +3351,19 @@ private fun ProBotTab(
         )
         val personaSummary = when (activePersonaIdx) {
             0 -> if (bn) "Ultra Human: Policy-প্রধান, ১৩৫% রিয়েলিজম, -৪% নমনীয় ব্যান্ড, ৫-ক্যান্ডিডেট বৈচিত্র্য।"
-                else "Ultra Human: Policy-led, 135% realism, -4% softer accuracy, 5-candidate natural spread."
+                else "Ultra Human: Policy-led, 135% realism, -4% softer band & natural 5-move spread."
             1 -> if (bn) "Balanced: ১০০% প্রাকৃতিক রিয়েলিজম, ০% অফসেট, ৪-ক্যান্ডিডেট সুষম ব্যালেন্স।"
-                else "Balanced: 100% natural realism, 0% offset, 4-candidate Policy + Value balance."
+                else "Balanced: 100% natural realism, 0% offset, 4-candidate human balance."
             2 -> if (bn) "Sharp: Value-সহায়ক, ৭০% রিয়েলিজম, +৬% নির্ভুল ব্যান্ড, ট্যাকটিকাল প্রিসিশন।"
                 else "Sharp: Value-assisted, 70% realism, +6% tighter accuracy band & sharp tactics."
-            else -> if (bn) "Custom: আপনার স্লাইডার ও টিউনিং অনুযায়ী চলছে।"
-                else "Custom: Active manual tuning across your sliders."
+            else -> if (bn) "Custom: আপনার ম্যানুয়াল টিউন অনুযায়ী চলছে।"
+                else "Custom: Manual tuning across your sliders and mechanics."
         }
         Text(
             text = personaSummary,
             style = mvType.forText(mvType.captionRegular, personaSummary),
             color = MvColors.TextSecondary
         )
-
-        ProSettingRow(
-            title = if (bn) "মানুষী অ্যাকুরেসি গভর্নর" else "Human Accuracy Governor",
-            description = if (bn) "ELO ব্যান্ড (${realism.targetBandLabel}) অনুযায়ী চাল ও হালকা ভুল ব্যালেন্স করে।"
-                else "Calibrates temperature, soft inaccuracies & 5-move spread to match ELO ${state.prefs.maiaElo1}.",
-            icon = Icons.Rounded.VerifiedUser,
-            iconTint = MvColors.SuccessGreen,
-            checked = state.prefs.humanAccuracyGovernor,
-            onToggle = onToggleHumanAccuracyGovernor
-        )
-
-        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
 
         ProCompactSlider(
             label = if (bn) "মানুষী রিয়েলিজম মাত্রা" else "Human Realism Intensity",
@@ -3362,7 +3373,7 @@ private fun ProBotTab(
             step = 5,
             valueSuffix = "%",
             accent = MvColors.SecondaryPurple,
-            infoNote = if (bn) "৫০% নির্ভুল · ১০০% স্বাভাবিক · ১৫০% সর্বোচ্চ প্রাকৃতিক মানুষী বৈচিত্র্য"
+            infoNote = if (bn) "৫০% নির্ভুল · ১০০% স্বাভাবিক · ১৫০% সর্বোচ্চ মানুষী বৈচিত্র্য"
                 else "50% tighter picks · 100% natural human · 150% richer human imperfection",
             onValueChange = onSetHumanRealismIntensity,
             onFinished = {}
@@ -3372,11 +3383,11 @@ private fun ProBotTab(
         val signedBias = if (bias > 0) "+$bias%" else "$bias%"
         val biasHint = when {
             bias > 0 -> if (bn) "$signedBias → আরও শক্তিশালী চাল (${realism.targetBandLabel})"
-                else "$signedBias → Sharper top-choice accuracy (${realism.targetBandLabel})"
+                else "$signedBias → Sharper accuracy (${realism.targetBandLabel})"
             bias < 0 -> if (bn) "$signedBias → বেশি মানুষী বৈচিত্র্য (${realism.targetBandLabel})"
-                else "$signedBias → Softer human spread around ELO (${realism.targetBandLabel})"
+                else "$signedBias → Softer human spread (${realism.targetBandLabel})"
             else -> if (bn) "0% → ELO ${state.prefs.maiaElo1}-এর স্বাভাবিক ব্যান্ড (${realism.targetBandLabel})"
-                else "0% → Natural band for ELO ${state.prefs.maiaElo1} (${realism.targetBandLabel})"
+                else "0% → Standard band for ELO ${state.prefs.maiaElo1} (${realism.targetBandLabel})"
         }
         ProCompactSlider(
             label = if (bn) "টার্গেট অ্যাকুরেসি অফসেট ($signedBias)" else "Target Accuracy Offset ($signedBias)",
@@ -3391,33 +3402,38 @@ private fun ProBotTab(
             onFinished = {}
         )
 
-        // Engine tab shortcut strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(9.dp))
-                .background(MvColors.PrimaryCyan.copy(alpha = 0.08f))
-                .border(0.8.dp, MvColors.PrimaryCyan.copy(alpha = 0.28f), RoundedCornerShape(9.dp))
-                .clickable { onOpenEngineTab() }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            val engineSummary = if (bn) {
-                val dualLabel = if (state.prefs.dualEloConsensusEnabled) " + ${state.prefs.maiaElo2}" else ""
-                "ELO ${state.prefs.maiaElo1}$dualLabel ও Lookahead ইঞ্জিন ট্যাবে →"
-            } else {
-                val dualLabel = if (state.prefs.dualEloConsensusEnabled) " + ${state.prefs.maiaElo2}" else ""
-                "ELO ${state.prefs.maiaElo1}$dualLabel & Lookahead settings in Engine Tab →"
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+
+        ProSettingRow(
+            title = "Bullet Turbo Mode",
+            description = "Bullet bot tempo: faster pacing & no slide animation.",
+            icon = Icons.Rounded.Bolt,
+            iconTint = MvColors.WarningYellow,
+            checked = state.prefs.bulletTurboMode,
+            onToggle = onToggleBulletTurbo
+        )
+        ProCompactSlider(
+            label = if (bn) "মূল চাল-বিরতি (Base Delay)" else "Base Move Delay",
+            value = state.prefs.botMoveDelayMs,
+            minValue = 50,
+            maxValue = 5000,
+            step = 50,
+            valueSuffix = " ms",
+            infoNote = if (bn) "কম ঘড়িতে ও রিক্যাপচারে স্বয়ংক্রিয়ভাবে দ্রুত চলে।" else "Auto-scales on low clock & obvious recaptures (~250–540ms).",
+            onValueChange = onBotDelayChange,
+            onFinished = onBotDelayCommit
+        )
+
+        ProMiniLabel(if (bn) "স্ক্রিন অন রাখুন (Keep Screen On)" else "Keep Screen On")
+        ProSegmentedControl(
+            options = listOf("Off", "Bot Active", "On Page"),
+            selectedIndex = KeepScreenOnMode.entries.indexOf(state.prefs.keepScreenOnMode).coerceAtLeast(0),
+            onSelect = { idx ->
+                KeepScreenOnMode.entries.getOrNull(idx)?.let { mode ->
+                    onTogglePref { it.copy(keepScreenOnMode = mode) }
+                }
             }
-            Text(
-                text = engineSummary,
-                style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), engineSummary),
-                color = MvColors.PrimaryCyan,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(Icons.Rounded.Tune, contentDescription = null, tint = MvColors.PrimaryCyan, modifier = Modifier.size(15.dp))
-        }
+        )
 
         Row(
             modifier = Modifier
@@ -3473,54 +3489,6 @@ private fun ProBotTab(
                 }
             }
         }
-    }
-
-    // 3. Play Side, Base Delay & Screen Keep-On
-    ProSectionCard(heading = if (bn) "খেলার দিক, টাইমিং ও স্ক্রিন" else "Side, Tempo & Screen") {
-        ProMiniLabel(if (bn) "চাল চালানোর দিক" else "Bot Play Mode")
-        ProSegmentedControl(
-            options = listOf("My Side", "White", "Black", "Both"),
-            selectedIndex = BotPlayMode.entries.indexOf(state.prefs.botPlayMode).coerceAtLeast(0),
-            onSelect = { idx -> BotPlayMode.entries.getOrNull(idx)?.let(onSelectBotPlayMode) }
-        )
-        ProSettingRow(
-            title = "Bullet Turbo Mode",
-            description = "Bullet bot tempo: faster pacing & no slide animation (base delay unchanged).",
-            icon = Icons.Rounded.Bolt,
-            iconTint = MvColors.WarningYellow,
-            checked = state.prefs.bulletTurboMode,
-            onToggle = onToggleBulletTurbo
-        )
-        ProCompactSlider(
-            label = if (bn) "মূল চাল-বিরতি (Base Delay)" else "Base Move Delay",
-            value = state.prefs.botMoveDelayMs,
-            minValue = 50,
-            maxValue = 5000,
-            step = 50,
-            valueSuffix = " ms",
-            infoNote = if (bn) "কম ঘড়িতে স্বয়ংক্রিয়ভাবে কমে; Smart Timing পজিশন অনুযায়ী বিরতি ঠিক করে।" else "Scales down automatically on low clock; Smart Timing adapts to position complexity.",
-            onValueChange = onBotDelayChange,
-            onFinished = onBotDelayCommit
-        )
-
-        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
-        ProMiniLabel(if (bn) "স্ক্রিন অন রাখুন (Keep Screen On)" else "Keep Screen On")
-        ProSegmentedControl(
-            options = listOf("Off", "Bot Active", "On Page"),
-            selectedIndex = KeepScreenOnMode.entries.indexOf(state.prefs.keepScreenOnMode).coerceAtLeast(0),
-            onSelect = { idx ->
-                KeepScreenOnMode.entries.getOrNull(idx)?.let { mode ->
-                    onTogglePref { it.copy(keepScreenOnMode = mode) }
-                }
-            }
-        )
-        val screenNote = if (bn) "Bot Active: বট চললে স্ক্রিন অফ হবে না। অ্যাপ ছেড়ে গেলে বট pause থাকে।"
-            else "Bot Active keeps display awake during bot play; leaving the app pauses safely."
-        Text(
-            text = screenNote,
-            style = mvType.forText(mvType.captionRegular, screenNote),
-            color = MvColors.TextSecondary
-        )
     }
 
     // 4. Premove card
@@ -3753,13 +3721,22 @@ private fun ProBotTab(
         }
     }
 
-    // 5. Collapsed by default: Bot Timing, Touch, Book & Traps (Engine Lookahead/ELO moved cleanly to Engine Tab)
+    // 5. Collapsed by default: Fine-Tune Mechanics (optional overrides beyond Persona)
     CollapsibleProSection(
-        heading = if (bn) "বট টাইমিং, টাচ, বুক ও ট্র্যাপ" else "Bot Timing, Touch, Book & Traps",
+        heading = if (bn) "ফাইন-টিউন মেকানিক্স" else "Fine-Tune Mechanics",
         icon = Icons.Rounded.Tune,
         expanded = advancedHumanOpen,
         onExpandedChange = { advancedHumanOpen = it }
     ) {
+        ProSettingRow(
+            title = if (bn) "মানুষী অ্যাকুরেসি গভর্নর" else "Human Accuracy Governor",
+            description = if (bn) "ELO ব্যান্ড (${realism.targetBandLabel}) অনুযায়ী চাল ও হালকা ভুল ব্যালেন্স করে।"
+                else "Calibrates temperature, soft inaccuracies & 5-move spread to match ELO ${state.prefs.maiaElo1}.",
+            icon = Icons.Rounded.VerifiedUser,
+            iconTint = MvColors.SuccessGreen,
+            checked = state.prefs.humanAccuracyGovernor,
+            onToggle = onToggleHumanAccuracyGovernor
+        )
         ProMiniLabel(if (bn) "বট সিলেকশন স্টাইল" else "Bot Move Style")
         ProSegmentedControl(
             options = listOf("Balanced", "Human", "Value"),
@@ -4633,5 +4610,14 @@ private fun ProResponsivePair(
     } else {
         first()
         second()
+    }
+}
+
+internal fun Modifier.isolateOverlayTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Final)
+            event.changes.forEach { change -> change.consume() }
+        }
     }
 }

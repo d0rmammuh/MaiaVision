@@ -1,5 +1,6 @@
 package com.maiavision
 
+import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.data.BotEngineStyle
@@ -175,5 +176,102 @@ class HumanRealismCalibrationV246Test {
             if (picked == "g8f6") pickedM2++
         }
         assertTrue("Expected soft inaccuracy (Value -11%, prob 14%) to remain playable occasionally (picked $pickedM2/250)", pickedM2 > 10)
+    }
+
+    @Test
+    fun `computeSquareControlGrid distinguishes quiet contested white and black squares`() {
+        val startBoard = ChessBoard.fromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+        val startGrid = BoardInsightsAnalyzer.computeSquareControlGrid(startBoard)
+        assertEquals(64, startGrid.size)
+        assertTrue("Start board should have White-controlled squares", startGrid.any { it == 1 })
+        assertTrue("Start board should have Black-controlled squares", startGrid.any { it == -1 })
+        assertEquals("Start board should have no contested squares", 0, startGrid.count { it == 99 })
+
+        val openBoard = ChessBoard.fromFen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3")
+        val openGrid = BoardInsightsAnalyzer.computeSquareControlGrid(openBoard)
+        assertEquals(64, openGrid.size)
+        assertTrue("Opening board should detect contested center squares (99)", openGrid.any { it == 99 })
+    }
+
+    @Test
+    fun `selectMoveDetailed provides non-blank human brain reasonTag`() {
+        val board = ChessBoard.fromFen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3")
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val topMove = legal.first { it.toUci() == "f1b5" }
+        val rec = EngineMoveRecommendation(
+            source = EngineSource.MAIA_ELO_1,
+            move = topMove,
+            tagText = "#1",
+            probability = 0.62f,
+            centipawns = 32,
+            elo = 1500
+        )
+        val analysis = AnalysisResult(
+            fen = board.toFen(),
+            maia1 = rec,
+            maiaTopMoves = listOf(rec)
+        )
+        val decision = BotMoveSelector.selectMoveDetailed(
+            board = board,
+            analysis = analysis,
+            style = BotEngineStyle.MAIA_HUMAN,
+            blunderGuard = true,
+            humanVariation = true,
+            random = Random(7),
+            humanEnhance = true
+        )
+        assertTrue("Expected non-null BotMoveDecision", decision != null)
+        assertTrue("Expected non-blank reasonTag, got '${decision!!.reasonTag}'", decision.reasonTag.isNotBlank())
+    }
+
+    @Test
+    fun `botHumanTiming triggers fast forced-reflex and recapture-reflex in non-bullet play`() {
+        val board = ChessBoard.fromFen("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2")
+        val recapture = MoveGenerator.generateLegalMoves(board).first { it.toUci() == "e4d5" }
+        val topRec = EngineMoveRecommendation(
+            source = EngineSource.MAIA_ELO_1,
+            move = recapture,
+            tagText = "#1",
+            probability = 0.88f,
+            centipawns = 45,
+            elo = 1500
+        )
+        val analysis = AnalysisResult(
+            fen = board.toFen(),
+            maia1 = topRec,
+            maiaTopMoves = listOf(topRec)
+        )
+
+        val forcedDecision = BotHumanTiming.compute(
+            baseDelayMs = 900,
+            clockMs = 180_000L,
+            fastBullet = false,
+            humanVariation = true,
+            smartTiming = true,
+            board = board,
+            move = recapture,
+            analysis = analysis,
+            legalMoveCount = 1,
+            opponentLastTo = null,
+            random = Random(11)
+        )
+        assertEquals("forced-reflex", forcedDecision.label)
+        assertTrue("Expected forced-reflex under 650ms, got ${forcedDecision.delayMs}", forcedDecision.delayMs in 150L..650L)
+
+        val recaptureDecision = BotHumanTiming.compute(
+            baseDelayMs = 900,
+            clockMs = 180_000L,
+            fastBullet = false,
+            humanVariation = true,
+            smartTiming = true,
+            board = board,
+            move = recapture,
+            analysis = analysis,
+            legalMoveCount = 29,
+            opponentLastTo = recapture.to,
+            random = Random(12)
+        )
+        assertEquals("recapture-reflex", recaptureDecision.label)
+        assertTrue("Expected recapture-reflex under 750ms, got ${recaptureDecision.delayMs}", recaptureDecision.delayMs in 150L..750L)
     }
 }

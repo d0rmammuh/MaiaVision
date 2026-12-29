@@ -204,7 +204,8 @@ internal fun GameReviewModal(
             .background(pal.scrim)
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onClose() })
-            },
+            }
+            .isolateOverlayTouches(),
         contentAlignment = Alignment.Center
     ) {
         val sizeModifier = if (isTablet) {
@@ -223,11 +224,7 @@ internal fun GameReviewModal(
             color = Color.Transparent,
             border = BorderStroke(1.5.dp, outerNeonBorder),
             shadowElevation = 28.dp,
-            modifier = sizeModifier
-                .pointerInput(Unit) {
-                    // Consume all taps inside modal so backdrop never dismisses accidentally
-                    detectTapGestures { }
-                }
+            modifier = sizeModifier.isolateOverlayTouches()
         ) {
             Box(
                 modifier = Modifier

@@ -214,6 +214,7 @@ class WebChessActivity : ComponentActivity() {
     private val easyMoveAccuracies = ArrayList<Int>()
     private val complexMoveAccuracies = ArrayList<Int>()
     private var lastTimingFormulaNote: String = "Waiting for next bot move"
+    private var lastBrainReasonNote: String = ""
     private var lastTouchTransportNote: String = "Human Touch"
     private var lastOpeningBookNote: String? = null
     private var lastSelectedComplexityScore: Int = 25
@@ -385,6 +386,9 @@ class WebChessActivity : ComponentActivity() {
         rootEngineProfileOnly = studioSp.getBoolean("root_engine_profile_only", false)
         preferredMaiaSlot = MaiaModelSlot.fromKey(studioSp.getString("preferred_maia_slot", null))
         arrowPalette = loadArrowPalette()
+        val savedDisplaySlots = setOf("BULLET", "RAPID", "STUDY").filter {
+            studioSp.contains("display_profile_$it")
+        }.toSet()
         hudState = hudState.copy(
             palette = arrowPalette,
             adBlockEnabled = adBlockEnabled,
@@ -409,7 +413,8 @@ class WebChessActivity : ComponentActivity() {
             uiLanguageBn = initialUiLanguageBn,
             customBotProfiles = initialCustomProfiles,
             trapTendency = trapTendency,
-            candidatesPill = initialCandidatesPill
+            candidatesPill = initialCandidatesPill,
+            savedDisplayProfileIds = savedDisplaySlots
         )
         applySystemBarTheme(savedThemeMode)
         if (rootRefresh144) {
@@ -450,6 +455,22 @@ class WebChessActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        val inBoard = hudState.boardRightPx > hudState.boardLeftPx &&
+                            event.x >= hudState.boardLeftPx && event.x <= hudState.boardRightPx &&
+                            event.y >= hudState.boardTopPx && event.y <= hudState.boardBottomPx
+                        if (inBoard && currentPrefs.focusTouchDimming && !hudState.isPanelOpen) {
+                            arrowCanvas.setUserBoardTouchActive(true)
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        arrowCanvas.setUserBoardTouchActive(false)
+                    }
+                }
+                false
+            }
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -904,7 +925,9 @@ class WebChessActivity : ComponentActivity() {
                             }
                             markLiveAdapted(label)
                             scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
-                        }
+                        },
+                        onApplyDisplayProfile = { profileId -> applyDisplayProfile(profileId) },
+                        onSaveDisplayProfile = { profileId -> saveDisplayProfile(profileId) }
                     )
                 }
             }
@@ -1355,7 +1378,7 @@ class WebChessActivity : ComponentActivity() {
             accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
             realismIntensityPct = currentPrefs.humanRealismIntensityPct,
             governorEnabled = currentPrefs.humanAccuracyGovernor
-        )
+        ).copy(lastBrainReason = lastBrainReasonNote)
         val healthList = HumanRealismEngine.buildLiveSystemHealth(
             prefs = currentPrefs,
             diagnostics = diag,
@@ -1504,6 +1527,9 @@ class WebChessActivity : ComponentActivity() {
             .drop(1)
             .mapNotNull { Move.fromUci(it.responseUci)?.to }
 
+        val controlGrid = if (currentPrefs.showSquareControl && !isTimeScrambleMode && lastBoard != null) {
+            BoardInsightsAnalyzer.computeSquareControlGrid(lastBoard!!)
+        } else null
         arrowCanvas.isTimeScramble = isTimeScrambleMode
         arrowCanvas.uiLanguageBn = hudState.uiLanguageBn
         arrowCanvas.updateVisualState(
@@ -1531,7 +1557,8 @@ class WebChessActivity : ComponentActivity() {
             premoveBranches = premoveBranches,
             kingEscapeInfos = kingEscapeInfos,
             hasDefenseAction = bestDefUci != null,
-            trapGuidance = trapGuide
+            trapGuidance = trapGuide,
+            controlGrid = controlGrid
         )
     }
 
@@ -1827,7 +1854,16 @@ class WebChessActivity : ComponentActivity() {
                 showLiveSparkline = snapshot.showLiveSparkline,
                 squareHighlightOpacity = snapshot.squareHighlightOpacity,
                 squareGlowStyle = snapshot.squareGlowStyle,
-                dualEloConsensusEnabled = snapshot.dualEloConsensusEnabled
+                dualEloConsensusEnabled = snapshot.dualEloConsensusEnabled,
+                focusTouchDimming = snapshot.focusTouchDimming,
+                arrowCurveMode = snapshot.arrowCurveMode,
+                arrowTagMode = snapshot.arrowTagMode,
+                showDangerHeatmap = snapshot.showDangerHeatmap,
+                showSquareControl = snapshot.showSquareControl,
+                showEdgeWdlBar = snapshot.showEdgeWdlBar,
+                showMateRadar = snapshot.showMateRadar,
+                hudGlassOpacity = snapshot.hudGlassOpacity,
+                lastMoveHighlightStyle = snapshot.lastMoveHighlightStyle
             )
         }
     }
@@ -2780,7 +2816,8 @@ class WebChessActivity : ComponentActivity() {
                 analysisForLabel = res,
                 recordTop1Sample = false,
                 matchedTop1Policy = false,
-                timingFormulaNote = formulaNote
+                timingFormulaNote = formulaNote,
+                brainReason = "Book · ${timing.label} (${remainingDelayMs}ms)"
             )
             return
         }
@@ -2861,6 +2898,8 @@ class WebChessActivity : ComponentActivity() {
             (timing.delayMs - elapsedOnTurnMs).coerceIn(floorMs, maxOf(timing.delayMs, floorMs))
         } else timing.delayMs
         val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
+        val exitPrefix = if (exitBookEarly) "Book exit · " else ""
+        val reasonText = "${exitPrefix}${decision.reasonTag} · ${timing.label} (${remainingDelayMs}ms)"
         startBotMoveJob(
             board = board,
             positionKey = positionKey,
@@ -2871,7 +2910,8 @@ class WebChessActivity : ComponentActivity() {
             analysisForLabel = res,
             recordTop1Sample = true,
             matchedTop1Policy = decision.matchedTop1Policy,
-            timingFormulaNote = formulaNote
+            timingFormulaNote = formulaNote,
+            brainReason = reasonText
         )
     }
 
@@ -2885,7 +2925,8 @@ class WebChessActivity : ComponentActivity() {
         analysisForLabel: AnalysisResult,
         recordTop1Sample: Boolean = false,
         matchedTop1Policy: Boolean = false,
-        timingFormulaNote: String = ""
+        timingFormulaNote: String = "",
+        brainReason: String = ""
     ) {
         val generation = botSession.generation()
         if (!botSession.beginDelay(generation, move.toUci())) return
@@ -2937,6 +2978,12 @@ class WebChessActivity : ComponentActivity() {
                             if (matchedTop1Policy) botTop1MatchesCount++
                         }
                         if (timingFormulaNote.isNotBlank()) lastTimingFormulaNote = timingFormulaNote
+                        if (brainReason.isNotBlank()) {
+                            lastBrainReasonNote = "$san · $brainReason"
+                            hudState = hudState.copy(
+                                realismSnapshot = hudState.realismSnapshot.copy(lastBrainReason = lastBrainReasonNote)
+                            )
+                        }
                     }
                 }
                 botSession.beginConfirm(generation)
@@ -3831,7 +3878,16 @@ class WebChessActivity : ComponentActivity() {
             alertIntensity = d.alertIntensity,
             showLiveSparkline = d.showLiveSparkline,
             squareHighlightOpacity = d.squareHighlightOpacity,
-            squareGlowStyle = d.squareGlowStyle
+            squareGlowStyle = d.squareGlowStyle,
+            focusTouchDimming = d.focusTouchDimming,
+            arrowCurveMode = d.arrowCurveMode,
+            arrowTagMode = d.arrowTagMode,
+            showDangerHeatmap = d.showDangerHeatmap,
+            showSquareControl = d.showSquareControl,
+            showEdgeWdlBar = d.showEdgeWdlBar,
+            showMateRadar = d.showMateRadar,
+            hudGlassOpacity = d.hudGlassOpacity,
+            lastMoveHighlightStyle = d.lastMoveHighlightStyle
         )
         currentPrefs = reset
         val defaultPalette = ArrowColorPalette()
@@ -3853,36 +3909,150 @@ class WebChessActivity : ComponentActivity() {
         hudState = hudState.copy(
             prefs = reset,
             palette = defaultPalette,
-            candidatesPill = true
+            candidatesPill = true,
+            activeDisplayProfileId = ""
         )
-        pushCanvasState()
-        lifecycleScope.launch {
-            prefsRepo.setArrowOpacity(reset.arrowOpacity)
-            prefsRepo.setArrowVisibility(
-                arrowThicknessScale = reset.arrowThicknessScale,
-                arrowVisualStyle = reset.arrowVisualStyle,
-                arrowAnimationEnabled = reset.arrowAnimationEnabled,
-                boardBadgeScale = reset.boardBadgeScale,
-                autoCompactLowClock = reset.autoCompactLowClock,
-                gestureLayerEnabled = reset.gestureLayerEnabled,
-                showMaia1 = reset.showMaia1,
-                showMaia2 = reset.showMaia2,
-                showEvalTags = reset.showEvalTags,
-                showEvalBar = reset.showEvalBar,
-                showThreatArrow = reset.showThreatArrow,
-                showHangingPieces = reset.showHangingPieces,
-                stealthDotMode = reset.stealthDotMode,
-                blunderVibrationEnabled = reset.blunderVibrationEnabled,
-                batterySaverAnimations = reset.batterySaverAnimations,
-                showMoveTrailRipple = reset.showMoveTrailRipple,
-                showKingEscapeNet = reset.showKingEscapeNet,
-                alertIntensity = reset.alertIntensity,
-                showLiveSparkline = reset.showLiveSparkline,
-                squareHighlightOpacity = reset.squareHighlightOpacity,
-                squareGlowStyle = reset.squareGlowStyle
-            )
-        }
+        persistVisibilityAndRedraw()
         Toast.makeText(this, botUiText("Display defaults restored", "ডিসপ্লে সেটিংস ডিফল্টে ফিরেছে"), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun saveDisplayProfile(profileId: String) {
+        val clean = profileId.uppercase()
+        val p = currentPrefs
+        val json = org.json.JSONObject().apply {
+            put("arrowOpacity", p.arrowOpacity.toDouble())
+            put("arrowThicknessScale", p.arrowThicknessScale.toDouble())
+            put("arrowVisualStyle", p.arrowVisualStyle)
+            put("arrowCurveMode", p.arrowCurveMode)
+            put("arrowTagMode", p.arrowTagMode)
+            put("stealthDotMode", p.stealthDotMode)
+            put("showMaia1", p.showMaia1)
+            put("showMaia2", p.showMaia2)
+            put("showThreatArrow", p.showThreatArrow)
+            put("showHangingPieces", p.showHangingPieces)
+            put("showDangerHeatmap", p.showDangerHeatmap)
+            put("showSquareControl", p.showSquareControl)
+            put("showEdgeWdlBar", p.showEdgeWdlBar)
+            put("showMateRadar", p.showMateRadar)
+            put("focusTouchDimming", p.focusTouchDimming)
+            put("hudGlassOpacity", p.hudGlassOpacity.toDouble())
+            put("lastMoveHighlightStyle", p.lastMoveHighlightStyle)
+            put("squareGlowStyle", p.squareGlowStyle)
+            put("showMultiPv", hudState.showMultiPv)
+        }.toString()
+        val sp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
+        sp.edit().putString("display_profile_$clean", json).apply()
+        val savedSet = hudState.savedDisplayProfileIds + clean
+        hudState = hudState.copy(savedDisplayProfileIds = savedSet, activeDisplayProfileId = clean)
+        Toast.makeText(this, botUiText("Saved $clean display profile", "$clean ডিসপ্লে প্রোফাইল সেভ হয়েছে"), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyDisplayProfile(profileId: String) {
+        val clean = profileId.uppercase()
+        val sp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
+        val raw = sp.getString("display_profile_$clean", null)
+        val nextPrefs: OverlayPreferences
+        val nextMultiPv: Boolean
+        if (!raw.isNullOrBlank()) {
+            val j = runCatching { org.json.JSONObject(raw) }.getOrNull()
+            if (j != null) {
+                nextPrefs = currentPrefs.copy(
+                    arrowOpacity = j.optDouble("arrowOpacity", currentPrefs.arrowOpacity.toDouble()).toFloat().coerceIn(0.45f, 1.0f),
+                    arrowThicknessScale = j.optDouble("arrowThicknessScale", currentPrefs.arrowThicknessScale.toDouble()).toFloat().coerceIn(0.6f, 1.5f),
+                    arrowVisualStyle = j.optString("arrowVisualStyle", currentPrefs.arrowVisualStyle),
+                    arrowCurveMode = j.optString("arrowCurveMode", currentPrefs.arrowCurveMode),
+                    arrowTagMode = j.optString("arrowTagMode", currentPrefs.arrowTagMode),
+                    stealthDotMode = j.optBoolean("stealthDotMode", currentPrefs.stealthDotMode),
+                    showMaia1 = j.optBoolean("showMaia1", currentPrefs.showMaia1),
+                    showMaia2 = j.optBoolean("showMaia2", currentPrefs.showMaia2),
+                    showThreatArrow = j.optBoolean("showThreatArrow", currentPrefs.showThreatArrow),
+                    showHangingPieces = j.optBoolean("showHangingPieces", currentPrefs.showHangingPieces),
+                    showDangerHeatmap = j.optBoolean("showDangerHeatmap", currentPrefs.showDangerHeatmap),
+                    showSquareControl = j.optBoolean("showSquareControl", currentPrefs.showSquareControl),
+                    showEdgeWdlBar = j.optBoolean("showEdgeWdlBar", currentPrefs.showEdgeWdlBar),
+                    showMateRadar = j.optBoolean("showMateRadar", currentPrefs.showMateRadar),
+                    focusTouchDimming = j.optBoolean("focusTouchDimming", currentPrefs.focusTouchDimming),
+                    hudGlassOpacity = j.optDouble("hudGlassOpacity", currentPrefs.hudGlassOpacity.toDouble()).toFloat().coerceIn(0.60f, 1.0f),
+                    lastMoveHighlightStyle = j.optString("lastMoveHighlightStyle", currentPrefs.lastMoveHighlightStyle),
+                    squareGlowStyle = j.optString("squareGlowStyle", currentPrefs.squareGlowStyle)
+                )
+                nextMultiPv = j.optBoolean("showMultiPv", hudState.showMultiPv)
+            } else {
+                nextPrefs = currentPrefs
+                nextMultiPv = hudState.showMultiPv
+            }
+        } else {
+            when (clean) {
+                "BULLET" -> {
+                    nextPrefs = currentPrefs.copy(
+                        arrowVisualStyle = "CLEAN",
+                        arrowCurveMode = "STRAIGHT",
+                        arrowTagMode = "RANK",
+                        stealthDotMode = false,
+                        showMaia1 = true,
+                        showMaia2 = true,
+                        showSquareControl = false,
+                        showDangerHeatmap = false,
+                        showEdgeWdlBar = true,
+                        focusTouchDimming = true,
+                        lastMoveHighlightStyle = "CORNERS",
+                        hudGlassOpacity = 0.88f
+                    )
+                    nextMultiPv = false
+                }
+                "STUDY" -> {
+                    nextPrefs = currentPrefs.copy(
+                        arrowVisualStyle = "NEON",
+                        arrowCurveMode = "CURVED",
+                        arrowTagMode = "FULL",
+                        stealthDotMode = false,
+                        showMaia1 = true,
+                        showMaia2 = true,
+                        showThreatArrow = true,
+                        showHangingPieces = true,
+                        showDangerHeatmap = true,
+                        showSquareControl = true,
+                        showEdgeWdlBar = true,
+                        showMateRadar = true,
+                        focusTouchDimming = true,
+                        lastMoveHighlightStyle = "NEON",
+                        hudGlassOpacity = 0.96f
+                    )
+                    nextMultiPv = true
+                }
+                else -> { // RAPID default
+                    nextPrefs = currentPrefs.copy(
+                        arrowVisualStyle = "NEON",
+                        arrowCurveMode = "CURVED",
+                        arrowTagMode = "FULL",
+                        stealthDotMode = false,
+                        showMaia1 = true,
+                        showMaia2 = true,
+                        showThreatArrow = true,
+                        showHangingPieces = true,
+                        showDangerHeatmap = true,
+                        showSquareControl = false,
+                        showEdgeWdlBar = true,
+                        showMateRadar = true,
+                        focusTouchDimming = true,
+                        lastMoveHighlightStyle = "SUBTLE",
+                        hudGlassOpacity = 0.94f
+                    )
+                    nextMultiPv = true
+                }
+            }
+        }
+        currentPrefs = nextPrefs
+        if (hudState.showMultiPv != nextMultiPv) {
+            sp.edit().putBoolean("show_multipv", nextMultiPv).apply()
+        }
+        hudState = hudState.copy(
+            prefs = nextPrefs,
+            showMultiPv = nextMultiPv,
+            activeDisplayProfileId = clean
+        )
+        persistVisibilityAndRedraw()
+        Toast.makeText(this, botUiText("$clean display active", "$clean ডিসপ্লে চালু"), Toast.LENGTH_SHORT).show()
     }
 
     private fun handleExternalNavigation(targetUrl: String) {
