@@ -363,48 +363,61 @@ internal fun ProSettingsDrawer(
         else -> RoundedCornerShape(16.dp)
     }
 
-    BoxWithConstraints {
-        val isWideTabletSheet = false
-        val sidePanelWidth = if (maxWidth >= 760.dp) 336.dp else 312.dp
-        val drawerBaseMod = when {
-            isCompactSheet -> Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.76f)
-            else -> Modifier
-                .width(sidePanelWidth)
-                .fillMaxHeight()
-        }
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val isWideTabletSheet = false
+    val sidePanelWidth = if (config.screenWidthDp >= 760) 336.dp else 312.dp
+    val drawerBaseMod = when {
+        isCompactSheet -> Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.76f)
+        else -> Modifier
+            .width(sidePanelWidth)
+            .fillMaxHeight()
+    }
 
-        val hudAlpha = state.prefs.hudGlassOpacity.coerceIn(0.60f, 1.0f)
-        Box(
-            modifier = drawerBaseMod
-                .onGloballyPositioned { coords ->
-                    val b = coords.boundsInRoot()
-                    onDrawerBoundsChanged(RectF(b.left, b.top, b.right, b.bottom))
-                }
-                .clip(drawerShape)
-                .background(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(
-                            pal.glassBackdropTop.copy(alpha = hudAlpha),
-                            pal.glassBackdropBottom.copy(alpha = hudAlpha)
-                        )
+    val hudAlpha = state.prefs.hudGlassOpacity.coerceIn(0.60f, 1.0f)
+    Box(
+        modifier = drawerBaseMod
+            .onGloballyPositioned { coords ->
+                val b = coords.boundsInRoot()
+                onDrawerBoundsChanged(RectF(b.left, b.top, b.right, b.bottom))
+            }
+            .clip(drawerShape)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(
+                        pal.glassBackdropTop.copy(alpha = hudAlpha),
+                        pal.glassBackdropBottom.copy(alpha = hudAlpha)
                     )
                 )
-                .border(
-                    1.1.dp,
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(pal.primary.copy(alpha = 0.42f), pal.subtleBorder.copy(alpha = 0.72f))
-                    ),
-                    drawerShape
-                )
-                .isolateOverlayTouches()
+            )
+            .border(
+                1.1.dp,
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(pal.primary.copy(alpha = 0.42f), pal.subtleBorder.copy(alpha = 0.72f))
+                ),
+                drawerShape
+            )
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Main)
+                        if (ev.type == androidx.compose.ui.input.pointer.PointerEventType.Press ||
+                            ev.type == androidx.compose.ui.input.pointer.PointerEventType.Release
+                        ) {
+                            ev.changes.forEach { change ->
+                                if (!change.isConsumed) change.consume()
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
         ) {
-            Column(
-                modifier = (if (isCompactSheet) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().fillMaxHeight())
-                    .navigationBarsPadding()
-                    .imePadding()
-            ) {
                 run {
                     val bn = LocalAppBn.current
                     Row(
@@ -589,49 +602,34 @@ internal fun ProSettingsDrawer(
                 HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
 
                 // ── SCROLLABLE BODY ──
-                Box(
+                val playScroll = rememberScrollState()
+                val engineScroll = rememberScrollState()
+                val botScroll = rememberScrollState()
+                val displayScroll = rememberScrollState()
+                val modelScroll = rememberScrollState()
+                val rootScroll = rememberScrollState()
+                val activeScrollState = when (activeSubScreen) {
+                    ProSubScreen.MODEL_MANAGER -> modelScroll
+                    ProSubScreen.ROOT_TURBO -> rootScroll
+                    ProSubScreen.MAIN -> when (selectedTab) {
+                        0 -> playScroll
+                        1 -> engineScroll
+                        2 -> botScroll
+                        else -> displayScroll
+                    }
+                }
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = !isCompactSheet)
+                        .verticalScroll(activeScrollState)
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .padding(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    AnimatedContent(
-                        targetState = activeSubScreen,
-                        modifier = if (isCompactSheet) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
-                        transitionSpec = {
-                            if (targetState != ProSubScreen.MAIN) {
-                                (slideInHorizontally(tween(180)) { it / 3 } + fadeIn(tween(160)))
-                                    .togetherWith(slideOutHorizontally(tween(150)) { -it / 4 } + fadeOut(tween(120)))
-                            } else {
-                                (slideInHorizontally(tween(180)) { -it / 3 } + fadeIn(tween(160)))
-                                    .togetherWith(slideOutHorizontally(tween(150)) { it / 4 } + fadeOut(tween(120)))
-                            }
-                        },
-                        label = "proScreenNav"
-                    ) { sub ->
-                        val bodyScrollState = rememberScrollState()
-                        LaunchedEffect(sub, selectedTab) {
-                            bodyScrollState.scrollTo(0)
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(bodyScrollState)
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                                .padding(bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                        when (sub) {
-                            ProSubScreen.MAIN -> {
-                                AnimatedContent(
-                                    targetState = selectedTab,
-                                    transitionSpec = { fadeIn(tween(160)).togetherWith(fadeOut(tween(120))) },
-                                    label = "proTabFade"
-                                ) { tab ->
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        when (tab) {
+                    when (activeSubScreen) {
+                        ProSubScreen.MAIN -> {
+                            when (selectedTab) {
                                             0 -> ProPlayTab(
                                                 state = state,
                                                 clockFlow = clockFlow,
@@ -731,8 +729,6 @@ internal fun ProSettingsDrawer(
                                             )
                                         }
                                     }
-                                }
-                            }
 
                             ProSubScreen.MODEL_MANAGER -> {
                                 ProModelManagerScreen(
@@ -787,11 +783,8 @@ internal fun ProSettingsDrawer(
                             )
                         }
                     }
-                }
-                }
             }
         }
-    }
 
     // Universal Arrow & Premove Color Picker Dialog
     activeColorPicker?.let { target ->
@@ -871,49 +864,43 @@ private fun ProPlayTab(
             onSelect = { subTab = it }
         )
 
-        AnimatedContent(
-            targetState = clampedSubTab,
-            transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
-            label = "playSubTabContent"
-        ) { currentSubTab ->
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                when (currentSubTab) {
-                    0 -> PlayLiveMatchSection(
-                        state = state,
-                        clockState = clockState,
-                        bn = bn,
-                        pal = pal,
-                        onOpenReview = onOpenReview,
-                        onCopyPgn = onCopyPgn,
-                        onCopyFen = onCopyFen,
-                        onToggleFlip = onToggleFlip,
-                        onForceSync = onForceSync,
-                        onToggleZenMode = onToggleZenMode,
-                        onToggleAdBlock = onToggleAdBlock,
-                        onToggleBookIndicatorBar = onToggleBookIndicatorBar,
-                        onToggleMyTurn = onToggleMyTurn,
-                        onToggleTurnOverride = onToggleTurnOverride,
-                        onShowBestDefense = onShowBestDefense,
-                        onApplyRealismPreset = onApplyRealismPreset,
-                        onOpenEngineTab = onOpenEngineTab,
-                        onOpenHumanStudio = onOpenHumanStudio
-                    )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (clampedSubTab) {
+                0 -> PlayLiveMatchSection(
+                    state = state,
+                    clockState = clockState,
+                    bn = bn,
+                    pal = pal,
+                    onOpenReview = onOpenReview,
+                    onCopyPgn = onCopyPgn,
+                    onCopyFen = onCopyFen,
+                    onToggleFlip = onToggleFlip,
+                    onForceSync = onForceSync,
+                    onToggleZenMode = onToggleZenMode,
+                    onToggleAdBlock = onToggleAdBlock,
+                    onToggleBookIndicatorBar = onToggleBookIndicatorBar,
+                    onToggleMyTurn = onToggleMyTurn,
+                    onToggleTurnOverride = onToggleTurnOverride,
+                    onShowBestDefense = onShowBestDefense,
+                    onApplyRealismPreset = onApplyRealismPreset,
+                    onOpenEngineTab = onOpenEngineTab,
+                    onOpenHumanStudio = onOpenHumanStudio
+                )
 
-                    else -> PlaySetupSection(
-                        state = state,
-                        bn = bn,
-                        pal = pal,
-                        onLoadSite = onLoadSite,
-                        onSelectSpeed = onSelectSpeed,
-                        onToggleMyTurn = onToggleMyTurn,
-                        onToggleTurnOverride = onToggleTurnOverride,
-                        onRunSystemSelfCheck = onRunSystemSelfCheck,
-                        onToggleSystemHealthModule = onToggleSystemHealthModule
-                    )
-                }
+                else -> PlaySetupSection(
+                    state = state,
+                    bn = bn,
+                    pal = pal,
+                    onLoadSite = onLoadSite,
+                    onSelectSpeed = onSelectSpeed,
+                    onToggleMyTurn = onToggleMyTurn,
+                    onToggleTurnOverride = onToggleTurnOverride,
+                    onRunSystemSelfCheck = onRunSystemSelfCheck,
+                    onToggleSystemHealthModule = onToggleSystemHealthModule
+                )
             }
         }
     }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -299,12 +300,14 @@ internal fun WebStudioHudOverlay(
         LaunchedEffect(Unit) {
             onDockedPanelWidthPxChange(0)
         }
-        LaunchedEffect(state.isMasterHudHidden) {
+        LaunchedEffect(state.isMasterHudHidden, state.isPanelOpen) {
             if (state.isMasterHudHidden) {
                 onReportOverlayBounds("dock", null)
                 onReportOverlayBounds("book", null)
                 onReportOverlayBounds("eval", null)
                 onReportOverlayBounds("drawer", null)
+            } else if (state.isPanelOpen) {
+                onReportOverlayBounds("dock", null)
             }
         }
         DisposableEffect(Unit) {
@@ -383,10 +386,9 @@ internal fun WebStudioHudOverlay(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(mvPalette.scrim.copy(alpha = if (isTabletWidth) 0.24f else 0.44f))
-                        .clickable(
-                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                            indication = null
-                        ) { onTogglePanel() }
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { onTogglePanel() })
+                        }
                         .isolateOverlayTouches()
                 )
             }
@@ -405,7 +407,7 @@ internal fun WebStudioHudOverlay(
                 } else {
                     animPanelScale.coerceIn(0.50f, 1.25f)
                 }
-                if (!state.isMasterHudHidden) {
+                if (!state.isMasterHudHidden && !state.isPanelOpen) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
