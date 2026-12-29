@@ -193,7 +193,7 @@ internal class WebBoardArrowView(context: Context) : View(context) {
     }
     private val kingBadgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = MvCanvasFonts.uiBold(context)
         textAlign = Paint.Align.CENTER
     }
     private val hudCardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -207,7 +207,7 @@ internal class WebBoardArrowView(context: Context) : View(context) {
     private val hudBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = MvCanvasFonts.uiMedium(context)
     }
     private val passedPawnFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val passedPawnBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -301,7 +301,7 @@ internal class WebBoardArrowView(context: Context) : View(context) {
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        typeface = MvCanvasFonts.uiMedium(context)
     }
     private val moveBadgeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val moveBadgeRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -312,7 +312,7 @@ internal class WebBoardArrowView(context: Context) : View(context) {
     private val moveBadgeSymbolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = MvCanvasFonts.uiBold(context)
     }
     private val hangingBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -368,7 +368,7 @@ internal class WebBoardArrowView(context: Context) : View(context) {
     private val alertTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textAlign = Paint.Align.CENTER
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        typeface = MvCanvasFonts.uiBold(context)
     }
     private val alertShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL

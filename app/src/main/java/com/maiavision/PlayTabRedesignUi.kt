@@ -185,6 +185,7 @@ private fun PlaySubTabBar(
     onSelect: (Int) -> Unit
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     val items = listOf(
         Triple("Live Match", Icons.Rounded.PlayArrow, 0),
         Triple("Human AI", Icons.Rounded.Psychology, 1),
@@ -233,12 +234,14 @@ private fun PlaySubTabBar(
             ) {
                 Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
+                val tabTxt = AppStrings.t(bn, label)
                 Text(
-                    text = AppStrings.t(bn, label),
+                    text = tabTxt,
+                    style = mvType.forText(
+                        mvType.navigation.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
+                        tabTxt
+                    ),
                     color = if (isSelected) pal.textPrimary else pal.textSecondary,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 11.5.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -269,6 +272,7 @@ private fun PlayLiveMatchSection(
     onToggleTurnOverride: () -> Unit,
     onShowBestDefense: () -> Unit
 ) {
+    val mvType = LocalMvTypography.current
     val bookHud = state.bookHud
     val ownMs = clockState.ownMs.takeIf { it > 0L } ?: state.ownClockMs
     val oppMs = clockState.oppMs.takeIf { it > 0L } ?: state.oppClockMs
@@ -314,9 +318,8 @@ private fun PlayLiveMatchSection(
                 Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(pal.success))
                 Text(
                     text = state.site,
-                    color = pal.textSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
+                    style = mvType.secondary,
+                    color = pal.textSecondary
                 )
                 if (bookHud.ecoCode.isNotBlank()) {
                     Box(
@@ -327,10 +330,8 @@ private fun PlayLiveMatchSection(
                     ) {
                         Text(
                             text = bookHud.ecoCode,
-                            color = pal.primary,
-                            fontFamily = OutfitFontFamily,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
+                            style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
+                            color = pal.primary
                         )
                     }
                 }
@@ -341,20 +342,19 @@ private fun PlayLiveMatchSection(
         // Opening Title + Clean 1-line Book Move Summary
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val openingTitle = bookHud.openingName.ifBlank { state.openingName }.ifBlank { "Starting Position" }
+            val openingText = AppStrings.t(bn, openingTitle)
             Text(
-                text = AppStrings.t(bn, openingTitle),
+                text = openingText,
+                style = mvType.forText(mvType.cardTitle, openingText),
                 color = pal.textPrimary,
-                fontFamily = OutfitFontFamily,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (bookHud.variationName.isNotBlank()) {
                 Text(
                     text = bookHud.variationName,
+                    style = mvType.forText(mvType.captionRegular, bookHud.variationName),
                     color = pal.textSecondary,
-                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -393,11 +393,11 @@ private fun PlayLiveMatchSection(
 
         if (bookHud.phaseStatus == BookPhaseStatus.OUT_OF_BOOK && bookHud.outOfBookMoveNumber != null) {
             val sideTxt = if (bookHud.outOfBookByWhite == true) (if (bn) "সাদা" else "White") else (if (bn) "কালো" else "Black")
+            val outText = if (bn) "মুভ ${bookHud.outOfBookMoveNumber} ($sideTxt)-এ বুকের বাইরে" else "Left Book at Move ${bookHud.outOfBookMoveNumber} ($sideTxt)"
             Text(
-                text = if (bn) "মুভ ${bookHud.outOfBookMoveNumber} ($sideTxt)-এ বুকের বাইরে" else "Left Book at Move ${bookHud.outOfBookMoveNumber} ($sideTxt)",
-                color = pal.warning,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold
+                text = outText,
+                style = mvType.forText(mvType.caption, outText),
+                color = pal.warning
             )
         }
 
@@ -409,18 +409,16 @@ private fun PlayLiveMatchSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                val yourClockLbl = AppStrings.t(bn, "Your Clock")
                 Text(
-                    text = AppStrings.t(bn, "Your Clock"),
-                    color = pal.textMuted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
+                    text = yourClockLbl,
+                    style = mvType.forText(mvType.captionRegular, yourClockLbl),
+                    color = pal.textMuted
                 )
                 Text(
                     text = formatBotClockMs(ownMs),
+                    style = mvType.numericTitle,
                     color = ownClockColor,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
             }
@@ -439,17 +437,15 @@ private fun PlayLiveMatchSection(
             ) {
                 Text(
                     text = state.evalScore,
+                    style = mvType.numericTitle,
                     color = evalColor,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
+                val winSub = "${state.whiteWinPct}% ${if (bn) "সাদা" else "W"}"
                 Text(
-                    text = "${state.whiteWinPct}% ${if (bn) "সাদা" else "W"}",
+                    text = winSub,
+                    style = mvType.forText(mvType.caption, winSub),
                     color = pal.textSecondary,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
             }
@@ -464,18 +460,15 @@ private fun PlayLiveMatchSection(
                 }
                 Text(
                     text = oppLabel,
+                    style = mvType.forText(mvType.captionRegular, oppLabel),
                     color = pal.textMuted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = formatBotClockMs(oppMs),
+                    style = mvType.numericTitle,
                     color = oppClockColor,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
             }
@@ -502,9 +495,12 @@ private fun PlayLiveMatchSection(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("${if (bn) "সাদা" else "W"} ${wdl.whitePct}%", color = pal.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                Text("${if (bn) "ড্র" else "D"} ${wdl.drawPct}%", color = pal.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                Text("${if (bn) "কালো" else "B"} ${wdl.blackPct}%", color = pal.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                val wText = "${if (bn) "সাদা" else "W"} ${wdl.whitePct}%"
+                val dText = "${if (bn) "ড্র" else "D"} ${wdl.drawPct}%"
+                val bText = "${if (bn) "কালো" else "B"} ${wdl.blackPct}%"
+                Text(wText, style = mvType.forText(mvType.caption, wText), color = pal.textSecondary)
+                Text(dText, style = mvType.forText(mvType.captionRegular, dText), color = pal.textMuted)
+                Text(bText, style = mvType.forText(mvType.caption, bText), color = pal.textSecondary)
             }
         }
 
@@ -531,10 +527,8 @@ private fun PlayLiveMatchSection(
                     val matColor = if (matDiff > 0) pal.success else pal.warning
                     Text(
                         text = if (matDiff > 0) "+$matDiff" else "$matDiff",
-                        color = matColor,
-                        fontFamily = OutfitFontFamily,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
+                        style = mvType.numericSecondary.copy(fontWeight = FontWeight.SemiBold),
+                        color = matColor
                     )
                 }
                 val whiteCapStr = insights.material.whiteCaptured.take(5).joinToString("") { BoardInsightsAnalyzer.pieceGlyph(it, false) }
@@ -543,8 +537,8 @@ private fun PlayLiveMatchSection(
                 if (capCombined.isNotBlank()) {
                     Text(
                         text = capCombined,
+                        style = mvType.secondaryRegular,
                         color = pal.textSecondary,
-                        fontSize = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -559,14 +553,14 @@ private fun PlayLiveMatchSection(
                         insights.whiteKingSafety == KingSafetyLevel.DANGER || insights.blackKingSafety == KingSafetyLevel.DANGER -> if (bn) "রাজা বিপদে" else "King Risk"
                         else -> if (bn) "রাজা উন্মুক্ত" else "Exposed"
                     }
-                    Text(kText, color = pal.danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(kText, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), kText), color = pal.danger)
                 }
                 if (passedCount > 0) {
+                    val ppTxt = "${if (bn) "পাস" else "PP"} $passedCount"
                     Text(
-                        text = "${if (bn) "পাস" else "PP"} $passedCount",
-                        color = pal.primary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        text = ppTxt,
+                        style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), ppTxt),
+                        color = pal.primary
                     )
                 }
             }
@@ -575,9 +569,8 @@ private fun PlayLiveMatchSection(
         if (!state.openingBookStrip.isNullOrBlank()) {
             Text(
                 text = state.openingBookStrip,
+                style = mvType.forText(mvType.captionRegular, state.openingBookStrip),
                 color = pal.textMuted,
-                fontSize = 10.5.sp,
-                lineHeight = 14.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -599,10 +592,8 @@ private fun PlayLiveMatchSection(
             Icon(Icons.Rounded.Warning, contentDescription = null, tint = pal.danger, modifier = Modifier.size(18.dp))
             Text(
                 text = state.activeThreatSummary,
+                style = mvType.forText(mvType.secondary, state.activeThreatSummary),
                 color = pal.textPrimary,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 15.sp,
                 modifier = Modifier.weight(1f)
             )
             if (state.bestDefenseMoveUci != null) {
@@ -614,12 +605,11 @@ private fun PlayLiveMatchSection(
                         .clickable { onShowBestDefense() }
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
+                    val defTxt = if (bn) "ডিফেন্স" else "Defense"
                     Text(
-                        text = if (bn) "ডিফেন্স" else "Defense",
-                        color = pal.primary,
-                        fontFamily = OutfitFontFamily,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
+                        text = defTxt,
+                        style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), defTxt),
+                        color = pal.primary
                     )
                 }
             }
@@ -633,12 +623,11 @@ private fun PlayLiveMatchSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            val quickTitle = AppStrings.t(bn, "Quick Actions")
             Text(
-                text = AppStrings.t(bn, "Quick Actions"),
-                color = pal.textPrimary,
-                fontFamily = OutfitFontFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
+                text = quickTitle,
+                style = mvType.forText(mvType.sectionHeading, quickTitle),
+                color = pal.textPrimary
             )
             val turnStatus = state.manualTurnOverride?.let { side ->
                 if (bn) "ফোর্স: ${if (side == ChessColor.WHITE) "সাদা" else "কালো"}"
@@ -757,6 +746,7 @@ private fun PlayHumanAiSection(
     onSetHumanRealismIntensity: (Int) -> Unit,
     onApplyRealismPreset: (String) -> Unit
 ) {
+    val mvType = LocalMvTypography.current
     val realism = state.realismSnapshot
     var showGuide by remember { mutableStateOf(false) }
 
@@ -774,12 +764,11 @@ private fun PlayHumanAiSection(
                         .clip(CircleShape)
                         .background(Brush.verticalGradient(listOf(pal.primary, pal.secondary)))
                 )
+                val calTitle = if (bn) "লাইভ ক্যালিব্রেশন" else "Live Calibration"
                 Text(
-                    text = if (bn) "লাইভ ক্যালিব্রেশন" else "Live Calibration",
-                    color = pal.textPrimary,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold
+                    text = calTitle,
+                    style = mvType.forText(mvType.sectionHeading, calTitle),
+                    color = pal.textPrimary
                 )
             }
             val accBadgeColor = when {
@@ -841,23 +830,23 @@ private fun PlayHumanAiSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val splitTxt = if (bn) "সহজ পজিশন: $easyText · জটিল: $complexText" else "Easy: $easyText · Complex: $complexText"
                 Text(
-                    text = if (bn) "সহজ পজিশন: $easyText · জটিল: $complexText" else "Easy: $easyText · Complex: $complexText",
-                    color = pal.textPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = splitTxt,
+                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), splitTxt),
+                    color = pal.textPrimary
                 )
                 Text(
                     text = realism.accuracyStatus,
-                    color = pal.primary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), realism.accuracyStatus),
+                    color = pal.primary
                 )
             }
+            val metaTxt = "${realism.lastTimingFormula} · ${realism.lastTouchTransport}"
             Text(
-                text = "${realism.lastTimingFormula} · ${realism.lastTouchTransport}",
+                text = metaTxt,
+                style = mvType.forText(mvType.captionRegular, metaTxt),
                 color = pal.textMuted,
-                fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -866,12 +855,11 @@ private fun PlayHumanAiSection(
 
     // 2. Playing Persona & Target ELO Card
     MvCard(contentPadding = PaddingValues(14.dp)) {
+        val personaHeading = if (bn) "প্লেয়িং স্টাইল ও ELO" else "Playing Persona & ELO"
         Text(
-            text = if (bn) "প্লেয়িং স্টাইল ও ELO" else "Playing Persona & ELO",
-            color = pal.textPrimary,
-            fontFamily = OutfitFontFamily,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.Bold
+            text = personaHeading,
+            style = mvType.forText(mvType.sectionHeading, personaHeading),
+            color = pal.textPrimary
         )
 
         val currentIntensity = state.prefs.humanRealismIntensityPct
@@ -917,17 +905,18 @@ private fun PlayHumanAiSection(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                val eloTitle = if (bn) "টার্গেট Maia ELO" else "Target Maia ELO"
                 Text(
-                    text = if (bn) "টার্গেট Maia ELO" else "Target Maia ELO",
-                    color = pal.textPrimary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = eloTitle,
+                    style = mvType.forText(mvType.cardTitle, eloTitle),
+                    color = pal.textPrimary
                 )
+                val eloSub = if (bn) "ব্যান্ড ${realism.targetBandLabel} · বুক ${realism.bookMaxPlies}p"
+                else "Target ${realism.targetBandLabel} · Book ${realism.bookMaxPlies}p"
                 Text(
-                    text = if (bn) "ব্যান্ড ${realism.targetBandLabel} · বুক ${realism.bookMaxPlies}p"
-                    else "Target ${realism.targetBandLabel} · Book ${realism.bookMaxPlies}p",
-                    color = pal.textSecondary,
-                    fontSize = 10.5.sp
+                    text = eloSub,
+                    style = mvType.forText(mvType.captionRegular, eloSub),
+                    color = pal.textSecondary
                 )
             }
 
@@ -946,10 +935,8 @@ private fun PlayHumanAiSection(
                 ) {
                     Text(
                         text = "${state.prefs.maiaElo1}",
-                        color = pal.primary,
-                        fontFamily = OutfitFontFamily,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+                        style = mvType.numericCard,
+                        color = pal.primary
                     )
                 }
                 PlayStepChip(label = "+100", pal = pal) { onAdjustMaiaElo1(100) }
@@ -1012,11 +999,11 @@ private fun PlayHumanAiSection(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Icon(Icons.Rounded.Info, contentDescription = null, tint = pal.primary, modifier = Modifier.size(15.dp))
+                val guideHeader = if (bn) "স্লাইডার গাইড (কখন কী বাড়াবেন)" else "Quick Tuning Guide"
                 Text(
-                    text = if (bn) "স্লাইডার গাইড (কখন কী বাড়াবেন)" else "Quick Tuning Guide",
-                    color = pal.textPrimary,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = guideHeader,
+                    style = mvType.forText(mvType.secondary, guideHeader),
+                    color = pal.textPrimary
                 )
             }
             Icon(
@@ -1045,19 +1032,11 @@ private fun PlayHumanAiSection(
                         .padding(9.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        text = if (bn) "বেশি অ্যাকুরেসি" else "Higher Accuracy",
-                        color = pal.success,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (bn) "• Offset +2% থেকে +6%\n• Realism 65%–90%\n• অথবা 'শার্প' চাপুন"
-                        else "• Offset +2% to +6%\n• Realism 65%–90%\n• Or pick Sharp",
-                        color = pal.textSecondary,
-                        fontSize = 10.sp,
-                        lineHeight = 14.sp
-                    )
+                    val highTitle = if (bn) "বেশি অ্যাকুরেসি" else "Higher Accuracy"
+                    val highBody = if (bn) "• Offset +2% থেকে +6%\n• Realism 65%–90%\n• অথবা 'শার্প' চাপুন"
+                    else "• Offset +2% to +6%\n• Realism 65%–90%\n• Or pick Sharp"
+                    Text(highTitle, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), highTitle), color = pal.success)
+                    Text(highBody, style = mvType.forText(mvType.captionRegular, highBody), color = pal.textSecondary)
                 }
                 Column(
                     modifier = Modifier
@@ -1068,19 +1047,11 @@ private fun PlayHumanAiSection(
                         .padding(9.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        text = if (bn) "বেশি মানুষী ধরন" else "More Human Style",
-                        color = pal.secondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (bn) "• Offset -2% থেকে -6%\n• Realism 110%–140%\n• অথবা 'আল্ট্রা' চাপুন"
-                        else "• Offset -2% to -6%\n• Realism 110%–140%\n• Or pick Ultra",
-                        color = pal.textSecondary,
-                        fontSize = 10.sp,
-                        lineHeight = 14.sp
-                    )
+                    val humTitle = if (bn) "বেশি মানুষী ধরন" else "More Human Style"
+                    val humBody = if (bn) "• Offset -2% থেকে -6%\n• Realism 110%–140%\n• অথবা 'আল্ট্রা' চাপুন"
+                    else "• Offset -2% to -6%\n• Realism 110%–140%\n• Or pick Ultra"
+                    Text(humTitle, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), humTitle), color = pal.secondary)
+                    Text(humBody, style = mvType.forText(mvType.captionRegular, humBody), color = pal.textSecondary)
                 }
             }
         }
@@ -1101,13 +1072,14 @@ private fun PlaySetupSection(
     onRunSystemSelfCheck: () -> Unit,
     onToggleSystemHealthModule: (String) -> Unit
 ) {
+    val mvType = LocalMvTypography.current
     // 1. Platform, Speed & Turn Setup Card
     MvCard(contentPadding = PaddingValues(14.dp)) {
+        val platLbl = AppStrings.t(bn, "Platform")
         Text(
-            text = AppStrings.t(bn, "Platform"),
-            color = pal.textSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            text = platLbl,
+            style = mvType.forText(mvType.secondary, platLbl),
+            color = pal.textSecondary
         )
         val sites = listOf("Chess.com", "Lichess", "Lumichess")
         val siteIdx = sites.indexOfFirst { it.equals(state.site, ignoreCase = true) }.coerceAtLeast(0)
@@ -1123,11 +1095,11 @@ private fun PlaySetupSection(
             }
         )
 
+        val syncLbl = AppStrings.t(bn, "Site Sync Speed (Polling)")
         Text(
-            text = AppStrings.t(bn, "Site Sync Speed (Polling)"),
-            color = pal.textSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            text = syncLbl,
+            style = mvType.forText(mvType.secondary, syncLbl),
+            color = pal.textSecondary
         )
         val speeds = SpeedPreset.entries
         val speedIdx = speeds.indexOf(state.prefs.speedPreset).coerceAtLeast(0)
@@ -1137,11 +1109,11 @@ private fun PlaySetupSection(
             onSelect = { onSelectSpeed(speeds[it]) }
         )
 
+        val turnLbl = AppStrings.t(bn, "Turn Control")
         Text(
-            text = AppStrings.t(bn, "Turn Control"),
-            color = pal.textSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            text = turnLbl,
+            style = mvType.forText(mvType.secondary, turnLbl),
+            color = pal.textSecondary
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ProTogglePill(
@@ -1172,12 +1144,11 @@ private fun PlaySetupSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            val bookHeading = AppStrings.t(bn, "Book Options")
             Text(
-                text = AppStrings.t(bn, "Book Options"),
-                color = pal.textPrimary,
-                fontFamily = OutfitFontFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
+                text = bookHeading,
+                style = mvType.forText(mvType.sectionHeading, bookHeading),
+                color = pal.textPrimary
             )
             MvBadge("${state.realismSnapshot.bookMaxPlies}p", pal.primary)
         }
@@ -1212,12 +1183,11 @@ private fun PlaySetupSection(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Icon(Icons.Rounded.Shield, contentDescription = null, tint = pal.primary, modifier = Modifier.size(16.dp))
+                val sysHeading = "${AppStrings.t(bn, "Systems")} · $activeCount/$totalCount"
                 Text(
-                    text = "${AppStrings.t(bn, "Systems")} · $activeCount/$totalCount",
-                    color = pal.textPrimary,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    text = sysHeading,
+                    style = mvType.forText(mvType.sectionHeading, sysHeading),
+                    color = pal.textPrimary
                 )
             }
             Box(
@@ -1230,12 +1200,11 @@ private fun PlaySetupSection(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Rounded.Check, contentDescription = null, tint = pal.primary, modifier = Modifier.size(13.dp))
+                    val verifyTxt = AppStrings.t(bn, "Verify")
                     Text(
-                        text = AppStrings.t(bn, "Verify"),
-                        color = pal.primary,
-                        fontFamily = OutfitFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                        text = verifyTxt,
+                        style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), verifyTxt),
+                        color = pal.primary
                     )
                 }
             }
@@ -1255,10 +1224,8 @@ private fun PlaySetupSection(
             ) {
                 Text(
                     text = state.lastSelfCheckSummary,
-                    color = pal.textPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    lineHeight = 14.sp
+                    style = mvType.forText(mvType.caption, state.lastSelfCheckSummary),
+                    color = pal.textPrimary
                 )
             }
         }
@@ -1288,18 +1255,19 @@ private fun PlaySetupSection(
                                 .background(statusColor)
                         )
                         Column(modifier = Modifier.weight(1f)) {
+                            val modName = AppStrings.t(bn, item.name)
+                            val modDetail = AppStrings.t(bn, item.detail)
                             Text(
-                                text = AppStrings.t(bn, item.name),
+                                text = modName,
+                                style = mvType.forText(mvType.bodyMedium, modName),
                                 color = pal.textPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = AppStrings.t(bn, item.detail),
+                                text = modDetail,
+                                style = mvType.forText(mvType.captionRegular, modDetail),
                                 color = pal.textSecondary,
-                                fontSize = 10.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1313,10 +1281,8 @@ private fun PlaySetupSection(
                         ) {
                             Text(
                                 text = item.status,
+                                style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                                 color = statusColor,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
                         }
@@ -1338,11 +1304,13 @@ private fun PlayInlineMoveDot(
     pal: MvThemePalette,
     modifier: Modifier = Modifier
 ) {
+    val mvType = LocalMvTypography.current
     val dotColor = when (inBook) {
         true -> pal.success
         false -> pal.warning
         null -> pal.textMuted
     }
+    val moveText = "$label: ${moveSan.ifBlank { "—" }}"
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -1350,10 +1318,9 @@ private fun PlayInlineMoveDot(
     ) {
         Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
         Text(
-            text = "$label: ${moveSan.ifBlank { "—" }}",
+            text = moveText,
+            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), moveText),
             color = pal.textPrimary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1370,6 +1337,7 @@ private fun PlayQuickTile(
     modifier: Modifier = Modifier
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     val shape = RoundedCornerShape(12.dp)
     val bg = if (active) accent.copy(alpha = 0.16f) else pal.elevatedSurface.copy(alpha = 0.58f)
     val borderCol = if (active) accent.copy(alpha = 0.55f) else pal.subtleBorder.copy(alpha = 0.55f)
@@ -1389,9 +1357,11 @@ private fun PlayQuickTile(
         Spacer(Modifier.height(3.dp))
         Text(
             text = label,
+            style = mvType.forText(
+                mvType.caption.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
+                label
+            ),
             color = tint,
-            fontSize = 10.5.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1407,6 +1377,7 @@ private fun PlayMinimalStatColumn(
     pal: MvThemePalette,
     modifier: Modifier = Modifier
 ) {
+    val mvType = LocalMvTypography.current
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1414,23 +1385,20 @@ private fun PlayMinimalStatColumn(
     ) {
         Text(
             text = label,
+            style = mvType.forText(mvType.captionRegular, label),
             color = pal.textMuted,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
             maxLines = 1
         )
         Text(
             text = value,
+            style = mvType.numericTitle,
             color = valueColor,
-            fontFamily = OutfitFontFamily,
-            fontSize = 16.5.sp,
-            fontWeight = FontWeight.Bold,
             maxLines = 1
         )
         Text(
             text = sub,
+            style = mvType.forText(mvType.captionRegular, sub),
             color = pal.textSecondary,
-            fontSize = 10.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1447,6 +1415,7 @@ private fun PlayPersonaTile(
     modifier: Modifier = Modifier
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
@@ -1460,17 +1429,15 @@ private fun PlayPersonaTile(
     ) {
         Text(
             text = title,
+            style = mvType.forText(mvType.secondary.copy(fontWeight = FontWeight.SemiBold), title),
             color = if (selected) accent else pal.textPrimary,
-            fontFamily = OutfitFontFamily,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = meta,
+            style = mvType.numericCaption,
             color = pal.textSecondary,
-            fontSize = 9.5.sp,
             maxLines = 1
         )
     }
@@ -1482,6 +1449,7 @@ private fun PlayStepChip(
     pal: MvThemePalette,
     onClick: () -> Unit
 ) {
+    val mvType = LocalMvTypography.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
@@ -1493,10 +1461,8 @@ private fun PlayStepChip(
     ) {
         Text(
             text = label,
-            color = pal.textPrimary,
-            fontFamily = OutfitFontFamily,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold
+            style = mvType.numericSecondary.copy(fontWeight = FontWeight.SemiBold),
+            color = pal.textPrimary
         )
     }
 }

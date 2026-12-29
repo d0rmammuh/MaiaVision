@@ -129,10 +129,10 @@ class Wave3And4UpgradeTest {
 
     @Test
     fun `floatingPanelMode maps pinch scale thresholds consistently`() {
-        assertEquals(FloatingPanelMode.MINIMIZED, FloatingPanelMode.fromScale(0.72f))
-        assertEquals(FloatingPanelMode.MINIMIZED, FloatingPanelMode.fromScale(0.79f))
-        assertEquals(FloatingPanelMode.COMPACT, FloatingPanelMode.fromScale(0.85f))
-        assertEquals(FloatingPanelMode.COMPACT, FloatingPanelMode.fromScale(0.95f))
+        assertEquals(FloatingPanelMode.MINIMIZED, FloatingPanelMode.fromScale(0.52f))
+        assertEquals(FloatingPanelMode.MINIMIZED, FloatingPanelMode.fromScale(0.57f))
+        assertEquals(FloatingPanelMode.COMPACT, FloatingPanelMode.fromScale(0.65f))
+        assertEquals(FloatingPanelMode.COMPACT, FloatingPanelMode.fromScale(0.83f))
         assertEquals(FloatingPanelMode.EXPANDED, FloatingPanelMode.fromScale(1.00f))
         assertEquals(FloatingPanelMode.EXPANDED, FloatingPanelMode.fromScale(1.22f))
     }

@@ -248,12 +248,12 @@ internal fun MovableBookIndicatorBar(
                     )
                 }
 
+                val mvType = LocalMvTypography.current
                 if (bookHud.ecoCode.isNotBlank()) {
                     Text(
                         text = bookHud.ecoCode,
+                        style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                         color = phaseColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .background(phaseColor.copy(alpha = 0.15f))
@@ -267,20 +267,17 @@ internal fun MovableBookIndicatorBar(
                 }
                 Text(
                     text = titleText,
+                    style = mvType.forText(mvType.secondary.copy(fontWeight = FontWeight.SemiBold), titleText),
                     color = pal.textPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
                     maxLines = 2,
-                    lineHeight = 15.sp,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
 
                 Text(
                     text = phaseBadgeText,
+                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), phaseBadgeText),
                     color = phaseColor,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(phaseColor.copy(alpha = 0.14f))
@@ -326,12 +323,11 @@ internal fun MovableBookIndicatorBar(
                         }
                     }
                 }
+                val mvType = LocalMvTypography.current
                 Text(
                     text = subline,
+                    style = mvType.forText(mvType.caption, subline),
                     color = pal.textSecondary,
-                    fontSize = 10.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     modifier = Modifier.weight(1f)
                 )
@@ -372,12 +368,14 @@ private fun BookSideMiniChip(
     isOwnSide: Boolean
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     val accent = when {
         inBook && isOwnSide -> pal.primary
         inBook -> pal.secondary
         else -> pal.warning
     }
     val statusMark = if (inBook) "✓" else "×"
+    val chipText = "$sideLabel $moveSan $statusMark"
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
@@ -388,10 +386,9 @@ private fun BookSideMiniChip(
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Text(
-            text = "$sideLabel $moveSan $statusMark",
+            text = chipText,
+            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), chipText),
             color = accent,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false
         )

@@ -207,6 +207,8 @@ internal fun MvCard(
 
 @Composable
 internal fun MvBadge(text: String, color: ComposeColor, modifier: Modifier = Modifier) {
+    val mvType = LocalMvTypography.current
+    val localized = AppStrings.t(LocalAppBn.current, text)
     Box(
         modifier = modifier
             .height(22.dp)
@@ -216,7 +218,13 @@ internal fun MvBadge(text: String, color: ComposeColor, modifier: Modifier = Mod
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(AppStrings.t(LocalAppBn.current, text), color = color, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(
+            text = localized,
+            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), localized),
+            color = color,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -422,19 +430,20 @@ internal fun ProSettingsDrawer(
                                             .weight(1f)
                                             .clickable { onOpenChangelog() }
                                     ) {
+                                        val mvType = LocalMvTypography.current
+                                        val titleStr = AppStrings.t(LocalAppBn.current, "Maia Vision")
                                         Text(
-                                            text = AppStrings.t(LocalAppBn.current, "Maia Vision"),
+                                            text = titleStr,
+                                            style = mvType.forText(mvType.screenTitle, titleStr),
                                             color = MvColors.TextPrimary,
-                                            fontFamily = OutfitFontFamily,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1
                                         )
                                         val tc = if (state.detectedTimeControl.isNotEmpty()) " · ${state.detectedTimeControl}" else ""
+                                        val subStr = AppStrings.t(LocalAppBn.current, "v${BuildConfig.VERSION_NAME} · ${state.site} · ${if (state.uiLanguageBn) (if (state.turnLabel == "W") "সাদা" else "কালো") else state.turnLabel}$tc")
                                         Text(
-                                            text = AppStrings.t(LocalAppBn.current, "v${BuildConfig.VERSION_NAME} · ${state.site} · ${if (state.uiLanguageBn) (if (state.turnLabel == "W") "সাদা" else "কালো") else state.turnLabel}$tc"),
+                                            text = subStr,
+                                            style = mvType.forText(mvType.captionRegular, subStr),
                                             color = MvColors.TextSecondary,
-                                            fontSize = 11.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -450,12 +459,12 @@ internal fun ProSettingsDrawer(
                                             .padding(horizontal = 9.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        val mvType = LocalMvTypography.current
+                                        val langLabel = if (state.uiLanguageBn) "EN" else "বাংলা"
                                         Text(
-                                            text = if (state.uiLanguageBn) "EN" else "বাংলা",
+                                            text = langLabel,
+                                            style = mvType.forText(mvType.secondary.copy(fontWeight = FontWeight.SemiBold), langLabel),
                                             color = MvColors.PrimaryCyan,
-                                            fontFamily = OutfitFontFamily,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1
                                         )
                                     }
@@ -1433,6 +1442,7 @@ private fun RootMetricTile(
     modifier: Modifier = Modifier
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
@@ -1443,24 +1453,20 @@ private fun RootMetricTile(
     ) {
         Text(
             text = label,
+            style = mvType.forText(mvType.caption, label),
             color = pal.textMuted,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
         Text(
             text = value,
+            style = mvType.numericCard,
             color = pal.textPrimary,
-            fontFamily = OutfitFontFamily,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.ExtraBold,
             maxLines = 1
         )
         Text(
             text = sub,
+            style = mvType.forText(mvType.caption, sub),
             color = accent,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -2803,12 +2809,15 @@ private fun ProTabBar(
             ) {
                 Icon(icon, contentDescription = null, tint = contentCol, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
+                val mvType = LocalMvTypography.current
+                val tabLabel = AppStrings.t(uiLanguageBn, label)
                 Text(
-                    text = AppStrings.t(uiLanguageBn, label),
-                    color = if (selected) MvColors.TextPrimary else contentCol,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 11.5.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    text = tabLabel,
+                    style = mvType.forText(
+                        mvType.navigation.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                        tabLabel
+                    ),
+                    color = if (selected) MvColors.TextPrimary else contentCol
                 )
                 if (idx == 2 && botTabBadge) {
                     Spacer(Modifier.width(3.dp))
@@ -2828,6 +2837,9 @@ private fun ProSubScreenTopBar(
     onBack: () -> Unit,
     onClose: () -> Unit
 ) {
+    val mvType = LocalMvTypography.current
+    val titleTxt = AppStrings.t(LocalAppBn.current, title)
+    val subTxt = AppStrings.t(LocalAppBn.current, subtitle)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2838,8 +2850,8 @@ private fun ProSubScreenTopBar(
     ) {
         ProIconAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = MvColors.PrimaryCyan, onClick = onBack)
         Column(modifier = Modifier.weight(1f)) {
-            Text(AppStrings.t(LocalAppBn.current, title), color = MvColors.TextPrimary, fontFamily = OutfitFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(AppStrings.t(LocalAppBn.current, subtitle), color = MvColors.TextSecondary, fontSize = 11.sp)
+            Text(titleTxt, style = mvType.forText(mvType.screenTitle, titleTxt), color = MvColors.TextPrimary)
+            Text(subTxt, style = mvType.forText(mvType.captionRegular, subTxt), color = MvColors.TextSecondary)
         }
         MvBadge(AppStrings.t(LocalAppBn.current, statusText), statusColor)
         ProIconAction(Icons.Rounded.Close, "Close", onClick = onClose)
@@ -2854,6 +2866,8 @@ private fun ProSectionCard(
 ) {
     MvCard {
         if (heading != null) {
+            val mvType = LocalMvTypography.current
+            val headingTxt = AppStrings.t(LocalAppBn.current, heading)
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2870,11 +2884,9 @@ private fun ProSectionCard(
                         )
                 )
                 Text(
-                    text = AppStrings.t(LocalAppBn.current, heading),
+                    text = headingTxt,
+                    style = mvType.forText(mvType.sectionHeading, headingTxt),
                     color = MvColors.TextPrimary,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
                 headerAction?.invoke()
@@ -2932,8 +2944,10 @@ private fun ProButton(
     height: Dp = MvDimens.ControlHeight,
     onClick: () -> Unit
 ) {
+    val mvType = LocalMvTypography.current
     val shape = RoundedCornerShape(12.dp)
     val fg = if (solid) ComposeColor.White else accent
+    val btnText = AppStrings.t(LocalAppBn.current, label)
     Row(
         modifier = modifier
             .height(height)
@@ -2953,7 +2967,13 @@ private fun ProButton(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
-        Text(AppStrings.t(LocalAppBn.current, label), color = fg, fontFamily = OutfitFontFamily, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = btnText,
+            style = mvType.forText(mvType.button, btnText),
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -2965,6 +2985,9 @@ private fun ProStatusRow(
     subtitle: String,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val mvType = LocalMvTypography.current
+    val titleTxt = AppStrings.t(LocalAppBn.current, title)
+    val subTxt = AppStrings.t(LocalAppBn.current, subtitle)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -2972,8 +2995,8 @@ private fun ProStatusRow(
     ) {
         ProIconBadge(icon, tint)
         Column(modifier = Modifier.weight(1f)) {
-            Text(AppStrings.t(LocalAppBn.current, title), color = MvColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(AppStrings.t(LocalAppBn.current, subtitle), color = MvColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(titleTxt, style = mvType.forText(mvType.cardTitle, titleTxt), color = MvColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subTxt, style = mvType.forText(mvType.secondaryRegular, subTxt), color = MvColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing?.invoke()
     }
@@ -2981,6 +3004,8 @@ private fun ProStatusRow(
 
 @Composable
 private fun ProStat(label: String, value: String, valueColor: ComposeColor, modifier: Modifier = Modifier) {
+    val mvType = LocalMvTypography.current
+    val labelTxt = AppStrings.t(LocalAppBn.current, label)
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -2988,14 +3013,16 @@ private fun ProStat(label: String, value: String, valueColor: ComposeColor, modi
             .border(0.8.dp, MvColors.SubtleBorder.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
-        Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextSecondary, fontSize = 10.sp, maxLines = 1)
-        Text(value, color = valueColor, fontFamily = OutfitFontFamily, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(labelTxt, style = mvType.forText(mvType.captionRegular, labelTxt), color = MvColors.TextSecondary, maxLines = 1)
+        Text(value, style = mvType.numericCard, color = valueColor, maxLines = 1)
     }
 }
 
 @Composable
 private fun ProMiniLabel(text: String) {
-    Text(AppStrings.t(LocalAppBn.current, text), color = MvColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    val mvType = LocalMvTypography.current
+    val txt = AppStrings.t(LocalAppBn.current, text)
+    Text(txt, style = mvType.forText(mvType.secondary, txt), color = MvColors.TextSecondary)
 }
 
 /** Divider indented to line up with row titles (34dp icon + 10dp gap). */
@@ -3054,6 +3081,9 @@ private fun ProSettingRow(
     onToggle: () -> Unit
 ) {
     var showGuide by remember { mutableStateOf(false) }
+    val mvType = LocalMvTypography.current
+    val titleTxt = AppStrings.t(LocalAppBn.current, title)
+    val descTxt = if (description.isNotBlank()) AppStrings.t(LocalAppBn.current, description) else ""
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -3068,20 +3098,17 @@ private fun ProSettingRow(
             ProIconBadge(icon, iconTint)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = AppStrings.t(LocalAppBn.current, title),
+                    text = titleTxt,
+                    style = mvType.forText(mvType.cardTitle, titleTxt),
                     color = MvColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
                     maxLines = 2,
-                    lineHeight = 17.sp,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (description.isNotBlank()) {
+                if (descTxt.isNotBlank()) {
                     Text(
-                        text = AppStrings.t(LocalAppBn.current, description),
+                        text = descTxt,
+                        style = mvType.forText(mvType.secondaryRegular, descTxt),
                         color = MvColors.TextSecondary,
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -3115,11 +3142,15 @@ private fun ProSettingRow(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val gBn = LocalAppBn.current
-                    Text(AppStrings.t(gBn, guide.howItWorks), color = MvColors.TextPrimary, fontSize = 11.sp, lineHeight = 15.sp)
-                    Text("${if (gBn) "সেরা: " else "Best: "}${AppStrings.t(gBn, guide.bestSetting)}", color = MvColors.SuccessGreen, fontSize = 11.sp, lineHeight = 15.sp)
-                    Text("${if (gBn) "এড়িয়ে চলুন: " else "Avoid: "}${AppStrings.t(gBn, guide.avoidSetting)}", color = MvColors.WarningYellow, fontSize = 11.sp, lineHeight = 15.sp)
+                    val howTxt = AppStrings.t(gBn, guide.howItWorks)
+                    val bestTxt = "${if (gBn) "সেরা: " else "Best: "}${AppStrings.t(gBn, guide.bestSetting)}"
+                    val avoidTxt = "${if (gBn) "এড়িয়ে চলুন: " else "Avoid: "}${AppStrings.t(gBn, guide.avoidSetting)}"
+                    Text(howTxt, style = mvType.forText(mvType.captionRegular, howTxt), color = MvColors.TextPrimary)
+                    Text(bestTxt, style = mvType.forText(mvType.captionRegular, bestTxt), color = MvColors.SuccessGreen)
+                    Text(avoidTxt, style = mvType.forText(mvType.captionRegular, avoidTxt), color = MvColors.WarningYellow)
                     if (!guide.redNote.isNullOrBlank()) {
-                        Text("${if (gBn) "নোট: " else "Note: "}${AppStrings.t(gBn, guide.redNote)}", color = MvColors.DangerRed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        val noteTxt = "${if (gBn) "নোট: " else "Note: "}${AppStrings.t(gBn, guide.redNote)}"
+                        Text(noteTxt, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), noteTxt), color = MvColors.DangerRed)
                     }
                 }
             }
@@ -3141,6 +3172,9 @@ internal fun ProCompactSlider(
     onFinished: () -> Unit
 ) {
     var showDirectInput by remember { mutableStateOf(false) }
+    val mvType = LocalMvTypography.current
+    val labelTxt = AppStrings.t(LocalAppBn.current, label)
+    val valTxt = AppStrings.t(LocalAppBn.current, "$value$valueSuffix")
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -3149,7 +3183,7 @@ internal fun ProCompactSlider(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                Text(labelTxt, style = mvType.forText(mvType.bodyMedium, labelTxt), color = MvColors.TextPrimary)
             }
             Box(
                 modifier = Modifier
@@ -3160,11 +3194,9 @@ internal fun ProCompactSlider(
                     .padding(horizontal = 10.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = AppStrings.t(LocalAppBn.current, "$value$valueSuffix"),
-                    color = accent,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
+                    text = valTxt,
+                    style = mvType.numericSecondary.copy(fontWeight = FontWeight.SemiBold),
+                    color = accent
                 )
             }
         }
@@ -3189,7 +3221,7 @@ internal fun ProCompactSlider(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text(AppStrings.t(LocalAppBn.current, "−"), color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(AppStrings.t(LocalAppBn.current, "−"), style = mvType.cardTitle, color = MvColors.TextPrimary)
             }
 
             Slider(
@@ -3223,12 +3255,13 @@ internal fun ProCompactSlider(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text(AppStrings.t(LocalAppBn.current, "+"), color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(AppStrings.t(LocalAppBn.current, "+"), style = mvType.cardTitle, color = MvColors.TextPrimary)
             }
         }
 
         if (infoNote != null) {
-            Text(AppStrings.t(LocalAppBn.current, infoNote), color = MvColors.TextMuted, fontSize = 10.5.sp, lineHeight = 14.sp)
+            val noteTxt = AppStrings.t(LocalAppBn.current, infoNote)
+            Text(noteTxt, style = mvType.forText(mvType.captionRegular, noteTxt), color = MvColors.TextMuted)
         }
     }
 
@@ -3237,7 +3270,7 @@ internal fun ProCompactSlider(
         AlertDialog(
             onDismissRequest = { showDirectInput = false },
             containerColor = MvColors.CardSurface,
-            title = { Text(AppStrings.t(LocalAppBn.current, label), color = MvColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            title = { Text(labelTxt, style = mvType.forText(mvType.sectionHeading, labelTxt), color = MvColors.TextPrimary) },
             text = {
                 OutlinedTextField(
                     value = inputText,
@@ -3320,12 +3353,15 @@ internal fun ProSegmentedControl(
                     .clickable { onSelect(idx) },
                 contentAlignment = Alignment.Center
             ) {
+                val mvType = LocalMvTypography.current
+                val optLabel = AppStrings.t(LocalAppBn.current, label)
                 Text(
-                    text = AppStrings.t(LocalAppBn.current, label),
+                    text = optLabel,
+                    style = mvType.forText(
+                        mvType.secondary.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                        optLabel
+                    ),
                     color = if (selected) MvColors.TextPrimary else MvColors.TextSecondary,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 11.5.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -3343,6 +3379,7 @@ internal fun ProTogglePill(
     onClick: () -> Unit
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     val shape = RoundedCornerShape(12.dp)
     val tint = if (active) MvColors.PrimaryCyan else MvColors.TextSecondary
     Box(
@@ -3371,12 +3408,11 @@ internal fun ProTogglePill(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            val pillTxt = AppStrings.t(LocalAppBn.current, label)
             Text(
-                text = AppStrings.t(LocalAppBn.current, label),
+                text = pillTxt,
+                style = mvType.forText(mvType.secondary.copy(fontWeight = FontWeight.SemiBold), pillTxt),
                 color = if (active) MvColors.TextPrimary else tint,
-                fontFamily = OutfitFontFamily,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -112,8 +112,18 @@ internal fun ChangelogModal(
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = pal.primary, modifier = Modifier.size(19.dp))
                         }
                         Column {
-                            Text(if (uiLanguageBn) "v${BuildConfig.VERSION_NAME}-এ নতুন কী" else "What's New in v${BuildConfig.VERSION_NAME}", color = pal.textPrimary, fontFamily = OutfitFontFamily, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                            Text("Maia Vision • @Dormammuh", color = pal.textSecondary, fontSize = 11.sp)
+                            val mvType = LocalMvTypography.current
+                            val headerTitle = if (uiLanguageBn) "v${BuildConfig.VERSION_NAME}-এ নতুন কী" else "What's New in v${BuildConfig.VERSION_NAME}"
+                            Text(
+                                text = headerTitle,
+                                style = mvType.forText(mvType.sectionHeading, headerTitle),
+                                color = pal.textPrimary
+                            )
+                            Text(
+                                text = "Maia Vision • @Dormammuh",
+                                style = mvType.captionRegular,
+                                color = pal.textSecondary
+                            )
                         }
                     }
                     Box(
@@ -170,9 +180,11 @@ internal fun ChangelogModal(
                         .clickable { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
+                    val mvType = LocalMvTypography.current
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = pal.textPrimary, modifier = Modifier.size(16.dp))
-                        Text(if (uiLanguageBn) "বুঝেছি" else "Got it", color = pal.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        val gotItText = if (uiLanguageBn) "বুঝেছি" else "Got it"
+                        Text(gotItText, style = mvType.forText(mvType.button, gotItText), color = pal.textPrimary)
                     }
                 }
             }
@@ -183,6 +195,7 @@ internal fun ChangelogModal(
 @Composable
 private fun ChangelogEntry(version: String, details: String, initiallyOpen: Boolean = false) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     var open by remember { mutableStateOf(initiallyOpen) }
     val chevronRot by animateFloatAsState(if (open) 180f else 0f, tween(180), label = "changelogRot")
     val shape = RoundedCornerShape(12.dp)
@@ -201,7 +214,7 @@ private fun ChangelogEntry(version: String, details: String, initiallyOpen: Bool
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(version, color = pal.primary, fontFamily = OutfitFontFamily, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            Text(version, style = mvType.numericSecondary.copy(fontWeight = FontWeight.SemiBold), color = pal.primary)
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
@@ -216,17 +229,15 @@ private fun ChangelogEntry(version: String, details: String, initiallyOpen: Bool
         ) {
             Text(
                 text = details,
-                color = pal.textPrimary,
-                fontSize = 11.sp,
-                lineHeight = 16.sp
+                style = mvType.secondaryRegular,
+                color = pal.textPrimary
             )
         }
         if (!open) {
             Text(
                 text = details,
+                style = mvType.captionRegular,
                 color = pal.textSecondary,
-                fontSize = 10.5.sp,
-                lineHeight = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

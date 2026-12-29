@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.SYSTEM -> systemDark
             }
             val pal = rememberAnimatedMvPalette(isDark)
+            val mvType = rememberMvTypography(uiBn)
             WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
             MaterialTheme(
                 colorScheme = if (isDark) {
@@ -93,9 +94,14 @@ class MainActivity : ComponentActivity() {
                         background = pal.background,
                         surface = pal.cardSurface
                     )
-                }
+                },
+                typography = mvType.materialTypography
             ) {
-                CompositionLocalProvider(LocalMvPalette provides pal) {
+                CompositionLocalProvider(
+                    LocalMvPalette provides pal,
+                    LocalMvTypography provides mvType,
+                    LocalAppBn provides uiBn
+                ) {
                     LiteHubScreen(
                         stats = stats,
                         installedModels = installedSlots,
@@ -129,6 +135,7 @@ private fun LiteHubScreen(
     onOpenLumichess: () -> Unit
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -192,11 +199,8 @@ private fun LiteHubScreen(
             ) {
                 Text(
                     text = "Maia Vision",
-                    style = TextStyle(
-                        brush = Brush.horizontalGradient(listOf(pal.textPrimary, pal.primary, pal.secondary)),
-                        fontFamily = OutfitFontFamily,
-                        fontSize = 27.sp,
-                        fontWeight = FontWeight.ExtraBold
+                    style = mvType.screenTitle.copy(
+                        brush = Brush.horizontalGradient(listOf(pal.textPrimary, pal.primary, pal.secondary))
                     )
                 )
                 Surface(
@@ -206,9 +210,8 @@ private fun LiteHubScreen(
                 ) {
                     Text(
                         text = "v${BuildConfig.VERSION_NAME}",
+                        style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                         color = pal.primary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                     )
                 }
@@ -216,8 +219,8 @@ private fun LiteHubScreen(
             Spacer(Modifier.height(5.dp))
             Text(
                 text = "Human-Like Neural Chess AI Studio • @Dormammuh",
-                color = pal.textSecondary,
-                fontSize = 12.sp
+                style = mvType.secondaryRegular,
+                color = pal.textSecondary
             )
             Spacer(Modifier.height(14.dp))
 
@@ -300,19 +303,17 @@ private fun LiteHubScreen(
 @Composable
 private fun HubStatCell(label: String, value: String, color: Color) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = value,
-            color = color,
-            fontFamily = OutfitFontFamily,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.ExtraBold
+            style = mvType.numericTitle,
+            color = color
         )
         Text(
             text = label,
-            color = pal.textSecondary,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium
+            style = mvType.forText(mvType.caption, label),
+            color = pal.textSecondary
         )
     }
 }
@@ -320,6 +321,7 @@ private fun HubStatCell(label: String, value: String, color: Color) {
 @Composable
 private fun HubSpecChip(icon: ImageVector, label: String, accent: Color) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     Row(
         modifier = Modifier
             .clip(CircleShape)
@@ -330,7 +332,12 @@ private fun HubSpecChip(icon: ImageVector, label: String, accent: Color) {
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(12.dp))
-        Text(label, color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(
+            text = label,
+            style = mvType.forText(mvType.caption, label),
+            color = pal.textPrimary,
+            maxLines = 1
+        )
     }
 }
 
@@ -343,6 +350,7 @@ private fun HubLaunchCard(
     onClick: () -> Unit
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     val shape = RoundedCornerShape(18.dp)
     Surface(
         shape = shape,
@@ -375,24 +383,21 @@ private fun HubLaunchCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = title,
-                        color = pal.textPrimary,
-                        fontFamily = OutfitFontFamily,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
+                        style = mvType.sectionHeading,
+                        color = pal.textPrimary
                     )
                     if (recommended) {
                         Text(
                             text = "RECENT",
-                            color = accent,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            style = mvType.caption.copy(fontWeight = FontWeight.SemiBold),
+                            color = accent
                         )
                     }
                 }
                 Text(
                     text = subtitle,
-                    color = pal.textSecondary,
-                    fontSize = 11.5.sp
+                    style = mvType.forText(mvType.secondaryRegular, subtitle),
+                    color = pal.textSecondary
                 )
             }
             Box(

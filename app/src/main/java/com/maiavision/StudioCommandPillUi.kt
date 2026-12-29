@@ -91,8 +91,6 @@ import com.maiavision.assets.MaiaModelSlot
 import com.maiavision.engine.MaiaDiagnosticsSnapshot
 import kotlinx.coroutines.flow.StateFlow
 
-internal val OutfitFontFamily = FontFamily(Font(R.font.outfit))
-
 // Shared dock card width upper bound so BotQuickBar and MaiaCommandPillV2 align cleanly without overflowing 360dp phones.
 internal val CommandDockCardWidth = 366.dp
 
@@ -108,8 +106,8 @@ internal enum class FloatingPanelMode(val label: String) {
     }
 
     fun defaultScale(): Float = when (this) {
-        MINIMIZED -> 0.76f
-        COMPACT -> 0.88f
+        MINIMIZED -> 0.55f
+        COMPACT -> 0.65f
         EXPANDED -> 1.0f
     }
 
@@ -118,8 +116,8 @@ internal enum class FloatingPanelMode(val label: String) {
             entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: EXPANDED
 
         fun fromScale(scale: Float): FloatingPanelMode = when {
-            scale < 0.80f -> MINIMIZED
-            scale < 0.96f -> COMPACT
+            scale < 0.58f -> MINIMIZED
+            scale < 0.84f -> COMPACT
             else -> EXPANDED
         }
     }
@@ -134,7 +132,8 @@ internal fun FloatingPanelDragHandle(
     modifier: Modifier = Modifier
 ) {
     val pal = LocalMvPalette.current
-    val pct = (scale * 100f).toInt().coerceIn(70, 125)
+    val mvType = LocalMvTypography.current
+    val pct = (scale * 100f).toInt().coerceIn(50, 125)
     Surface(
         shape = CircleShape,
         color = pal.pillSurface.copy(alpha = 0.96f),
@@ -163,10 +162,8 @@ internal fun FloatingPanelDragHandle(
             )
             Text(
                 text = "${mode.label} · ${pct}%",
+                style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                 color = pal.textSecondary,
-                fontFamily = OutfitFontFamily,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 modifier = Modifier
                     .clip(CircleShape)
@@ -220,11 +217,11 @@ internal fun MaiaCommandPillV2(
     onExpandFromMini: () -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     var isCollapsed by rememberSaveable { mutableStateOf(false) }
     var manualExpandDuringCompact by remember(forceCompact) { mutableStateOf(false) }
     val effectiveCollapsed = (isCollapsed || forceCompact || panelMode == FloatingPanelMode.MINIMIZED) && !manualExpandDuringCompact
     val isCompactLayout = panelMode == FloatingPanelMode.COMPACT && !effectiveCollapsed
-    val outfit = OutfitFontFamily
     val liveDotColor = when {
         isSwitchingModel -> pal.warning
         maiaDiagnostics.isLoaded -> pal.success
@@ -272,9 +269,9 @@ internal fun MaiaCommandPillV2(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(liveDotColor))
-                    Text("Maia", color = pal.textPrimary, fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(engineValue, color = pal.textMuted, fontFamily = outfit, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    Text(cleanEvalText, color = pal.primary, fontFamily = outfit, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Maia", style = mvType.secondary.copy(fontWeight = FontWeight.SemiBold), color = pal.textPrimary)
+                    Text(engineValue, style = mvType.numericCaption, color = pal.textMuted)
+                    Text(cleanEvalText, style = mvType.numericSecondary.copy(fontWeight = FontWeight.SemiBold), color = pal.primary)
                     Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Expand", tint = pal.textMuted, modifier = Modifier.size(16.dp))
                 }
             }
@@ -394,21 +391,14 @@ internal fun MaiaCommandPillV2(
                                 Column(verticalArrangement = Arrangement.Center) {
                                     Text(
                                         text = "Maia",
+                                        style = mvType.secondary.copy(fontWeight = FontWeight.SemiBold),
                                         color = pal.textPrimary,
-                                        fontFamily = outfit,
-                                        fontSize = if (isCompactLayout) 12.sp else 13.5.sp,
-                                        lineHeight = 14.sp,
-                                        fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1
                                     )
                                     Text(
                                         text = "$maiaElo1",
-                                        style = TextStyle(
-                                            brush = Brush.horizontalGradient(listOf(pal.primary, pal.secondary)),
-                                            fontFamily = outfit,
-                                            fontSize = if (isCompactLayout) 13.sp else 14.5.sp,
-                                            lineHeight = 15.sp,
-                                            fontWeight = FontWeight.ExtraBold
+                                        style = mvType.numericCard.copy(
+                                            brush = Brush.horizontalGradient(listOf(pal.primary, pal.secondary))
                                         ),
                                         maxLines = 1
                                     )
@@ -445,20 +435,15 @@ internal fun MaiaCommandPillV2(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = engineValue,
+                                        style = mvType.numericCard,
                                         color = pal.textPrimary,
-                                        fontFamily = outfit,
-                                        fontSize = if (isCompactLayout) 13.sp else 14.5.sp,
-                                        lineHeight = 15.sp,
-                                        fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                     Text(
                                         text = engineSub,
+                                        style = mvType.captionRegular,
                                         color = pal.textMuted,
-                                        fontFamily = outfit,
-                                        fontSize = 10.sp,
-                                        lineHeight = 12.sp,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -497,11 +482,8 @@ internal fun MaiaCommandPillV2(
                                 ) {
                                     Text(
                                         text = cleanEvalText,
+                                        style = mvType.numericCard,
                                         color = if (isMateThreat) pal.danger else pal.primary,
-                                        fontFamily = outfit,
-                                        fontSize = if (isCompactLayout) 13.sp else 14.5.sp,
-                                        lineHeight = 15.sp,
-                                        fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -512,10 +494,8 @@ internal fun MaiaCommandPillV2(
                                     }
                                     Text(
                                         text = subEval,
+                                        style = mvType.numericCaption.copy(fontWeight = FontWeight.Normal),
                                         color = pal.textMuted,
-                                        fontFamily = outfit,
-                                        fontSize = 9.8.sp,
-                                        lineHeight = 11.sp,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -586,6 +566,7 @@ internal fun BotQuickBar(
     lastMoveMs: Long = -1L
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     val clockState by clockFlow.collectAsState()
     val progress by delayProgressFlow.collectAsState()
     val clockMs = clockState.ownMs
@@ -661,10 +642,8 @@ internal fun BotQuickBar(
                         )
                         Text(
                             text = compactLabel,
+                            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), compactLabel),
                             color = pal.textPrimary,
-                            fontFamily = OutfitFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -704,10 +683,8 @@ internal fun BotQuickBar(
                         )
                         Text(
                             text = turboLabel,
+                            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), turboLabel),
                             color = if (bulletTurbo) pal.warning else pal.textSecondary,
-                            fontFamily = OutfitFontFamily,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -725,10 +702,8 @@ internal fun BotQuickBar(
                         ) {
                             Text(
                                 text = formatPillClockMs(clockMs),
+                                style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (clockMs < 15000L) pal.danger else pal.primary,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
                         }
@@ -797,10 +772,8 @@ internal fun BotQuickBar(
                             )
                             Text(
                                 text = expandedLabel,
+                                style = mvType.forText(mvType.secondary.copy(fontWeight = FontWeight.SemiBold), expandedLabel),
                                 color = pal.textPrimary,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -817,10 +790,8 @@ internal fun BotQuickBar(
                             ) {
                                 Text(
                                     text = formatPillClockMs(clockMs),
+                                    style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (clockMs < 15000L) pal.danger else pal.primary,
-                                    fontFamily = OutfitFontFamily,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
                             }
@@ -897,26 +868,23 @@ internal fun BotQuickBar(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(Icons.Rounded.Bolt, contentDescription = null, tint = turboAccent, modifier = Modifier.size(14.dp))
+                            val turboExpandedText = if (uiLanguageBn) {
+                                if (bulletTurbo) "টার্বো চালু" else "টার্বো বন্ধ"
+                            } else {
+                                if (bulletTurbo) "TURBO ON" else "TURBO OFF"
+                            }
                             Text(
-                                text = if (uiLanguageBn) {
-                                    if (bulletTurbo) "টার্বো চালু" else "টার্বো বন্ধ"
-                                } else {
-                                    if (bulletTurbo) "TURBO ON" else "TURBO OFF"
-                                },
+                                text = turboExpandedText,
+                                style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), turboExpandedText),
                                 color = if (bulletTurbo) pal.warning else pal.textSecondary,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1
                             )
                         }
                         if (lastMoveMs >= 0L) {
                             Text(
                                 text = "${lastMoveMs}ms",
+                                style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                                 color = pal.primary,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
                         }
@@ -967,6 +935,7 @@ private fun MiniActionButton(
     onClick: () -> Unit
 ) {
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     val shape = RoundedCornerShape(14.dp)
     val buttonAccent = if (label == "Review") pal.secondary else accent
     val borderCol by animateColorAsState(
@@ -1003,13 +972,11 @@ private fun MiniActionButton(
             modifier = Modifier.size(if (compact) 18.dp else 20.dp)
         )
         Spacer(modifier = Modifier.height(3.dp))
+        val localized = AppStrings.t(LocalAppBn.current, label)
         Text(
-            text = AppStrings.t(LocalAppBn.current, label),
+            text = localized,
+            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.Medium, lineHeight = 12.sp), localized),
             color = if (active) pal.textPrimary else fgTint,
-            fontFamily = OutfitFontFamily,
-            fontSize = if (compact) 9.5.sp else 10.sp,
-            lineHeight = 11.sp,
-            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false
         )
@@ -1051,10 +1018,11 @@ internal fun VerticalProMoveCard(
 ) {
     if (rows.isEmpty()) return
     val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
     var isMinimized by rememberSaveable { mutableStateOf(false) }
     var manualExpandDuringCompact by remember(autoCompactTriggered) { mutableStateOf(false) }
     val effectiveMinimized = (isMinimized || autoCompactTriggered || panelMode == FloatingPanelMode.MINIMIZED) && !manualExpandDuringCompact
-    val visibleRows = if (panelMode == FloatingPanelMode.COMPACT) rows.take(2) else rows.take(3)
+    val visibleRows = rows.take(3)
     val topRow = visibleRows.firstOrNull { !it.isBlunder } ?: visibleRows.first()
     val topAccent = if (topRow.isBlunder) pal.danger else topRow.accentColor
 
@@ -1085,31 +1053,28 @@ internal fun VerticalProMoveCard(
                     Box(Modifier.size(7.dp).clip(CircleShape).background(topAccent))
                     Text(
                         text = topRow.ratingBadge.replace("⚡", "").trim(),
+                        style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                         color = pal.textSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                     Text(
                         text = topRow.sanMove,
+                        style = mvType.numericCard,
                         color = if (topRow.isBlunder) pal.danger else pal.textPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1
                     )
                     Text(
                         text = topRow.evalLabel,
+                        style = mvType.numericSecondary.copy(fontWeight = FontWeight.SemiBold),
                         color = pal.primary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                     if (topRow.isRecommendedSafe) {
+                        val safeTxt = "✓ ${AppStrings.t(LocalAppBn.current, "Safe")}"
                         Text(
-                            text = "✓ ${AppStrings.t(LocalAppBn.current, "Safe")}",
+                            text = safeTxt,
+                            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), safeTxt),
                             color = pal.success,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                     }
@@ -1160,19 +1125,17 @@ internal fun VerticalProMoveCard(
                             ) {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = pal.primary, modifier = Modifier.size(11.dp))
                             }
+                            val candHeader = AppStrings.t(LocalAppBn.current, "Maia Candidates")
                             Text(
-                                text = AppStrings.t(LocalAppBn.current, "Maia Candidates"),
+                                text = candHeader,
+                                style = mvType.forText(mvType.secondary.copy(fontWeight = FontWeight.SemiBold), candHeader),
                                 color = pal.textPrimary,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
                             Text(
                                 text = "· ${visibleRows.size}",
+                                style = mvType.numericCaption,
                                 color = pal.textMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
                             if (evalHistoryCp.size >= 2) {
@@ -1203,11 +1166,11 @@ internal fun VerticalProMoveCard(
                                 tint = pal.primary,
                                 modifier = Modifier.size(14.dp)
                             )
+                            val hideLabel = AppStrings.t(LocalAppBn.current, "Hide")
                             Text(
-                                text = AppStrings.t(LocalAppBn.current, "Hide"),
+                                text = hideLabel,
+                                style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), hideLabel),
                                 color = pal.textPrimary,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
                         }
@@ -1276,21 +1239,16 @@ internal fun VerticalProMoveCard(
                             ) {
                                 Text(
                                     text = row.ratingBadge.replace("⚡", "").trim(),
+                                    style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (row.isBlunder) pal.danger else rowAccent,
-                                    fontFamily = OutfitFontFamily,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1
                                 )
                             }
 
                             Text(
                                 text = row.sanMove,
+                                style = mvType.numericCard,
                                 color = if (row.isBlunder) pal.danger else pal.textPrimary,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 14.sp,
-                                lineHeight = 17.sp,
-                                fontWeight = FontWeight.ExtraBold,
                                 textDecoration = if (row.isBlunder) TextDecoration.LineThrough else TextDecoration.None,
                                 maxLines = 1,
                                 softWrap = false,
@@ -1302,9 +1260,8 @@ internal fun VerticalProMoveCard(
                                 val fullReason = if (!row.counterReplySan.isNullOrBlank()) "$reasonBase → ${row.counterReplySan}" else reasonBase
                                 Text(
                                     text = fullReason,
+                                    style = mvType.forText(mvType.caption, fullReason),
                                     color = pal.danger,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -1339,7 +1296,13 @@ internal fun VerticalProMoveCard(
                                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Icon(Icons.Rounded.Close, contentDescription = null, tint = pal.danger, modifier = Modifier.size(11.dp))
-                                        Text(AppStrings.t(LocalAppBn.current, "Avoid"), color = pal.danger, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        val avoidTxt = AppStrings.t(LocalAppBn.current, "Avoid")
+                                        Text(
+                                            text = avoidTxt,
+                                            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), avoidTxt),
+                                            color = pal.danger,
+                                            maxLines = 1
+                                        )
                                     }
                                 } else {
                                     Row(
@@ -1348,10 +1311,8 @@ internal fun VerticalProMoveCard(
                                     ) {
                                         Text(
                                             text = row.evalLabel,
+                                            style = mvType.numericSecondary.copy(fontWeight = FontWeight.SemiBold),
                                             color = if (row.isRecommendedSafe) pal.success else pal.textPrimary,
-                                            fontFamily = OutfitFontFamily,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1489,6 +1450,7 @@ internal fun ComposeGlassEvalBar(
                     .background(Color(0xFF22D3EE).copy(alpha = 0.72f))
             )
 
+            val mvType = LocalMvTypography.current
             Column(
                 modifier = Modifier
                     .align(if (scoreAtTop) Alignment.TopCenter else Alignment.BottomCenter)
@@ -1497,19 +1459,15 @@ internal fun ComposeGlassEvalBar(
             ) {
                 Text(
                     text = evalScore,
+                    style = mvType.numericSecondary.copy(fontWeight = FontWeight.Bold),
                     color = scoreColor,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     softWrap = false
                 )
                 Text(
                     text = "${displayWinPct}%",
+                    style = mvType.numericCaption,
                     color = pctColor,
-                    fontFamily = OutfitFontFamily,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false
                 )

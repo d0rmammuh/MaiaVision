@@ -64,6 +64,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -187,7 +188,7 @@ internal fun WebStudioHudOverlay(
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
     var panelScale by remember(state.prefs.floatingPanelScale) {
-        mutableFloatStateOf(state.prefs.floatingPanelScale.coerceIn(0.70f, 1.25f))
+        mutableFloatStateOf(state.prefs.floatingPanelScale.coerceIn(0.50f, 1.25f))
     }
     var panelMode by remember(state.prefs.floatingPanelMode) {
         mutableStateOf(FloatingPanelMode.fromString(state.prefs.floatingPanelMode))
@@ -239,10 +240,12 @@ internal fun WebStudioHudOverlay(
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
     val mvPalette = rememberAnimatedMvPalette(isDark)
+    val mvType = rememberMvTypography(state.uiLanguageBn)
 
     CompositionLocalProvider(
         LocalAppBn provides state.uiLanguageBn,
-        LocalMvPalette provides mvPalette
+        LocalMvPalette provides mvPalette,
+        LocalMvTypography provides mvType
     ) {
         Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlaySize = it }) {
             val boardW = state.boardRightPx - state.boardLeftPx
@@ -296,12 +299,18 @@ internal fun WebStudioHudOverlay(
                     .padding(12.dp)
             ) {
                 var selectedSettingsTab by remember { mutableIntStateOf(0) }
+                val baseDensity = LocalDensity.current
+                val dockContentScale = if (panelMode == FloatingPanelMode.MINIMIZED) {
+                    animPanelScale.coerceIn(0.84f, 0.92f)
+                } else {
+                    animPanelScale.coerceIn(0.50f, 1.25f)
+                }
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .widthIn(
-                            min = 210.dp,
-                            max = CommandDockCardWidth * animPanelScale.coerceIn(0.74f, 1.18f)
+                            min = 175.dp,
+                            max = CommandDockCardWidth * dockContentScale.coerceIn(0.50f, 1.25f)
                         )
                         .onSizeChanged { dockSize = it }
                         .offset { IntOffset(dockOffsetX.roundToInt(), dockOffsetY.roundToInt()) }
@@ -317,7 +326,7 @@ internal fun WebStudioHudOverlay(
                                         val zoom = event.calculateZoom()
                                         if (abs(zoom - 1f) > 0.004f) {
                                             wakeDock()
-                                            val nextScale = (panelScale * zoom).coerceIn(0.70f, 1.25f)
+                                            val nextScale = (panelScale * zoom).coerceIn(0.50f, 1.25f)
                                             panelScale = nextScale
                                             panelMode = FloatingPanelMode.fromScale(nextScale)
                                             pressed.forEach { if (it.positionChanged()) it.consume() }
@@ -384,132 +393,140 @@ internal fun WebStudioHudOverlay(
                         )
                     }
 
-                    // Feature #7: Compact Time-Trouble Anti-Tilt & Safety Guard Pill
-                    if (state.antiTiltWarning != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
-                        Surface(
-                            shape = CircleShape,
-                            color = mvPalette.danger.copy(alpha = 0.92f),
-                            border = BorderStroke(1.dp, mvPalette.warning),
-                            shadowElevation = 8.dp
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(
+                            density = baseDensity.density * dockContentScale,
+                            fontScale = baseDensity.fontScale
+                        )
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = state.antiTiltWarning,
-                                color = ComposeColor.White,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+                            // Feature #7: Compact Time-Trouble Anti-Tilt & Safety Guard Pill
+                            if (state.antiTiltWarning != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = mvPalette.danger.copy(alpha = 0.92f),
+                                    border = BorderStroke(1.dp, mvPalette.warning),
+                                    shadowElevation = 8.dp
+                                ) {
+                                    Text(
+                                        text = state.antiTiltWarning,
+                                        style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), state.antiTiltWarning),
+                                        color = ComposeColor.White,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
 
-                    // 3-Move Continuation Line Pill
-                    if (state.continuationLine != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
-                        Surface(
-                            shape = CircleShape,
-                            color = mvPalette.pillSurface.copy(alpha = 0.96f),
-                            border = BorderStroke(
-                                0.9.dp,
-                                Brush.horizontalGradient(
-                                    listOf(mvPalette.primary.copy(alpha = 0.48f), mvPalette.secondary.copy(alpha = 0.42f))
-                                )
-                            ),
-                            shadowElevation = 6.dp
-                        ) {
-                            Text(
-                                text = state.continuationLine,
-                                color = mvPalette.textPrimary,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+                            // 3-Move Continuation Line Pill
+                            if (state.continuationLine != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = mvPalette.pillSurface.copy(alpha = 0.96f),
+                                    border = BorderStroke(
+                                        0.9.dp,
+                                        Brush.horizontalGradient(
+                                            listOf(mvPalette.primary.copy(alpha = 0.48f), mvPalette.secondary.copy(alpha = 0.42f))
+                                        )
+                                    ),
+                                    shadowElevation = 6.dp
+                                ) {
+                                    Text(
+                                        text = state.continuationLine,
+                                        style = mvType.numericSecondary,
+                                        color = mvPalette.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
 
-                    val lowClockCompact = state.prefs.autoCompactLowClock && state.ownClockMs in 1L until 15000L && !state.isPuzzleMode
-                    if (state.preMovePreviews.isNotEmpty() && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
-                        VerticalProMoveCard(
-                            candidatesPill = state.candidatesPill,
-                            onToggleCandidatesPill = onToggleCandidatesPill,
-                            autoCompactTriggered = lowClockCompact,
-                            panelMode = panelMode,
-                            evalHistoryCp = if (state.prefs.showLiveSparkline) state.reviewSummary.evalHistoryWhiteCp else emptyList(),
-                            onPreviewCandidateMove = { uci, counterUci -> onPreviewCandidateMove(uci, counterUci) },
-                            onPlayCandidateMove = onPlayCandidateMove,
-                            rows = state.preMovePreviews.map { item ->
-                                ProMoveRowUi(
-                                    ratingBadge = item.ratingBadge.ifEmpty { "Maia" },
-                                    sanMove = item.sanMove,
-                                    evalLabel = item.evalLabel,
-                                    probFraction = item.probFraction,
-                                    accentColor = ComposeColor(Color.parseColor(item.accentHex)),
-                                    isBlunder = item.isBlunder,
-                                    blunderReason = item.blunderReason,
-                                    isConsensus = item.isConsensus,
-                                    isTopChoice = item.isTopChoice,
-                                    isRecommendedSafe = item.isRecommendedSafe,
-                                    uci = item.uci,
-                                    counterReplyUci = item.counterReplyUci,
-                                    counterReplySan = item.counterReplySan
+                            val lowClockCompact = state.prefs.autoCompactLowClock && state.ownClockMs in 1L until 15000L && !state.isPuzzleMode
+                            if (state.preMovePreviews.isNotEmpty() && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
+                                VerticalProMoveCard(
+                                    candidatesPill = state.candidatesPill,
+                                    onToggleCandidatesPill = onToggleCandidatesPill,
+                                    autoCompactTriggered = lowClockCompact,
+                                    panelMode = panelMode,
+                                    evalHistoryCp = if (state.prefs.showLiveSparkline) state.reviewSummary.evalHistoryWhiteCp else emptyList(),
+                                    onPreviewCandidateMove = { uci, counterUci -> onPreviewCandidateMove(uci, counterUci) },
+                                    onPlayCandidateMove = onPlayCandidateMove,
+                                    rows = state.preMovePreviews.map { item ->
+                                        ProMoveRowUi(
+                                            ratingBadge = item.ratingBadge.ifEmpty { "Maia" },
+                                            sanMove = item.sanMove,
+                                            evalLabel = item.evalLabel,
+                                            probFraction = item.probFraction,
+                                            accentColor = ComposeColor(Color.parseColor(item.accentHex)),
+                                            isBlunder = item.isBlunder,
+                                            blunderReason = item.blunderReason,
+                                            isConsensus = item.isConsensus,
+                                            isTopChoice = item.isTopChoice,
+                                            isRecommendedSafe = item.isRecommendedSafe,
+                                            uci = item.uci,
+                                            counterReplyUci = item.counterReplyUci,
+                                            counterReplySan = item.counterReplySan
+                                        )
+                                    }
                                 )
                             }
-                        )
-                    }
 
-                    BotQuickBar(
-                        enabled = state.botEnabled,
-                        paused = state.botPaused,
-                        status = state.botStatus,
-                        detail = state.botStatusDetail,
-                        configLabel = state.botTiltStateNote
-                            ?: "${state.prefs.botEngineStyle.label} · ${state.prefs.botPlayMode.label}",
-                        clockFlow = clockFlow,
-                        delayProgressFlow = delayProgressFlow,
-                        uiLanguageBn = state.uiLanguageBn,
-                        bulletTurbo = state.prefs.bulletTurboMode,
-                        panelMode = panelMode,
-                        onToggleBot = onToggleBot,
-                        onTogglePause = onToggleBotPause,
-                        onToggleBulletTurbo = onToggleBulletTurbo,
-                        onOpenSettings = onOpenBotSettings,
-                        lastMoveMs = state.botLastResponseMs
-                    )
+                            BotQuickBar(
+                                enabled = state.botEnabled,
+                                paused = state.botPaused,
+                                status = state.botStatus,
+                                detail = state.botStatusDetail,
+                                configLabel = state.botTiltStateNote
+                                    ?: "${state.prefs.botEngineStyle.label} · ${state.prefs.botPlayMode.label}",
+                                clockFlow = clockFlow,
+                                delayProgressFlow = delayProgressFlow,
+                                uiLanguageBn = state.uiLanguageBn,
+                                bulletTurbo = state.prefs.bulletTurboMode,
+                                panelMode = panelMode,
+                                onToggleBot = onToggleBot,
+                                onTogglePause = onToggleBotPause,
+                                onToggleBulletTurbo = onToggleBulletTurbo,
+                                onOpenSettings = onOpenBotSettings,
+                                lastMoveMs = state.botLastResponseMs
+                            )
 
-                    MaiaCommandPillV2(
-                        evalScore = state.evalScore,
-                        detectedTimeControl = state.detectedTimeControl,
-                        isPuzzleMode = state.isPuzzleMode,
-                        maiaElo1 = state.prefs.maiaElo1,
-                        activeSlot = state.activeSlot,
-                        maiaDiagnostics = state.maiaDiagnostics,
-                        isSwitchingModel = state.isSwitchingModel,
-                        arrowsEnabled = state.arrowsEnabled,
-                        isPanelOpen = state.isPanelOpen,
-                        isReviewOpen = state.isReviewOpen,
-                        manualFlipOverride = state.manualFlipOverride,
-                        onWakeDock = { wakeDock() },
-                        onCycleSlot = onCycleSlot,
-                        onOpenEngineSettings = {
-                            selectedSettingsTab = 1
-                            if (!state.isPanelOpen) onTogglePanel()
-                        },
-                        onToggleArrows = onToggleArrows,
-                        onToggleFlip = onToggleFlip,
-                        onForceSync = onForceSync,
-                        onOpenReview = onOpenReview,
-                        onTogglePanel = onTogglePanel,
-                        gestureLayerEnabled = state.prefs.gestureLayerEnabled,
-                        forceCompact = lowClockCompact,
-                        panelMode = panelMode,
-                        whiteWinPct = state.whiteWinPct,
-                        lookaheadActive = state.prefs.maiaHumanLookahead,
-                        onExpandFromMini = {
-                            panelMode = FloatingPanelMode.EXPANDED
-                            panelScale = 1.0f
-                            onSaveFloatingPanelConfig(1.0f, FloatingPanelMode.EXPANDED.name)
+                            MaiaCommandPillV2(
+                                evalScore = state.evalScore,
+                                detectedTimeControl = state.detectedTimeControl,
+                                isPuzzleMode = state.isPuzzleMode,
+                                maiaElo1 = state.prefs.maiaElo1,
+                                activeSlot = state.activeSlot,
+                                maiaDiagnostics = state.maiaDiagnostics,
+                                isSwitchingModel = state.isSwitchingModel,
+                                arrowsEnabled = state.arrowsEnabled,
+                                isPanelOpen = state.isPanelOpen,
+                                isReviewOpen = state.isReviewOpen,
+                                manualFlipOverride = state.manualFlipOverride,
+                                onWakeDock = { wakeDock() },
+                                onCycleSlot = onCycleSlot,
+                                onOpenEngineSettings = {
+                                    selectedSettingsTab = 1
+                                    if (!state.isPanelOpen) onTogglePanel()
+                                },
+                                onToggleArrows = onToggleArrows,
+                                onToggleFlip = onToggleFlip,
+                                onForceSync = onForceSync,
+                                onOpenReview = onOpenReview,
+                                onTogglePanel = onTogglePanel,
+                                gestureLayerEnabled = state.prefs.gestureLayerEnabled,
+                                forceCompact = lowClockCompact,
+                                panelMode = panelMode,
+                                whiteWinPct = state.whiteWinPct,
+                                lookaheadActive = state.prefs.maiaHumanLookahead,
+                                onExpandFromMini = {
+                                    panelMode = FloatingPanelMode.EXPANDED
+                                    panelScale = 1.0f
+                                    onSaveFloatingPanelConfig(1.0f, FloatingPanelMode.EXPANDED.name)
+                                }
+                            )
                         }
-                    )
+                    }
                 }
 
                 LaunchedEffect(state.botSettingsRequestTick) {

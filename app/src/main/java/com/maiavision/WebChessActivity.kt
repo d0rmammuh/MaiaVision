@@ -528,13 +528,15 @@ class WebChessActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             setContent {
+                val mvType = rememberMvTypography(hudState.uiLanguageBn)
                 MaterialTheme(
                     colorScheme = darkColorScheme(
                         primary = ComposeColor(0xFF38BDF8),
                         secondary = ComposeColor(0xFF34D399),
                         surface = ComposeColor(0xFF0F172A),
                         background = ComposeColor(0xFF0B1120)
-                    )
+                    ),
+                    typography = mvType.materialTypography
                 ) {
                     WebStudioHudOverlay(
                         state = hudState,
@@ -3385,7 +3387,7 @@ class WebChessActivity : ComponentActivity() {
         val container = rootContainerRef
         val density = resources.displayMetrics.density
         val (cx, cy) = if (container != null && container.width > 0 && container.height > 0) {
-            val scale = currentPrefs.floatingPanelScale.coerceIn(0.70f, 1.25f)
+            val scale = currentPrefs.floatingPanelScale.coerceIn(0.50f, 1.25f)
             DockGeometry.clampStrictScreenAndClockOffset(
                 dx, dy, container.width, container.height,
                 (366f * scale * density).roundToInt(), (260f * scale * density).roundToInt(),
@@ -3404,7 +3406,7 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun saveFloatingPanelConfig(scale: Float, mode: String) {
-        val clampedScale = scale.coerceIn(0.70f, 1.25f)
+        val clampedScale = scale.coerceIn(0.50f, 1.25f)
         val normalizedMode = FloatingPanelMode.fromString(mode).name
         currentPrefs = currentPrefs.copy(
             floatingPanelScale = clampedScale,

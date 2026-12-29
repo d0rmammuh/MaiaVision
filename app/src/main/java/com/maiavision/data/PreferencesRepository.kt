@@ -277,7 +277,7 @@ class PreferencesRepository(private val context: Context) {
             showLiveSparkline = prefs[Keys.SHOW_LIVE_SPARKLINE] ?: true,
             squareHighlightOpacity = (prefs[Keys.SQUARE_HIGHLIGHT_OPACITY] ?: 0.88f).coerceIn(0.25f, 1.0f),
             squareGlowStyle = prefs[Keys.SQUARE_GLOW_STYLE] ?: "NEON",
-            floatingPanelScale = (prefs[Keys.FLOATING_PANEL_SCALE] ?: 1.0f).coerceIn(0.70f, 1.25f),
+            floatingPanelScale = (prefs[Keys.FLOATING_PANEL_SCALE] ?: 1.0f).coerceIn(0.50f, 1.25f),
             floatingPanelMode = prefs[Keys.FLOATING_PANEL_MODE] ?: "EXPANDED",
             humanTouchPhysics = prefs[Keys.HUMAN_TOUCH_PHYSICS] ?: true,
             humanAccuracyGovernor = prefs[Keys.HUMAN_ACCURACY_GOVERNOR] ?: true,
@@ -386,7 +386,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setFloatingPanelConfig(scale: Float, mode: String) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.FLOATING_PANEL_SCALE] = scale.coerceIn(0.70f, 1.25f)
+            prefs[Keys.FLOATING_PANEL_SCALE] = scale.coerceIn(0.50f, 1.25f)
             prefs[Keys.FLOATING_PANEL_MODE] = mode
         }
     }

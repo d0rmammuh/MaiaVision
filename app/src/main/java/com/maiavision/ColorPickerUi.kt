@@ -174,17 +174,18 @@ internal fun UniversalColorPickerDialog(
                             Icon(Icons.Rounded.Palette, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
                         }
                         Column {
+                            val mvType = LocalMvTypography.current
+                            val titleText = AppStrings.t(LocalAppBn.current, target.title)
                             Text(
-                                text = AppStrings.t(LocalAppBn.current, target.title),
-                                color = pal.textPrimary,
-                                fontFamily = OutfitFontFamily,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
+                                text = titleText,
+                                style = mvType.forText(mvType.sectionHeading, titleText),
+                                color = pal.textPrimary
                             )
+                            val subText = AppStrings.t(LocalAppBn.current, "Custom HSV / RGB / HEX Picker")
                             Text(
-                                text = AppStrings.t(LocalAppBn.current, "Custom HSV / RGB / HEX Picker"),
-                                color = pal.textSecondary,
-                                fontSize = 10.5.sp
+                                text = subText,
+                                style = mvType.forText(mvType.captionRegular, subText),
+                                color = pal.textSecondary
                             )
                         }
                     }
