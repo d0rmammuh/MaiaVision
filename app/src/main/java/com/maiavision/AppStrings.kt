@@ -507,7 +507,8 @@ internal object AppStrings {
         "Dots" to "ডটস",
         "Top-1" to "টপ-১",
         "Top-3" to "টপ-৩",
-        "Dual" to "ডুয়াল"
+        "Dual" to "ডুয়াল",
+        "Analyze All" to "সব এনালাইজ"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */

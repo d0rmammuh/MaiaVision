@@ -158,4 +158,52 @@ class GameReviewAndTrapV238Test {
         assertTrue(AppStrings.t(true, "Auto-Compact HUD (<15s)") != "Auto-Compact HUD (<15s)")
         assertTrue(AppStrings.t(true, "out-of-book") != "out-of-book")
     }
+
+    @Test
+    fun localTacticalEvaluatorDetectsHangingQueenAndMateIn1() {
+        // White has Qxf7# mate in 1 (Scholar's mate pattern)
+        val mateBoard = ChessBoard.fromFen("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")
+        val root = com.maiavision.chess.LocalTacticalEvaluator.evaluatePositionRoot(mateBoard, depth = 2)
+        assertEquals("h5f7", root.bestMove?.toUci())
+        assertTrue("Expected mate detected, got whiteMate=${root.whiteMate}", root.whiteMate != null && root.whiteMate!! > 0)
+
+        // Blundering the Queen onto f6 (captured by knight g8f6/g7f6) must show massive drop
+        val blunderBoard = ChessBoard.fromFen("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")
+        val badMove = Move.fromUci("h5e5")!! // Queen captured by knight on c6!
+        val eval = com.maiavision.chess.LocalTacticalEvaluator.evaluatePlayedMove(blunderBoard, badMove, depth = 2)
+        assertTrue("Hanging Queen h5e5 should severely drop eval vs best h5f7 (${eval.beforeWhiteCp} -> ${eval.afterWhiteCp})", eval.afterWhiteCp < 0)
+    }
+
+    @Test
+    fun fullGameReviewNeverDropsMovesAndScoresMixedClubGameRealistically() {
+        // Realistic club game with mistakes & blunders (not 96-100%!)
+        val moves = listOf(
+            "e2e4", "e7e5",
+            "g1f3", "b8c6",
+            "f1c4", "g8f6",
+            "d2d3", "f8c5",
+            "b1c3", "d7d6",
+            "h2h3", "c8e6",
+            "c4e6", "f7e6",
+            "c1g5", "h7h6",
+            "g5h4", "g7g5",
+            "h4g3", "d8e7",
+            "f3d2", "e8c8",
+            "d2b3", "c5b6",
+            "c3a4", "d6d5",
+            "a4b6", "a7b6",
+            "d1e2", "d5e4",
+            "d3e4", "e7b4",
+            "c2c3", "b4e4", // White hangs e4 pawn!
+            "e2e4", "f6e4"  // Trade into blunder-free/mixed eval
+        )
+        val tracker = GameReviewTracker()
+        moves.forEach { tracker.recordMove(it) }
+        val summary = tracker.computeFullGameAnalysis(moves, searchDepth = 2, oppElo = 1200)
+        assertTrue("Full game analysis must grade every move (${summary.reviewedMoves.size}/${moves.size})", summary.reviewedMoves.size == moves.size)
+        assertTrue("Full game flag should be true", summary.fullGameAnalyzed)
+        // Mixed club play with e4 blunder should NOT inflate to 96-100%
+        assertTrue("Expected realistic White accuracy < 92%, got ${summary.whiteAccuracyPct}%", summary.whiteAccuracyPct < 92)
+        assertTrue("Expected realistic White Est ELO <= 2000, got ${summary.whiteEstElo}", summary.whiteEstElo <= 2000)
+    }
 }

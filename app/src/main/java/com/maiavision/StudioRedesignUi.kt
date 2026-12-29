@@ -1,6 +1,7 @@
 package com.maiavision
 
 import android.graphics.Color
+import android.graphics.RectF
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -18,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
@@ -65,6 +67,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -108,6 +111,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.LaunchedEffect
@@ -125,6 +129,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.SolidColor
@@ -275,7 +281,6 @@ internal fun ProSettingsDrawer(
     onToggleSoundAlerts: () -> Unit,
     onToggleAdBlock: () -> Unit,
     onToggleZenMode: () -> Unit,
-    onToggleDockedPanel: () -> Unit,
     onToggleAutoSwitchModel: () -> Unit,
     onActivateSlot: (MaiaModelSlot) -> Unit,
     onDownloadSlot: (MaiaModelSlot) -> Unit,
@@ -333,7 +338,10 @@ internal fun ProSettingsDrawer(
     onApplyRealismPreset: (String) -> Unit = {},
     onSetOpeningBookMode: (String) -> Unit = {},
     onApplyDisplayProfile: (String) -> Unit = {},
-    onSaveDisplayProfile: (String) -> Unit = {}
+    onSaveDisplayProfile: (String) -> Unit = {},
+    onDragPanelDelta: (Float, Float) -> Unit = { _, _ -> },
+    onDragPanelEnd: () -> Unit = {},
+    onDrawerBoundsChanged: (RectF?) -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     var activeSubScreen by remember { mutableStateOf(ProSubScreen.MAIN) }
@@ -345,6 +353,10 @@ internal fun ProSettingsDrawer(
     var activeColorPicker by remember { mutableStateOf<UniversalColorPickerTarget?>(null) }
     var pendingDeleteSlot by remember { mutableStateOf<MaiaModelSlot?>(null) }
 
+    DisposableEffect(Unit) {
+        onDispose { onDrawerBoundsChanged(null) }
+    }
+
     val drawerShape = when {
         isCompactSheet -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
         isDockedPanel -> RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
@@ -353,21 +365,26 @@ internal fun ProSettingsDrawer(
 
     BoxWithConstraints {
         val isWideTabletSheet = !isCompactSheet && !isDockedPanel && maxWidth >= 620.dp
+        val dockedWidth = if (maxWidth < 760.dp) 304.dp else 348.dp
         val drawerBaseMod = when {
             isCompactSheet -> Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.78f)
+                .fillMaxHeight(0.76f)
             isDockedPanel -> Modifier
-                .width(348.dp)
+                .width(dockedWidth)
                 .fillMaxHeight()
             else -> Modifier
-                .widthIn(min = 304.dp, max = if (isWideTabletSheet) 680.dp else 368.dp)
-                .padding(bottom = 58.dp)
+                .widthIn(min = 304.dp, max = if (isWideTabletSheet) 640.dp else 368.dp)
+                .heightIn(max = (maxHeight * 0.86f).coerceAtLeast(360.dp))
         }
 
         val hudAlpha = state.prefs.hudGlassOpacity.coerceIn(0.60f, 1.0f)
         Box(
             modifier = drawerBaseMod
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    onDrawerBoundsChanged(RectF(b.left, b.top, b.right, b.bottom))
+                }
                 .clip(drawerShape)
                 .background(
                     androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -387,18 +404,43 @@ internal fun ProSettingsDrawer(
                 .isolateOverlayTouches()
         ) {
             Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-                if (isCompactSheet) {
-                    Box(
+                if (!isDockedPanel) {
+                    val bn = LocalAppBn.current
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp, bottom = 2.dp),
-                        contentAlignment = Alignment.Center
+                            .pointerInput(isDockedPanel) {
+                                detectDragGestures(
+                                    onDragEnd = { onDragPanelEnd() },
+                                    onDragCancel = { onDragPanelEnd() }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    onDragPanelDelta(dragAmount.x, dragAmount.y)
+                                }
+                            }
+                            .padding(top = 7.dp, bottom = 3.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragIndicator,
+                            contentDescription = "Move Panel",
+                            tint = MvColors.TextMuted.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Box(
                             modifier = Modifier
-                                .size(width = 40.dp, height = 4.dp)
+                                .size(width = 42.dp, height = 4.dp)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(MvColors.SubtleBorder)
+                                .background(MvColors.PrimaryCyan.copy(alpha = 0.50f))
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (bn) "সরান" else "Drag",
+                            color = MvColors.TextMuted,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -410,9 +452,21 @@ internal fun ProSettingsDrawer(
                 ) { sub ->
                     when (sub) {
                         ProSubScreen.MAIN -> {
+                            val headerDragMod = if (!isDockedPanel) {
+                                Modifier.pointerInput(isDockedPanel) {
+                                    detectDragGestures(
+                                        onDragEnd = { onDragPanelEnd() },
+                                        onDragCancel = { onDragPanelEnd() }
+                                    ) { change, dragAmount ->
+                                        change.consume()
+                                        onDragPanelDelta(dragAmount.x, dragAmount.y)
+                                    }
+                                }
+                            } else Modifier
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(headerDragMod)
                                     .background(
                                         androidx.compose.ui.graphics.Brush.verticalGradient(
                                             listOf(pal.cardSurface, pal.cardSurfaceBottom)
@@ -651,7 +705,6 @@ internal fun ProSettingsDrawer(
                                                 onToggleSoundAlerts = onToggleSoundAlerts,
                                                 onToggleAdBlock = onToggleAdBlock,
                                                 onToggleZenMode = onToggleZenMode,
-                                                onToggleDockedPanel = onToggleDockedPanel,
                                                 onOpacityChange = onOpacityChange,
                                                 onOpacityCommit = onOpacityCommit,
                                                 onSelectThemeMode = onSelectThemeMode,
@@ -2437,7 +2490,6 @@ private fun ProDisplayTab(
     onToggleSoundAlerts: () -> Unit,
     onToggleAdBlock: () -> Unit,
     onToggleZenMode: () -> Unit,
-    onToggleDockedPanel: () -> Unit,
     onOpacityChange: (Float) -> Unit,
     onOpacityCommit: () -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
@@ -2992,15 +3044,6 @@ private fun ProDisplayTab(
             iconTint = MvColors.SuccessGreen,
             checked = state.zenMode,
             onToggle = onToggleZenMode
-        )
-        ProRowDivider()
-        ProSettingRow(
-            title = "Tablet Docked Side-Panel",
-            description = "Dock Studio flush to right edge",
-            icon = Icons.AutoMirrored.Rounded.ViewSidebar,
-            iconTint = MvColors.PrimaryCyan,
-            checked = state.dockedPanelMode,
-            onToggle = onToggleDockedPanel
         )
         ProRowDivider()
         ProSettingRow(

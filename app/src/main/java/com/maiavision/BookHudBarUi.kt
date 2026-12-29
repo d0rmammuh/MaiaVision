@@ -41,6 +41,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -133,7 +135,8 @@ internal fun MovableBookIndicatorBar(
     hudGlassOpacity: Float = 0.94f,
     onSaveOffset: (Float, Float) -> Unit,
     onResetOffset: () -> Unit,
-    onOpenPlayTab: () -> Unit
+    onOpenPlayTab: () -> Unit,
+    onBoundsChanged: (android.graphics.RectF) -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     val boardW = boardRightPx - boardLeftPx
@@ -198,6 +201,10 @@ internal fun MovableBookIndicatorBar(
             .offset { IntOffset(safeX.roundToInt(), safeY.roundToInt()) }
             .onSizeChanged { barSize = it }
             .width(barWidthDp)
+            .onGloballyPositioned { coords ->
+                val b = coords.boundsInRoot()
+                onBoundsChanged(android.graphics.RectF(b.left, b.top, b.right, b.bottom))
+            }
             .isolateOverlayTouches()
             .pointerInput(defaultX, defaultY, overlaySize, barSize) {
                 detectDragGestures(

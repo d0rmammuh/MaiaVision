@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
@@ -55,6 +56,7 @@ import com.maiavision.chess.GameReviewTracker
 import com.maiavision.chess.HangingPieceInfo
 import com.maiavision.chess.ImmediateThreat
 import com.maiavision.chess.KingEscapeInfo
+import com.maiavision.chess.LocalTacticalEvaluator
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveClassification
 import com.maiavision.chess.MoveGenerator
@@ -153,6 +155,10 @@ class WebChessActivity : ComponentActivity() {
     @Volatile private var soundAlertsEnabled: Boolean = true
     @Volatile private var showPassedPawns: Boolean = true
     @Volatile private var dockedPanelMode: Boolean = false
+    private val overlayTouchBounds = java.util.concurrent.ConcurrentHashMap<String, RectF>()
+    private var composeHudRef: View? = null
+    private var currentDockedPanelPx: Int = 0
+    private var fullReviewJob: Job? = null
     @Volatile private var autoSwitchModelByTc: Boolean = true
     @Volatile private var manualSlotPinnedThisGame: Boolean = false
     @Volatile private var showOnBoardTelemetryHud: Boolean = true
@@ -369,6 +375,8 @@ class WebChessActivity : ComponentActivity() {
         val initialCustomProfiles = BotProfiles.loadCustom(studioSp)
         val savedDockX = studioSp.getFloat("dock_offset_x", 0f)
         val savedDockY = studioSp.getFloat("dock_offset_y", 0f)
+        val savedPanelX = studioSp.getFloat("panel_offset_x", 0f)
+        val savedPanelY = studioSp.getFloat("panel_offset_y", 0f)
         val savedBookBarX = studioSp.getFloat("book_bar_x", 0f)
         val savedBookBarY = studioSp.getFloat("book_bar_y", 0f)
         val initialShowBookBar = studioSp.getBoolean("show_book_indicator_bar", true)
@@ -377,7 +385,8 @@ class WebChessActivity : ComponentActivity() {
         val savedThemeMode = AppThemeMode.fromName(studioSp.getString("theme_mode", null))
         soundAlertsEnabled = studioSp.getBoolean("sound_alerts", true)
         showPassedPawns = studioSp.getBoolean("show_passed_pawns", true)
-        dockedPanelMode = studioSp.getBoolean("docked_panel_mode", false)
+        val isTabletScreen = resources.configuration.screenWidthDp >= 600
+        dockedPanelMode = isTabletScreen
         autoSwitchModelByTc = studioSp.getBoolean("auto_switch_model_tc", true)
         showOnBoardTelemetryHud = studioSp.getBoolean("show_onboard_telemetry_hud", true)
         rootAntiKillRam = studioSp.getBoolean("root_anti_kill_ram", false)
@@ -395,6 +404,8 @@ class WebChessActivity : ComponentActivity() {
             zenMode = zenMode,
             savedDockX = savedDockX,
             savedDockY = savedDockY,
+            savedPanelX = savedPanelX,
+            savedPanelY = savedPanelY,
             savedBookBarX = savedBookBarX,
             savedBookBarY = savedBookBarY,
             showBookIndicatorBar = initialShowBookBar,
@@ -404,6 +415,7 @@ class WebChessActivity : ComponentActivity() {
             soundAlertsEnabled = soundAlertsEnabled,
             showPassedPawns = showPassedPawns,
             dockedPanelMode = dockedPanelMode,
+            isPanelOpen = isTabletScreen,
             autoSwitchModelByTc = autoSwitchModelByTc,
             showOnBoardTelemetryHud = showOnBoardTelemetryHud,
             rootAntiKillRam = rootAntiKillRam,
@@ -442,7 +454,24 @@ class WebChessActivity : ComponentActivity() {
         val savedUrl = studioSp.getString("last_url", URL_CHESS_COM) ?: URL_CHESS_COM
         val startUrl = sanitizeChessUrl(intent.getStringExtra(EXTRA_START_URL) ?: savedUrl)
 
-        val rootContainer = FrameLayout(this).apply {
+        val touchPadPx = 4f * resources.displayMetrics.density
+        val rootContainer = TouchGuardedRootLayout(
+            context = this,
+            isModalBlockingAll = {
+                hudState.isReviewOpen ||
+                    hudState.isChangelogOpen ||
+                    (hudState.isPanelOpen && resources.configuration.screenWidthDp < 600)
+            },
+            hitOverlayRect = { tx, ty ->
+                overlayTouchBounds.values.any { r ->
+                    tx >= r.left - touchPadPx &&
+                        tx <= r.right + touchPadPx &&
+                        ty >= r.top - touchPadPx &&
+                        ty <= r.bottom + touchPadPx
+                }
+            },
+            composeTargetProvider = { composeHudRef ?: webView }
+        ).apply {
             setBackgroundColor(Color.parseColor("#0B1120"))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -711,14 +740,21 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onOpenReview = {
                             if (hudState.botEnabled) pauseBot(botUiText("Paused: Game Review open", "গেম রিভিউ খোলা — বট বিরতি"))
+                            val snap = gameReview.summary()
                             hudState = hudState.copy(
                                 isReviewOpen = true,
                                 isPanelOpen = false,
-                                reviewSummary = gameReview.summary()
+                                reviewSummary = snap
                             )
+                            if (snap.moveCount > 0 && (!snap.fullGameAnalyzed || snap.reviewedMoves.size < snap.moveCount)) {
+                                runFullGameReviewAnalysis()
+                            }
                         },
                         onCloseReview = {
-                            hudState = hudState.copy(isReviewOpen = false)
+                            hudState = hudState.copy(
+                                isReviewOpen = false,
+                                isPanelOpen = resources.configuration.screenWidthDp >= 600
+                            )
                         },
                         onJumpToPly = { plyIdx ->
                             jumpToMoveOnWebSite(plyIdx)
@@ -739,12 +775,14 @@ class WebChessActivity : ComponentActivity() {
                         onCheckAppUpdate = { checkForGitHubUpdate() },
                         onToggleSoundAlerts = { toggleSoundAlerts() },
                         onTogglePassedPawns = { togglePassedPawns() },
-                        onToggleDockedPanel = { toggleDockedPanel() },
                         onOpenChangelog = {
                             hudState = hudState.copy(isChangelogOpen = true, isPanelOpen = false)
                         },
                         onCloseChangelog = {
-                            hudState = hudState.copy(isChangelogOpen = false)
+                            hudState = hudState.copy(
+                                isChangelogOpen = false,
+                                isPanelOpen = resources.configuration.screenWidthDp >= 600
+                            )
                         },
                         onCycleSlot = { cycleNextInstalledSlot() },
                         onActivateSlot = { slot -> switchToSlot(slot) },
@@ -927,7 +965,17 @@ class WebChessActivity : ComponentActivity() {
                             scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
                         },
                         onApplyDisplayProfile = { profileId -> applyDisplayProfile(profileId) },
-                        onSaveDisplayProfile = { profileId -> saveDisplayProfile(profileId) }
+                        onSaveDisplayProfile = { profileId -> saveDisplayProfile(profileId) },
+                        onSavePanelOffset = { px, py -> savePanelOffset(px, py) },
+                        onReanalyzeFullGame = { runFullGameReviewAnalysis() },
+                        onReportOverlayBounds = { key, rect ->
+                            if (rect == null || rect.width() <= 1f || rect.height() <= 1f) {
+                                overlayTouchBounds.remove(key)
+                            } else {
+                                overlayTouchBounds[key] = rect
+                            }
+                        },
+                        onDockedPanelWidthPxChange = { widthPx -> applyDockedWebViewSplit(widthPx) }
                     )
                 }
             }
@@ -937,14 +985,20 @@ class WebChessActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (hudState.isChangelogOpen) {
-                    hudState = hudState.copy(isChangelogOpen = false)
+                    hudState = hudState.copy(
+                        isChangelogOpen = false,
+                        isPanelOpen = resources.configuration.screenWidthDp >= 600
+                    )
                     return
                 }
                 if (hudState.isReviewOpen) {
-                    hudState = hudState.copy(isReviewOpen = false)
+                    hudState = hudState.copy(
+                        isReviewOpen = false,
+                        isPanelOpen = resources.configuration.screenWidthDp >= 600
+                    )
                     return
                 }
-                if (hudState.isPanelOpen) {
+                if (hudState.isPanelOpen && !dockedPanelMode) {
                     hudState = hudState.copy(isPanelOpen = false)
                     return
                 }
@@ -965,6 +1019,7 @@ class WebChessActivity : ComponentActivity() {
             }
         })
 
+        composeHudRef = composeHud
         rootContainer.addView(webView)
         rootContainer.addView(arrowCanvas)
         rootContainer.addView(composeHud)
@@ -1082,6 +1137,157 @@ class WebChessActivity : ComponentActivity() {
         return boardBefore?.let { MoveGenerator.generateLegalMoves(it).size } ?: 0
     }
 
+    private fun gradeLiveMoveTactically(
+        plyIdx: Int,
+        boardBefore: ChessBoard,
+        playedMove: Move,
+        movedBy: com.maiavision.chess.Color,
+        wasBook: Boolean,
+        targetSquare: Square,
+        complexityScore: Int,
+        oppEloRef: Int?
+    ) {
+        val fenAfter = try { boardBefore.applyMove(playedMove).toFen() } catch (_: Exception) { "" }
+        val viewerWhite = effectiveAccuracySideIsWhite()
+        val trackColor = if (viewerWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
+        val isTrackedSide = (movedBy == trackColor) ||
+            (hudState.botEnabled && currentPrefs.botPlayMode == BotPlayMode.BOTH)
+        gameReview.setOpponentReferenceElo(oppEloRef)
+
+        lifecycleScope.launch(Dispatchers.Default) {
+            val eval = LocalTacticalEvaluator.evaluatePlayedMove(
+                boardBefore = boardBefore,
+                playedMove = playedMove,
+                depth = 2
+            )
+            val secondGapPct = eval.secondBestWhiteCp?.let { cp2 ->
+                abs(
+                    gameReview.whiteWinProbability(eval.beforeWhiteCp) -
+                        gameReview.whiteWinProbability(cp2)
+                )
+            } ?: 0f
+
+            val cls = gameReview.classifyAndRecordMove(
+                newEvalWhiteCp = eval.afterWhiteCp,
+                movedBy = movedBy,
+                isBookMove = wasBook,
+                matchedEngineBest = eval.matchedObjectiveBest,
+                wasMaterialSacrifice = eval.isRealSacrifice,
+                secondBestWinGapPct = secondGapPct,
+                playedUci = playedMove.toUci(),
+                bestUci = eval.bestMove?.toUci(),
+                newEvalWhiteMate = eval.afterWhiteMate,
+                previousEvalWhiteCp = eval.beforeWhiteCp,
+                previousEvalWhiteMate = eval.beforeWhiteMate,
+                legalMoveCount = eval.legalMoveCount,
+                plyIndexOverride = plyIdx,
+                trustMatchedBestAsZeroLoss = true
+            )
+            val summary = gameReview.summary()
+            val lastAcc = summary.reviewedMoves.firstOrNull { it.plyIndex == plyIdx }?.accuracyPct
+            val deltaPawns = gameReview.lastDeltaPawns ?: 0f
+            val tier = MoveBadgeTier.fromClassification(cls)
+
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (fenAfter.isNotEmpty()) {
+                    positionEvalCpCache[fenAfter] = eval.afterWhiteCp
+                    positionEvalMateCache[fenAfter] = eval.afterWhiteMate
+                }
+                prevEvalWhiteCp = eval.afterWhiteCp
+
+                if (isTrackedSide && lastAcc != null) {
+                    if (complexityScore >= 52) complexMoveAccuracies.add(lastAcc)
+                    else easyMoveAccuracies.add(lastAcc)
+                }
+
+                tiltMomentum = if (isTrackedSide) {
+                    when (cls) {
+                        MoveClassification.BRILLIANT, MoveClassification.GREAT -> (tiltMomentum * 0.6f + 0.45f).coerceIn(-1f, 1f)
+                        MoveClassification.BEST, MoveClassification.EXCELLENT -> (tiltMomentum * 0.7f + 0.15f).coerceIn(-1f, 1f)
+                        MoveClassification.MISTAKE -> (tiltMomentum * 0.6f - 0.35f).coerceIn(-1f, 1f)
+                        MoveClassification.BLUNDER, MoveClassification.MISS -> (tiltMomentum * 0.5f - 0.55f).coerceIn(-1f, 1f)
+                        else -> (tiltMomentum * 0.8f).coerceIn(-1f, 1f)
+                    }
+                } else {
+                    if (cls == MoveClassification.BLUNDER) (tiltMomentum * 0.6f + 0.30f).coerceIn(-1f, 1f) else tiltMomentum
+                }
+
+                if (lastMoveToSquare == targetSquare && lastPlayedUci == playedMove.toUci()) {
+                    activeMoveBadge = LiveMoveBadge(
+                        targetSquare = targetSquare,
+                        tier = tier,
+                        deltaPawns = gameReview.lastDeltaPawns
+                    )
+                }
+
+                val oppSevereMistake = (!isTrackedSide) &&
+                    (cls == MoveClassification.BLUNDER || (cls == MoveClassification.MISTAKE && abs(deltaPawns) >= 1.5f))
+                val nextBanner = if (oppSevereMistake) {
+                    if (currentPrefs.blunderVibrationEnabled) triggerDoubleTapHaptic()
+                    playMicroAlert(2)
+                    if (cls == MoveClassification.BLUNDER) {
+                        botUiText("⚡ Opp Blundered! Punish now", "⚡ প্রতিপক্ষের বড় ভুল! শাস্তি দিন")
+                    } else {
+                        botUiText("⚡ Opp Mistake! Strong reply ready", "⚡ প্রতিপক্ষের ভুল! শক্ত জবাব আছে")
+                    }
+                } else {
+                    if (cls == MoveClassification.BLUNDER && currentPrefs.blunderVibrationEnabled) {
+                        triggerBlunderHaptic()
+                    }
+                    null
+                }
+
+                hudState = hudState.copy(
+                    lastBadge = activeMoveBadge,
+                    reviewSummary = summary,
+                    accuracyPct = summary.estimatedAccuracyPct,
+                    moveCount = summary.moveCount,
+                    opponentBlunderBanner = nextBanner
+                )
+                pushCanvasState()
+            }
+        }
+    }
+
+    private fun runFullGameReviewAnalysis(searchDepth: Int = 2) {
+        val snapshot = gameReview.getUciMoves()
+        if (snapshot.isEmpty()) {
+            hudState = hudState.copy(isAnalyzingFullGame = false, fullReviewProgressPct = 100)
+            return
+        }
+        fullReviewJob?.cancel()
+        hudState = hudState.copy(isAnalyzingFullGame = true, fullReviewProgressPct = 0)
+        val oppEloRef = hudState.opponentRating
+        fullReviewJob = lifecycleScope.launch(Dispatchers.Default) {
+            var lastReportedPct = -1
+            val built = gameReview.computeFullGameAnalysis(
+                movesSnapshot = snapshot,
+                searchDepth = searchDepth,
+                oppElo = oppEloRef,
+                onProgress = { done, total ->
+                    val pct = if (total > 0) ((done * 100f) / total).roundToInt().coerceIn(0, 99) else 100
+                    if (pct - lastReportedPct >= 5 || done == total) {
+                        lastReportedPct = pct
+                        runOnUiThread {
+                            if (!isDestroyed) hudState = hudState.copy(fullReviewProgressPct = pct)
+                        }
+                    }
+                }
+            )
+            runOnUiThread {
+                if (!isDestroyed) {
+                    hudState = hudState.copy(
+                        reviewSummary = built,
+                        accuracyPct = built.estimatedAccuracyPct,
+                        isAnalyzingFullGame = false,
+                        fullReviewProgressPct = 100
+                    )
+                }
+            }
+        }
+    }
+
     private fun handleIncomingEvaluation(res: AnalysisResult) {
         if (res.isAnalyzing) return
         val mateVal = res.evalWhiteMate
@@ -1091,91 +1297,11 @@ class WebChessActivity : ComponentActivity() {
             cpVal != null -> cpVal
             else -> return
         }
-
-        val targetSq = lastMoveToSquare
-        if (pendingBadgeEval && targetSq != null && (pendingBadgeFen.isEmpty() || res.fen == pendingBadgeFen)) {
-            pendingBadgeEval = false
-            val beforeCp = evalBeforePendingMoveCp ?: prevEvalWhiteCp
-            val beforeMate = evalBeforePendingMoveMate
-            prevEvalWhiteCp = newCp
+        pendingBadgeEval = false
+        if (prevEvalWhiteCp == null) prevEvalWhiteCp = newCp
+        if (res.fen.isNotEmpty()) {
             positionEvalCpCache[res.fen] = newCp
             positionEvalMateCache[res.fen] = mateVal
-            val legalBeforeCount = prevBoardLegalMoveCountForReview()
-
-            val cls = gameReview.classifyAndRecordMove(
-                newEvalWhiteCp = newCp,
-                movedBy = lastMovedByColor,
-                isBookMove = lastMoveWasBook,
-                matchedEngineBest = lastMoveWasBook || lastMoveMatchedBest,
-                wasMaterialSacrifice = lastMoveWasSacrifice,
-                secondBestWinGapPct = lastMoveSecondBestGapPct,
-                playedUci = lastPlayedUci,
-                bestUci = lastBestBeforeMove,
-                newEvalWhiteMate = mateVal,
-                previousEvalWhiteCp = beforeCp,
-                previousEvalWhiteMate = beforeMate,
-                legalMoveCount = legalBeforeCount
-            )
-            val tier = MoveBadgeTier.fromClassification(cls)
-
-            activeMoveBadge = LiveMoveBadge(
-                targetSquare = targetSq,
-                tier = tier,
-                deltaPawns = gameReview.lastDeltaPawns
-            )
-
-            val trackColor = if (effectiveAccuracySideIsWhite()) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
-            val isTrackedSide = (lastMovedByColor == trackColor) ||
-                (hudState.botEnabled && currentPrefs.botPlayMode == BotPlayMode.BOTH)
-            if (isTrackedSide) {
-                val lastAcc = gameReview.summary().reviewedMoves.lastOrNull()?.accuracyPct
-                if (lastAcc != null) {
-                    if (pendingMoveComplexityScore >= 52) {
-                        complexMoveAccuracies.add(lastAcc)
-                    } else {
-                        easyMoveAccuracies.add(lastAcc)
-                    }
-                }
-            }
-            // Feature #8: Track Human Tilt / Momentum across recent moves
-            val deltaPawns = gameReview.lastDeltaPawns ?: 0f
-            tiltMomentum = if (isTrackedSide) {
-                when (cls) {
-                    MoveClassification.BRILLIANT, MoveClassification.GREAT -> (tiltMomentum * 0.6f + 0.45f).coerceIn(-1f, 1f)
-                    MoveClassification.BEST, MoveClassification.EXCELLENT -> (tiltMomentum * 0.7f + 0.15f).coerceIn(-1f, 1f)
-                    MoveClassification.MISTAKE -> (tiltMomentum * 0.6f - 0.35f).coerceIn(-1f, 1f)
-                    MoveClassification.BLUNDER, MoveClassification.MISS -> (tiltMomentum * 0.5f - 0.55f).coerceIn(-1f, 1f)
-                    else -> (tiltMomentum * 0.8f).coerceIn(-1f, 1f)
-                }
-            } else {
-                if (cls == MoveClassification.BLUNDER) (tiltMomentum * 0.6f + 0.30f).coerceIn(-1f, 1f) else tiltMomentum
-            }
-
-            val oppSevereMistake = (!isTrackedSide) &&
-                (cls == MoveClassification.BLUNDER || (cls == MoveClassification.MISTAKE && abs(deltaPawns) >= 1.5f))
-            if (oppSevereMistake) {
-                val msg = if (cls == MoveClassification.BLUNDER) {
-                    botUiText("⚡ Opp Blundered! Punish now", "⚡ প্রতিপক্ষের বড় ভুল! শাস্তি দিন")
-                } else {
-                    botUiText("⚡ Opp Mistake! Strong reply ready", "⚡ প্রতিপক্ষের ভুল! শক্ত জবাব আছে")
-                }
-                hudState = hudState.copy(opponentBlunderBanner = msg)
-                if (currentPrefs.blunderVibrationEnabled) triggerDoubleTapHaptic()
-                playMicroAlert(2)
-            } else {
-                if (hudState.opponentBlunderBanner != null) {
-                    hudState = hudState.copy(opponentBlunderBanner = null)
-                }
-                if (cls == MoveClassification.BLUNDER && currentPrefs.blunderVibrationEnabled) {
-                    triggerBlunderHaptic()
-                }
-            }
-        } else {
-            if (prevEvalWhiteCp == null) prevEvalWhiteCp = newCp
-            if (res.fen.isNotEmpty()) {
-                positionEvalCpCache[res.fen] = newCp
-                positionEvalMateCache[res.fen] = mateVal
-            }
         }
 
         if (res.fen.isNotEmpty() && res.fen == lastFen) {
@@ -1619,6 +1745,8 @@ class WebChessActivity : ComponentActivity() {
         historyBuffer.clear()
         pendingMoveComplexityScore = 25
         if (currentPrefs.botOpeningVariety) persistOpeningVarietyIfEnabled()
+        fullReviewJob?.cancel()
+        fullReviewJob = null
         gameReview.reset()
         cooldownRetryJob?.cancel()
         cooldownRetryJob = null
@@ -1643,6 +1771,8 @@ class WebChessActivity : ComponentActivity() {
             wdlProbs = WdlProbs(),
             evalScore = "0.0",
             whiteWinPct = 50,
+            isAnalyzingFullGame = false,
+            fullReviewProgressPct = 0,
             reviewSummary = gameReview.summary(),
             realismSnapshot = HumanRealismSnapshot(
                 targetElo = currentPrefs.maiaElo1,
@@ -1696,6 +1826,8 @@ class WebChessActivity : ComponentActivity() {
         tacticalMotifs = emptyList()
         historyBuffer.clear()
         if (currentPrefs.botOpeningVariety) persistOpeningVarietyIfEnabled()
+        fullReviewJob?.cancel()
+        fullReviewJob = null
         gameReview.reset()
         cooldownRetryJob?.cancel()
         cooldownRetryJob = null
@@ -3666,6 +3798,39 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
+    private fun savePanelOffset(px: Float, py: Float) {
+        val cx = px.coerceIn(-2000f, 2000f)
+        val cy = py.coerceIn(-2000f, 2000f)
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putFloat("panel_offset_x", cx)
+            .putFloat("panel_offset_y", cy)
+            .apply()
+        if (hudState.savedPanelX != cx || hudState.savedPanelY != cy) {
+            hudState = hudState.copy(savedPanelX = cx, savedPanelY = cy)
+        }
+    }
+
+    private fun applyDockedWebViewSplit(widthPx: Int) {
+        val safeW = widthPx.coerceAtLeast(0)
+        if (currentDockedPanelPx == safeW) return
+        currentDockedPanelPx = safeW
+        val webLp = webView.layoutParams as? FrameLayout.LayoutParams
+        val arrowLp = arrowCanvas.layoutParams as? FrameLayout.LayoutParams
+        if (webLp != null && webLp.rightMargin != safeW) {
+            webLp.rightMargin = safeW
+            webView.layoutParams = webLp
+        }
+        if (arrowLp != null && arrowLp.rightMargin != safeW) {
+            arrowLp.rightMargin = safeW
+            arrowCanvas.layoutParams = arrowLp
+        }
+        webView.postDelayed({
+            if (!isDestroyed) {
+                webView.evaluateJavascript("if (window.__maiaForceTick) window.__maiaForceTick();", null)
+            }
+        }, 120L)
+    }
+
     private fun saveFloatingPanelConfig(scale: Float, mode: String) {
         val clampedScale = scale.coerceIn(0.50f, 1.25f)
         val normalizedMode = FloatingPanelMode.fromString(mode).name
@@ -4369,13 +4534,6 @@ class WebChessActivity : ComponentActivity() {
         pushCanvasState()
     }
 
-    private fun toggleDockedPanel() {
-        dockedPanelMode = !dockedPanelMode
-        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
-            .putBoolean("docked_panel_mode", dockedPanelMode).apply()
-        hudState = hudState.copy(dockedPanelMode = dockedPanelMode)
-    }
-
     private fun toggleAutoSwitchModelByTc() {
         autoSwitchModelByTc = !autoSwitchModelByTc
         getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
@@ -4967,10 +5125,22 @@ class WebChessActivity : ComponentActivity() {
                 ) {
                     lastMoveWasSacrifice = true
                 }
+
+                val complexityNow = HumanRealismEngine.computeComplexityScore(prevBoard)
+                pendingMoveComplexityScore = complexityNow
+                gradeLiveMoveTactically(
+                    plyIdx = (uciMoves.size - 1).coerceAtLeast(0),
+                    boardBefore = prevBoard,
+                    playedMove = transitionMove,
+                    movedBy = lastMovedByColor,
+                    wasBook = lastMoveWasBook,
+                    targetSquare = transitionMove.to,
+                    complexityScore = complexityNow,
+                    oppEloRef = oppRating ?: hudState.opponentRating
+                )
             }
             pendingBadgeFen = positionKey
-            pendingBadgeEval = lastMoveToSquare != null
-            pendingMoveComplexityScore = HumanRealismEngine.computeComplexityScore(prevBoard)
+            pendingBadgeEval = false
             evalBeforePendingMoveCp = positionEvalCpCache[lastFen] ?: prevEvalWhiteCp
             evalBeforePendingMoveMate = positionEvalMateCache[lastFen]
         }
@@ -5133,5 +5303,43 @@ class WebChessActivity : ComponentActivity() {
                 putExtra(EXTRA_START_URL, url)
             })
         }
+    }
+}
+
+private class TouchGuardedRootLayout(
+    context: Context,
+    private val isModalBlockingAll: () -> Boolean,
+    private val hitOverlayRect: (Float, Float) -> Boolean,
+    private val composeTargetProvider: () -> View
+) : FrameLayout(context) {
+    private var gestureLockedToOverlay = false
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            gestureLockedToOverlay = isModalBlockingAll() || hitOverlayRect(ev.x, ev.y)
+        }
+        val pointerHit = action == MotionEvent.ACTION_POINTER_DOWN &&
+            ev.actionIndex in 0 until ev.pointerCount &&
+            hitOverlayRect(ev.getX(ev.actionIndex), ev.getY(ev.actionIndex))
+        if (gestureLockedToOverlay || pointerHit) {
+            composeTargetProvider().dispatchTouchEvent(ev)
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                gestureLockedToOverlay = false
+            }
+            return true
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            gestureLockedToOverlay = false
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (isModalBlockingAll() || hitOverlayRect(event.x, event.y)) {
+            composeTargetProvider().dispatchGenericMotionEvent(event)
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
     }
 }

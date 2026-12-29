@@ -1,8 +1,6 @@
 package com.maiavision
 
 import android.graphics.Color as AndroidColor
-import android.graphics.Paint
-import android.graphics.Typeface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,9 +44,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,7 +71,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -80,20 +78,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.maiavision.chess.ChessBoard
-import com.maiavision.chess.Color as ChessColor
 import com.maiavision.chess.GameReviewSummary
 import com.maiavision.chess.KeyMoment
-import com.maiavision.chess.Move
 import com.maiavision.chess.MoveClassification
-import com.maiavision.chess.Piece
-import com.maiavision.chess.PieceType
 import com.maiavision.chess.ReviewedMove
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private fun reviewBadgeDrawable(c: MoveClassification): Int = when (c) {
     MoveClassification.BRILLIANT -> R.drawable.ic_move_brilliant
@@ -111,25 +101,6 @@ private fun reviewBadgeDrawable(c: MoveClassification): Int = when (c) {
 private fun formatCpScore(cp: Int): String {
     val pawns = cp / 100.0
     return if (pawns >= 0) String.format("+%.1f", pawns) else String.format("%.1f", pawns)
-}
-
-private fun pieceUnicodeSymbol(piece: Piece): String = when (piece.type) {
-    PieceType.KING -> if (piece.color == ChessColor.WHITE) "♔" else "♚"
-    PieceType.QUEEN -> if (piece.color == ChessColor.WHITE) "♕" else "♛"
-    PieceType.ROOK -> if (piece.color == ChessColor.WHITE) "♖" else "♜"
-    PieceType.BISHOP -> if (piece.color == ChessColor.WHITE) "♗" else "♝"
-    PieceType.KNIGHT -> if (piece.color == ChessColor.WHITE) "♘" else "♞"
-    PieceType.PAWN -> if (piece.color == ChessColor.WHITE) "♙" else "♟"
-}
-
-private fun reconstructBoardBeforePly(uciMoves: List<String>, targetPly: Int): ChessBoard {
-    var board = ChessBoard.startingPosition()
-    val limit = targetPly.coerceIn(0, uciMoves.size)
-    for (i in 0 until limit) {
-        val mv = Move.fromUci(uciMoves[i]) ?: break
-        board = board.applyMove(mv)
-    }
-    return board
 }
 
 private fun buildCoachTakeaway(summary: GameReviewSummary): String {
@@ -154,21 +125,21 @@ private fun buildCoachTakeaway(summary: GameReviewSummary): String {
 }
 
 /**
- * Maia Vision v18.2 — Responsive Independent Scrollable Glass Game Review Modal.
+ * Maia Vision v26.0 — Pure Authentic Chess.com / Lichess Glass Game Review Modal.
  *
- * - Tablet: ~60% width (420..560dp), 91% max height. Phone: 94% width, 91% max height.
- * - Pinned Header & Pinned Footer (Copy Full PGN); middle content scrolls independently
- *   with a subtle neon right-edge scrollbar and complete touch isolation from the WebView.
+ * - Full-game tactical engine analysis with live progress indicator (zero skipped moves).
  * - Interactive Eval Graph (tap/scrub + turning point dot), White vs Black accuracy rings + Est. Rating,
- *   Game Phase Breakdown, Tap-to-Filter Move Quality accordion, and In-Modal Mini Chessboard Replay
- *   with Played vs Best arrows + live site Jump-to-Move.
+ *   Game Phase Breakdown, Tap-to-Filter 10-Tier Move Quality accordion, and clean Move Summary card
+ *   with live site Jump-to-Move (no redundant mini chessboard).
  */
 @Composable
 internal fun GameReviewModal(
     summary: GameReviewSummary,
     openingName: String,
-    isFlipped: Boolean,
     uiLanguageBn: Boolean = false,
+    isAnalyzingFullGame: Boolean = false,
+    fullReviewProgressPct: Int = 0,
+    onReanalyzeFullGame: () -> Unit = {},
     onCopyPgn: () -> Unit,
     onJumpToPly: (Int) -> Unit,
     onClose: () -> Unit
@@ -409,17 +380,85 @@ internal fun GameReviewModal(
                                 .padding(end = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // Inline Interactive Mini Chessboard Replay (opens when user taps Play/Inspect on any move)
+                            // Full-Game Tactical Engine Status & Re-Analyze Trigger
+                            if (summary.moveCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = pal.elevatedSurface,
+                                    border = BorderStroke(1.dp, if (isAnalyzingFullGame) pal.primary.copy(alpha = 0.55f) else pal.subtleBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (isAnalyzingFullGame) {
+                                                    AppStrings.t(LocalAppBn.current, "Analyzing full game… ${fullReviewProgressPct}%")
+                                                } else if (summary.fullGameAnalyzed) {
+                                                    AppStrings.t(LocalAppBn.current, "Full Game Analyzed (${summary.reviewedMoves.size}/${summary.moveCount} moves)")
+                                                } else {
+                                                    AppStrings.t(LocalAppBn.current, "Live Graded (${summary.reviewedMoves.size}/${summary.moveCount} moves)")
+                                                },
+                                                color = if (isAnalyzingFullGame) pal.primary else pal.textPrimary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (!isAnalyzingFullGame) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = pal.primary.copy(alpha = 0.16f),
+                                                    border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.48f)),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable { onReanalyzeFullGame() }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = pal.primary, modifier = Modifier.size(13.dp))
+                                                        Text(
+                                                            text = AppStrings.t(LocalAppBn.current, "Analyze All"),
+                                                            color = pal.primary,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (isAnalyzingFullGame) {
+                                            LinearProgressIndicator(
+                                                progress = { (fullReviewProgressPct / 100f).coerceIn(0f, 1f) },
+                                                color = pal.primary,
+                                                trackColor = pal.subtleBorder.copy(alpha = 0.45f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(99.dp))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Inline Pure Text Move Summary (no redundant mini chessboard)
                             AnimatedVisibility(
                                 visible = inspectedMove != null,
-                                enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                                exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
+                                enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+                                exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
                             ) {
                                 inspectedMove?.let { mv ->
-                                    MiniBoardReplayCard(
+                                    SelectedMoveSummaryCard(
                                         move = mv,
-                                        uciMoves = summary.uciMoves,
-                                        isFlipped = isFlipped,
                                         allReviewed = summary.reviewedMoves,
                                         onSelectMove = { inspectedMove = it },
                                         onJumpOnSite = { onJumpToPly(mv.plyIndex) },
@@ -1337,21 +1376,14 @@ private fun KeyMomentItemRow(
 }
 
 @Composable
-private fun MiniBoardReplayCard(
+private fun SelectedMoveSummaryCard(
     move: ReviewedMove,
-    uciMoves: List<String>,
-    isFlipped: Boolean,
     allReviewed: List<ReviewedMove>,
     onSelectMove: (ReviewedMove) -> Unit,
     onJumpOnSite: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val pal = LocalMvPalette.current
-    val boardBefore = remember(uciMoves, move.plyIndex) {
-        reconstructBoardBeforePly(uciMoves, move.plyIndex)
-    }
-    val playedMv = remember(move.playedUci) { Move.fromUci(move.playedUci) }
-    val bestMv = remember(move.bestUci) { move.bestUci?.let { Move.fromUci(it) } }
     val currentListIdx = allReviewed.indexOfFirst { it.plyIndex == move.plyIndex }
     val sideTag = if (move.movedByWhite) "White" else "Black"
     val badgeCol = Color(AndroidColor.parseColor(move.classification.colorHex))
@@ -1390,8 +1422,12 @@ private fun MiniBoardReplayCard(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
+                        val winNote = if (move.winLossPct >= 1f) " • -${move.winLossPct.roundToInt()}% Win" else ""
                         Text(
-                            text = AppStrings.t(LocalAppBn.current, "Eval: ${formatCpScore(move.evalBeforeCp)} → ${formatCpScore(move.evalAfterCp)}"),
+                            text = AppStrings.t(
+                                LocalAppBn.current,
+                                "Eval: ${formatCpScore(move.evalBeforeCp)} → ${formatCpScore(move.evalAfterCp)} • ${move.accuracyPct}% Acc (${move.centipawnLoss} CPL$winNote)"
+                            ),
                             color = badgeCol,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1410,13 +1446,13 @@ private fun MiniBoardReplayCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = pal.danger.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, pal.danger.copy(alpha = 0.45f)),
+                    color = badgeCol.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, badgeCol.copy(alpha = 0.45f)),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = AppStrings.t(LocalAppBn.current, "Played: ${move.playedUci}"),
-                        color = pal.danger,
+                        color = badgeCol,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -1436,96 +1472,6 @@ private fun MiniBoardReplayCard(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                         )
-                    }
-                }
-            }
-
-            // Crisp Mini Chessboard with Played (Red) & Best (Emerald) Arrows
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .aspectRatio(1f)
-                    .align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(1.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val sq = size.width / 8f
-                    val lightSq = pal.miniBoardLightSq
-                    val darkSq = pal.miniBoardDarkSq
-
-                    for (vRow in 0..7) {
-                        for (vCol in 0..7) {
-                            val isLight = (vRow + vCol) % 2 == 0
-                            drawRect(
-                                color = if (isLight) lightSq else darkSq,
-                                topLeft = Offset(vCol * sq, vRow * sq),
-                                size = Size(sq, sq)
-                            )
-                        }
-                    }
-
-                    // Draw pieces via native canvas for razor-sharp Unicode chess glyphs
-                    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        textAlign = Paint.Align.CENTER
-                        textSize = sq * 0.72f
-                        typeface = Typeface.DEFAULT_BOLD
-                    }
-                    val fm = textPaint.fontMetrics
-                    val yOffset = -(fm.ascent + fm.descent) / 2f
-
-                    for (idx in 0 until 64) {
-                        val p = boardBefore.pieceAtIndex(idx) ?: continue
-                        val file = idx and 7
-                        val rank = idx ushr 3
-                        val vCol = if (isFlipped) 7 - file else file
-                        val vRow = if (isFlipped) rank else 7 - rank
-                        val cx = (vCol + 0.5f) * sq
-                        val cy = (vRow + 0.5f) * sq + yOffset
-
-                        textPaint.color = AndroidColor.argb(140, 0, 0, 0)
-                        drawContext.canvas.nativeCanvas.drawText(pieceUnicodeSymbol(p), cx + 1.5f, cy + 2f, textPaint)
-                        textPaint.color = if (p.color == ChessColor.WHITE) AndroidColor.WHITE else AndroidColor.parseColor("#0F172A")
-                        drawContext.canvas.nativeCanvas.drawText(pieceUnicodeSymbol(p), cx, cy, textPaint)
-                    }
-
-                    fun drawMiniArrow(mv: Move, col: Color) {
-                        val fCol = if (isFlipped) 7 - mv.from.file else mv.from.file
-                        val fRow = if (isFlipped) mv.from.rank else 7 - mv.from.rank
-                        val tCol = if (isFlipped) 7 - mv.to.file else mv.to.file
-                        val tRow = if (isFlipped) mv.to.rank else 7 - mv.to.rank
-                        val x1 = (fCol + 0.5f) * sq
-                        val y1 = (fRow + 0.5f) * sq
-                        val x2 = (tCol + 0.5f) * sq
-                        val y2 = (tRow + 0.5f) * sq
-                        val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
-                        val headLen = sq * 0.38f
-                        val shaftEndX = x2 - (headLen * 0.65f * cos(angle)).toFloat()
-                        val shaftEndY = y2 - (headLen * 0.65f * sin(angle)).toFloat()
-
-                        drawLine(
-                            color = col.copy(alpha = 0.88f),
-                            start = Offset(x1, y1),
-                            end = Offset(shaftEndX, shaftEndY),
-                            strokeWidth = sq * 0.16f,
-                            cap = StrokeCap.Round
-                        )
-                        val p1x = x2 - (headLen * cos(angle - 0.52)).toFloat()
-                        val p1y = y2 - (headLen * sin(angle - 0.52)).toFloat()
-                        val p2x = x2 - (headLen * cos(angle + 0.52)).toFloat()
-                        val p2y = y2 - (headLen * sin(angle + 0.52)).toFloat()
-                        val head = Path().apply {
-                            moveTo(x2, y2)
-                            lineTo(p1x, p1y)
-                            lineTo(p2x, p2y)
-                            close()
-                        }
-                        drawPath(head, color = col.copy(alpha = 0.94f))
-                    }
-
-                    playedMv?.let { drawMiniArrow(it, Color(0xFFEF4444)) }
-                    if (bestMv != null && bestMv != playedMv) {
-                        drawMiniArrow(bestMv, Color(0xFF10B981))
                     }
                 }
             }

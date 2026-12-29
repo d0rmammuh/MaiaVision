@@ -1,6 +1,7 @@
 package com.maiavision
 
 import android.graphics.Color
+import android.graphics.RectF
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -43,6 +44,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,6 +62,8 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -128,7 +132,6 @@ internal fun WebStudioHudOverlay(
     onCheckAppUpdate: () -> Unit,
     onToggleSoundAlerts: () -> Unit,
     onTogglePassedPawns: () -> Unit,
-    onToggleDockedPanel: () -> Unit,
     onOpenChangelog: () -> Unit,
     onCloseChangelog: () -> Unit,
     onCycleSlot: () -> Unit,
@@ -186,7 +189,11 @@ internal fun WebStudioHudOverlay(
     onApplyRealismPreset: (String) -> Unit = {},
     onSetOpeningBookMode: (String) -> Unit = {},
     onApplyDisplayProfile: (String) -> Unit = {},
-    onSaveDisplayProfile: (String) -> Unit = {}
+    onSaveDisplayProfile: (String) -> Unit = {},
+    onSavePanelOffset: (Float, Float) -> Unit = { _, _ -> },
+    onReanalyzeFullGame: () -> Unit = {},
+    onReportOverlayBounds: (String, RectF?) -> Unit = { _, _ -> },
+    onDockedPanelWidthPxChange: (Int) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -253,8 +260,29 @@ internal fun WebStudioHudOverlay(
         val configuration = LocalConfiguration.current
         val isTabletWidth = configuration.screenWidthDp >= 600
         val isPhonePortrait = !isTabletWidth && configuration.screenHeightDp > configuration.screenWidthDp
-        val isDockedPanel = state.dockedPanelMode && isTabletWidth
+        val isDockedPanel = isTabletWidth
         val hudAlpha = state.prefs.hudGlassOpacity.coerceIn(0.60f, 1.0f)
+
+        var panelOffsetX by remember(state.savedPanelX) { mutableFloatStateOf(state.savedPanelX) }
+        var panelOffsetY by remember(state.savedPanelY) { mutableFloatStateOf(state.savedPanelY) }
+        var panelSize by remember { mutableStateOf(IntSize.Zero) }
+        val densityNow = LocalDensity.current
+        val dockedPanelPx = if (isDockedPanel && state.isPanelOpen && configuration.screenWidthDp >= 720) {
+            val dpWidth = if (configuration.screenWidthDp < 760) 304.dp else 348.dp
+            with(densityNow) { dpWidth.roundToPx() }
+        } else 0
+        LaunchedEffect(dockedPanelPx) {
+            onDockedPanelWidthPxChange(dockedPanelPx)
+        }
+        DisposableEffect(Unit) {
+            onDispose {
+                onReportOverlayBounds("dock", null)
+                onReportOverlayBounds("book", null)
+                onReportOverlayBounds("eval", null)
+                onReportOverlayBounds("drawer", null)
+                onDockedPanelWidthPxChange(0)
+            }
+        }
 
         Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlaySize = it }) {
             val boardW = state.boardRightPx - state.boardLeftPx
@@ -276,7 +304,13 @@ internal fun WebStudioHudOverlay(
                     modifier = Modifier
                         .offset { IntOffset(barX, state.boardTopPx) }
                         .height(barHeightDp)
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInRoot()
+                            onReportOverlayBounds("eval", RectF(b.left, b.top, b.right, b.bottom))
+                        }
                 )
+            } else {
+                LaunchedEffect(Unit) { onReportOverlayBounds("eval", null) }
             }
 
             if (state.showBookIndicatorBar && !state.zenMode && !state.isPanelOpen && !state.isReviewOpen && boardW >= 120) {
@@ -297,8 +331,11 @@ internal fun WebStudioHudOverlay(
                     onResetOffset = onResetBookBarOffset,
                     onOpenPlayTab = {
                         if (!state.isPanelOpen) onTogglePanel()
-                    }
+                    },
+                    onBoundsChanged = { rect -> onReportOverlayBounds("book", rect) }
                 )
+            } else {
+                LaunchedEffect(Unit) { onReportOverlayBounds("book", null) }
             }
 
             // Full-viewport touch-isolating backdrop scrim when Drawer/Sheet is open in floating mode
@@ -332,7 +369,7 @@ internal fun WebStudioHudOverlay(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(12.dp)
+                    .padding(if (isDockedPanel && state.isPanelOpen) 0.dp else 12.dp)
             ) {
                 var selectedSettingsTab by remember { mutableIntStateOf(0) }
                 val baseDensity = LocalDensity.current
@@ -350,6 +387,10 @@ internal fun WebStudioHudOverlay(
                         )
                         .onSizeChanged { dockSize = it }
                         .offset { IntOffset(dockOffsetX.roundToInt(), dockOffsetY.roundToInt()) }
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInRoot()
+                            onReportOverlayBounds("dock", RectF(b.left, b.top, b.right, b.bottom))
+                        }
                         .alpha(dockAlpha)
                         .pointerInput(overlaySize, dockSize, state.ownClockRectPx, state.oppClockRectPx) {
                             awaitPointerEventScope {
@@ -572,13 +613,28 @@ internal fun WebStudioHudOverlay(
                 LaunchedEffect(state.botSettingsRequestTick) {
                     if (state.botSettingsRequestTick > 0) selectedSettingsTab = 2
                 }
+                LaunchedEffect(state.isPanelOpen) {
+                    if (!state.isPanelOpen) onReportOverlayBounds("drawer", null)
+                }
+                val panelAlignMod = when {
+                    isDockedPanel -> Modifier.align(Alignment.CenterEnd)
+                    isPhonePortrait -> Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .offset { IntOffset(panelOffsetX.roundToInt(), panelOffsetY.roundToInt()) }
+                        .onSizeChanged { panelSize = it }
+                    else -> Modifier
+                        .align(Alignment.CenterEnd)
+                        .offset { IntOffset(panelOffsetX.roundToInt(), panelOffsetY.roundToInt()) }
+                        .onSizeChanged { panelSize = it }
+                }
                 AnimatedVisibility(
                     visible = state.isPanelOpen,
                     enter = if (isPhonePortrait) slideInVertically(initialOffsetY = { it }) + fadeIn(tween(220))
                     else slideInHorizontally(initialOffsetX = { it }) + fadeIn(tween(220)),
                     exit = if (isPhonePortrait) slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(180))
                     else slideOutHorizontally(targetOffsetX = { it }) + fadeOut(tween(180)),
-                    modifier = if (isPhonePortrait) Modifier.align(Alignment.BottomCenter).fillMaxWidth() else Modifier.align(Alignment.CenterEnd)
+                    modifier = panelAlignMod
                 ) {
                     ProSettingsDrawer(
                         state = state,
@@ -587,7 +643,12 @@ internal fun WebStudioHudOverlay(
                         clockFlow = clockFlow,
                         delayProgressFlow = delayProgressFlow,
                         onToggleLanguage = onToggleLanguage,
-                        onResetDockOffset = { onSaveDockOffset(0f, 0f) },
+                        onResetDockOffset = {
+                            onSaveDockOffset(0f, 0f)
+                            panelOffsetX = 0f
+                            panelOffsetY = 0f
+                            onSavePanelOffset(0f, 0f)
+                        },
                         onBack = onBack,
                         onTogglePanel = onTogglePanel,
                         onOpenChangelog = onOpenChangelog,
@@ -612,7 +673,6 @@ internal fun WebStudioHudOverlay(
                         onToggleSoundAlerts = onToggleSoundAlerts,
                         onToggleAdBlock = onToggleAdBlock,
                         onToggleZenMode = onToggleZenMode,
-                        onToggleDockedPanel = onToggleDockedPanel,
                         onToggleAutoSwitchModel = onToggleAutoSwitchModel,
                         onActivateSlot = onActivateSlot,
                         onDownloadSlot = onDownloadSlot,
@@ -670,7 +730,26 @@ internal fun WebStudioHudOverlay(
                         onApplyRealismPreset = onApplyRealismPreset,
                         onSetOpeningBookMode = onSetOpeningBookMode,
                         onApplyDisplayProfile = onApplyDisplayProfile,
-                        onSaveDisplayProfile = onSaveDisplayProfile
+                        onSaveDisplayProfile = onSaveDisplayProfile,
+                        onDragPanelDelta = { dx, dy ->
+                            val oW = overlaySize.width.toFloat().coerceAtLeast(360f)
+                            val oH = overlaySize.height.toFloat().coerceAtLeast(360f)
+                            val pW = panelSize.width.toFloat().coerceAtLeast(280f)
+                            val pH = panelSize.height.toFloat().coerceAtLeast(280f)
+                            if (isPhonePortrait) {
+                                val maxX = ((oW - pW) / 2f).coerceAtLeast(0f)
+                                val maxUp = (oH - pH - 24f).coerceAtLeast(0f)
+                                panelOffsetX = (panelOffsetX + dx).coerceIn(-maxX, maxX)
+                                panelOffsetY = (panelOffsetY + dy).coerceIn(-maxUp, 0f)
+                            } else {
+                                val maxLeft = (oW - pW - 24f).coerceAtLeast(0f)
+                                val maxY = ((oH - pH) / 2f).coerceAtLeast(0f)
+                                panelOffsetX = (panelOffsetX + dx).coerceIn(-maxLeft, 0f)
+                                panelOffsetY = (panelOffsetY + dy).coerceIn(-maxY, maxY)
+                            }
+                        },
+                        onDragPanelEnd = { onSavePanelOffset(panelOffsetX, panelOffsetY) },
+                        onDrawerBoundsChanged = { rect -> onReportOverlayBounds("drawer", rect) }
                     )
                 }
 
@@ -683,8 +762,10 @@ internal fun WebStudioHudOverlay(
                     GameReviewModal(
                         summary = state.reviewSummary,
                         openingName = state.openingName,
-                        isFlipped = state.isFlipped,
                         uiLanguageBn = state.uiLanguageBn,
+                        isAnalyzingFullGame = state.isAnalyzingFullGame,
+                        fullReviewProgressPct = state.fullReviewProgressPct,
+                        onReanalyzeFullGame = onReanalyzeFullGame,
                         onCopyPgn = onCopyPgn,
                         onJumpToPly = onJumpToPly,
                         onClose = onCloseReview

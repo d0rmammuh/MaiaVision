@@ -231,6 +231,8 @@ internal data class WebHudUiState(
     val isPuzzleMode: Boolean = false,
     val savedDockX: Float = 0f,
     val savedDockY: Float = 0f,
+    val savedPanelX: Float = 0f,
+    val savedPanelY: Float = 0f,
     val savedBookBarX: Float = 0f,
     val savedBookBarY: Float = 0f,
     val savedTelemetryX: Float = 0f,
@@ -283,7 +285,9 @@ internal data class WebHudUiState(
     val systemHealthItems: List<SystemHealthItem> = emptyList(),
     val lastSelfCheckSummary: String? = null,
     val activeDisplayProfileId: String = "",
-    val savedDisplayProfileIds: Set<String> = emptySet()
+    val savedDisplayProfileIds: Set<String> = emptySet(),
+    val isAnalyzingFullGame: Boolean = false,
+    val fullReviewProgressPct: Int = 0
 )
 
 internal data class BotClockUiState(

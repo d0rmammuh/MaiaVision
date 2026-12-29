@@ -132,7 +132,8 @@ internal fun UniversalColorPickerDialog(
         modifier = Modifier
             .fillMaxSize()
             .background(pal.scrim)
-            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
+            .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) }
+            .isolateOverlayTouches(),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -145,6 +146,7 @@ internal fun UniversalColorPickerDialog(
                 .widthIn(max = 390.dp)
                 .fillMaxWidth()
                 .pointerInput(Unit) { detectTapGestures { } }
+                .isolateOverlayTouches()
         ) {
             Column(
                 modifier = Modifier
