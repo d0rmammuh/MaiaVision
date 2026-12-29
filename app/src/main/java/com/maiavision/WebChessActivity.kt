@@ -24,8 +24,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -82,6 +84,7 @@ import com.maiavision.data.SpeedPreset
 import com.maiavision.engine.AnalysisResult
 import com.maiavision.engine.EngineCoordinator
 import com.maiavision.engine.RootTurboManager
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -359,6 +362,7 @@ class WebChessActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        installCrashRecorderIfNeeded(applicationContext)
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
         @Suppress("DEPRECATION")
@@ -438,9 +442,13 @@ class WebChessActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             RootTurboManager.applyWindowPreferredRefreshRate(window, windowManager?.defaultDisplay, true)
         }
-        lifecycleScope.launch(Dispatchers.IO) {
+        lifecycleScope.launch(Dispatchers.IO + CoroutineExceptionHandler { _, t ->
+            Log.w("WebChessActivity", "Startup root telemetry check skipped", t)
+        }) {
             val hasRoot = RootTurboManager.checkRootAvailable()
-            runOnUiThread { hudState = hudState.copy(rootAvailable = hasRoot) }
+            runOnUiThread {
+                if (!isDestroyed) hudState = hudState.copy(rootAvailable = hasRoot)
+            }
             if (hasRoot) {
                 if (rootAntiKillRam) RootTurboManager.applyAntiKillRamLock(true)
                 if (rootCpuBoost && !rootEngineProfileOnly) {
@@ -563,6 +571,25 @@ class WebChessActivity : ComponentActivity() {
                     super.doUpdateVisitedHistory(view, url, isReload)
                     handleUrlContextChange(url)
                 }
+
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    Log.w("WebChessActivity", "WebView renderer exited (didCrash=${detail?.didCrash()}); recovering")
+                    runOnUiThread {
+                        if (!isDestroyed && view != null) {
+                            val fallbackUrl = sanitizeChessUrl(view.url)
+                            view.stopLoading()
+                            view.loadUrl(fallbackUrl)
+                            hudState = hudState.copy(
+                                onnxBanner = OnnxBannerState(
+                                    kind = OnnxBannerKind.ERROR,
+                                    message = botUiText("Board page reloaded after memory pressure", "মেমরি চাপের কারণে বোর্ড পেজ রিলোড হয়েছে"),
+                                    tick = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
+                    return true
+                }
             }
         }
 
@@ -587,15 +614,13 @@ class WebChessActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             setContent {
-                val mvType = rememberMvTypography(hudState.uiLanguageBn)
                 MaterialTheme(
                     colorScheme = darkColorScheme(
                         primary = ComposeColor(0xFF38BDF8),
                         secondary = ComposeColor(0xFF34D399),
                         surface = ComposeColor(0xFF0F172A),
                         background = ComposeColor(0xFF0B1120)
-                    ),
-                    typography = mvType.materialTypography
+                    )
                 ) {
                     WebStudioHudOverlay(
                         state = hudState,
@@ -1025,35 +1050,96 @@ class WebChessActivity : ComponentActivity() {
         applyKeepScreenOn()
         startPremoveWatchLoop()
 
-        lifecycleScope.launch(Dispatchers.Default) { OpeningBook.prewarm() }
-        lifecycleScope.launch {
-            currentPrefs = prefsRepo.preferencesFlow.first()
+        lifecycleScope.launch(Dispatchers.Default + CoroutineExceptionHandler { _, t ->
+            Log.w("WebChessActivity", "OpeningBook prewarm failed", t)
+        }) { OpeningBook.prewarm() }
+        val startupExceptionHandler = CoroutineExceptionHandler { _, t ->
+            Log.e("WebChessActivity", "Startup coroutine error recovered", t)
+            runOnUiThread {
+                if (!isDestroyed) {
+                    hudState = hudState.copy(
+                        isSwitchingModel = false,
+                        onnxBanner = OnnxBannerState(
+                            kind = OnnxBannerKind.ERROR,
+                            message = botUiText("Recovered from startup error: ${t.javaClass.simpleName}", "স্টার্টআপ এরর থেকে রিকভার করা হয়েছে"),
+                            tick = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+        }
+        lifecycleScope.launch(startupExceptionHandler) {
+            currentPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrElse { OverlayPreferences() }
             hudState = hudState.copy(prefs = currentPrefs)
             applyKeepScreenOn()
             val preSlots = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                modelManager.refreshStatus()
-                modelManager.getAllSlotStatuses()
+                runCatching {
+                    modelManager.refreshStatus()
+                    modelManager.getAllSlotStatuses()
+                }.getOrElse { emptyList() }
             }
             val hasAnyInstalled = preSlots.any { it.isInstalled }
+            val studioPrefs = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
+            val prevPendingOnnx = studioPrefs.getBoolean("onnx_boot_pending", false)
+            val lastCrash = studioPrefs.getString("last_crash_summary", null)
+            if (prevPendingOnnx) {
+                studioPrefs.edit().putBoolean("onnx_boot_pending", false).apply()
+            }
+            if (!lastCrash.isNullOrBlank()) {
+                studioPrefs.edit().remove("last_crash_summary").apply()
+            }
+            val safeBootSlot = if (prevPendingOnnx && preferredMaiaSlot == MaiaModelSlot.PRO) {
+                MaiaModelSlot.BALANCED
+            } else {
+                preferredMaiaSlot
+            }
+            val allowXnnpackOnBoot = !prevPendingOnnx
             hudState = hudState.copy(
                 prefs = currentPrefs,
                 slotStatuses = preSlots,
-                isSwitchingModel = hasAnyInstalled
+                isSwitchingModel = hasAnyInstalled && !prevPendingOnnx
             )
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                engineCoordinator.initializeEngines(preferredMaiaSlot)
+            if (hasAnyInstalled) {
+                studioPrefs.edit().putBoolean("onnx_boot_pending", true).commit()
+                runCatching {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        engineCoordinator.initializeEngines(safeBootSlot, allowXnnpack = allowXnnpackOnBoot)
+                    }
+                }.onFailure { err ->
+                    Log.e("WebChessActivity", "ONNX startup init error", err)
+                }
+                studioPrefs.edit().putBoolean("onnx_boot_pending", false).apply()
             }
             val diag = engineCoordinator.getMaiaDiagnostics()
-            val slots = modelManager.getAllSlotStatuses()
-            runOnUiThread {
-                hudState = hudState.copy(
-                    maiaDiagnostics = diag,
-                    activeSlot = engineCoordinator.activeModelSlot,
-                    slotStatuses = slots,
-                    isSwitchingModel = false
+            val slots = runCatching { modelManager.getAllSlotStatuses() }.getOrElse { preSlots }
+            val recoveryBanner = when {
+                prevPendingOnnx -> OnnxBannerState(
+                    kind = OnnxBannerKind.ERROR,
+                    message = botUiText(
+                        "Safe Mode: XNNPACK disabled after previous ONNX startup crash",
+                        "সেফ মোড: আগের ONNX ক্র্যাশের পর CPU মোডে চালু হয়েছে"
+                    ),
+                    tick = System.currentTimeMillis()
                 )
-                updateHudFromAnalysis(lastAnalysis)
-                applyKeepScreenOn()
+                !lastCrash.isNullOrBlank() -> OnnxBannerState(
+                    kind = OnnxBannerKind.ERROR,
+                    message = botUiText("Recovered from previous crash ($lastCrash)", "আগের ক্র্যাশ থেকে রিকভার করা হয়েছে"),
+                    tick = System.currentTimeMillis()
+                )
+                else -> hudState.onnxBanner
+            }
+            runOnUiThread {
+                if (!isDestroyed) {
+                    hudState = hudState.copy(
+                        maiaDiagnostics = diag,
+                        activeSlot = engineCoordinator.activeModelSlot,
+                        slotStatuses = slots,
+                        isSwitchingModel = false,
+                        onnxBanner = recoveryBanner
+                    )
+                    updateHudFromAnalysis(lastAnalysis)
+                    applyKeepScreenOn()
+                }
             }
         }
 
@@ -4944,7 +5030,7 @@ class WebChessActivity : ComponentActivity() {
             if (nowTick - lastClockHudUpdateAtMs >= 300L || lowNow != lowPrev) {
                 lastClockHudUpdateAtMs = nowTick
                 botClockFlow.value = BotClockUiState(ownClockMs, oppClockMsVal)
-                if (lowNow != lowPrev || hudState.ownClockMs <= 0L || (oppClockMsVal > 0L && hudState.oppClockMs != oppClockMsVal)) {
+                if (lowNow != lowPrev || hudState.ownClockMs <= 0L) {
                     hudState = hudState.copy(ownClockMs = ownClockMs, oppClockMs = oppClockMsVal)
                 }
             }
@@ -5339,6 +5425,29 @@ class WebChessActivity : ComponentActivity() {
     }
 
     companion object {
+        @Volatile
+        private var crashRecorderInstalled = false
+
+        private fun installCrashRecorderIfNeeded(appContext: Context) {
+            if (crashRecorderInstalled) return
+            synchronized(this) {
+                if (crashRecorderInstalled) return
+                crashRecorderInstalled = true
+                val prev = Thread.getDefaultUncaughtExceptionHandler()
+                Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                    try {
+                        val sp = appContext.getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
+                        val summary = "${throwable.javaClass.simpleName}: ${throwable.message?.take(100) ?: "unknown"}"
+                        sp.edit()
+                            .putString("last_crash_summary", summary)
+                            .commit()
+                    } catch (_: Throwable) {
+                    }
+                    prev?.uncaughtException(thread, throwable)
+                }
+            }
+        }
+
         private fun isAllowedChessUrl(url: String?): Boolean = ChessSiteDomBridge.isAllowedChessUrl(url)
         private fun isOAuthFlowUrl(url: String?): Boolean = ChessSiteDomBridge.isOAuthFlowUrl(url)
         private fun sanitizeChessUrl(url: String?): String = ChessSiteDomBridge.sanitizeChessUrl(url)
@@ -5356,40 +5465,60 @@ class WebChessActivity : ComponentActivity() {
     }
 }
 
+private enum class RootTouchTarget {
+    NONE,
+    OVERLAY,
+    WEB
+}
+
 private class TouchGuardedRootLayout(
     context: Context,
     private val isModalBlockingAll: () -> Boolean,
     private val hitOverlayRect: (Float, Float) -> Boolean,
     private val composeTargetProvider: () -> View
 ) : FrameLayout(context) {
-    private var gestureLockedToOverlay = false
+    private var activeTarget = RootTouchTarget.NONE
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val action = ev.actionMasked
         val modalBlocking = isModalBlockingAll()
+
         if (action == MotionEvent.ACTION_DOWN) {
-            gestureLockedToOverlay = modalBlocking || hitOverlayRect(ev.x, ev.y)
-        } else if (modalBlocking) {
-            gestureLockedToOverlay = true
-        }
-        val pointerHit = action == MotionEvent.ACTION_POINTER_DOWN &&
-            ev.actionIndex in 0 until ev.pointerCount &&
-            hitOverlayRect(ev.getX(ev.actionIndex), ev.getY(ev.actionIndex))
-        if (gestureLockedToOverlay || modalBlocking || pointerHit) {
-            composeTargetProvider().dispatchTouchEvent(ev)
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                gestureLockedToOverlay = false
+            activeTarget = if (modalBlocking || hitOverlayRect(ev.x, ev.y)) {
+                RootTouchTarget.OVERLAY
+            } else {
+                RootTouchTarget.WEB
             }
+        } else if (activeTarget == RootTouchTarget.WEB && modalBlocking) {
+            // Cancel the active WebView stream cleanly rather than forwarding mid-stream events without ACTION_DOWN.
+            val cancelEv = MotionEvent.obtain(ev)
+            cancelEv.action = MotionEvent.ACTION_CANCEL
+            try {
+                super.dispatchTouchEvent(cancelEv)
+            } finally {
+                cancelEv.recycle()
+            }
+            activeTarget = RootTouchTarget.NONE
             return true
         }
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            gestureLockedToOverlay = false
+
+        val handled = when (activeTarget) {
+            RootTouchTarget.OVERLAY -> {
+                composeTargetProvider().dispatchTouchEvent(ev)
+                true
+            }
+            RootTouchTarget.WEB -> super.dispatchTouchEvent(ev)
+            RootTouchTarget.NONE -> true
         }
-        return super.dispatchTouchEvent(ev)
+
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            activeTarget = RootTouchTarget.NONE
+        }
+        return handled
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (isModalBlockingAll() || gestureLockedToOverlay || hitOverlayRect(event.x, event.y)) {
+        if (isModalBlockingAll() || activeTarget == RootTouchTarget.OVERLAY || hitOverlayRect(event.x, event.y)) {
             composeTargetProvider().dispatchGenericMotionEvent(event)
             return true
         }

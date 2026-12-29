@@ -262,11 +262,15 @@ internal fun WebStudioHudOverlay(
     val mvPalette = rememberAnimatedMvPalette(isDark)
     val mvType = rememberMvTypography(state.uiLanguageBn)
 
-    CompositionLocalProvider(
-        LocalAppBn provides state.uiLanguageBn,
-        LocalMvPalette provides mvPalette,
-        LocalMvTypography provides mvType
+    androidx.compose.material3.MaterialTheme(
+        colorScheme = androidx.compose.material3.MaterialTheme.colorScheme,
+        typography = mvType.materialTypography
     ) {
+        CompositionLocalProvider(
+            LocalAppBn provides state.uiLanguageBn,
+            LocalMvPalette provides mvPalette,
+            LocalMvTypography provides mvType
+        ) {
         val configuration = LocalConfiguration.current
         val isTabletWidth = configuration.screenWidthDp >= 600
         val isPhonePortrait = !isTabletWidth && configuration.screenHeightDp > configuration.screenWidthDp
@@ -398,7 +402,7 @@ internal fun WebStudioHudOverlay(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(12.dp)
+                    .padding(if (isPhonePortrait && state.isPanelOpen) 0.dp else 10.dp)
             ) {
                 var selectedSettingsTab by remember { mutableIntStateOf(0) }
                 val baseDensity = LocalDensity.current
@@ -453,22 +457,6 @@ internal fun WebStudioHudOverlay(
                                 }
                             }
                         }
-                        .pointerInput(dockSize, overlaySize, state.ownClockRectPx, state.oppClockRectPx) {
-                            detectDragGestures(
-                                onDragStart = { wakeDock() },
-                                onDragEnd = { onSaveDockOffset(dockOffsetX, dockOffsetY) },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val (nx, ny) = DockGeometry.clampStrictScreenAndClockOffset(
-                                        dockOffsetX + dragAmount.x, dockOffsetY + dragAmount.y,
-                                        overlaySize.width, overlaySize.height, dockSize.width, dockSize.height,
-                                        state.ownClockRectPx, state.oppClockRectPx
-                                    )
-                                    dockOffsetX = nx
-                                    dockOffsetY = ny
-                                }
-                            )
-                        }
                         .isolateOverlayTouches(),
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -497,7 +485,18 @@ internal fun WebStudioHudOverlay(
                                 panelScale = 1.0f
                                 onSaveDockOffset(0f, 0f)
                                 onSaveFloatingPanelConfig(1.0f, FloatingPanelMode.EXPANDED.name)
-                            }
+                            },
+                            onDragDelta = { dx, dy ->
+                                wakeDock()
+                                val (nx, ny) = DockGeometry.clampStrictScreenAndClockOffset(
+                                    dockOffsetX + dx, dockOffsetY + dy,
+                                    overlaySize.width, overlaySize.height, dockSize.width, dockSize.height,
+                                    state.ownClockRectPx, state.oppClockRectPx
+                                )
+                                dockOffsetX = nx
+                                dockOffsetY = ny
+                            },
+                            onDragEnd = { onSaveDockOffset(dockOffsetX, dockOffsetY) }
                         )
                     }
 
@@ -836,6 +835,7 @@ internal fun WebStudioHudOverlay(
                     )
                 }
             }
+        }
         }
     }
 }

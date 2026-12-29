@@ -99,7 +99,7 @@ object RootTurboManager {
                 appliedRefreshHz = display.refreshRate
             }
             display.refreshRate
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.d(TAG, "preferredDisplayModeId skipped: ${e.message}")
             display.refreshRate
         }

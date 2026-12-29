@@ -220,7 +220,8 @@ class Maia3Engine : AutoCloseable {
     suspend fun loadModel(
         modelFile: File,
         preferredThreads: Int = 4,
-        forceReload: Boolean = false
+        forceReload: Boolean = false,
+        allowXnnpack: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!modelFile.exists() || modelFile.length() < 1024L) {
@@ -234,7 +235,7 @@ class Maia3Engine : AutoCloseable {
             val maxThreads = preferredThreads.coerceIn(2, 6)
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, maxThreads)
 
-            fun createWith(optLevel: OrtSession.SessionOptions.OptLevel, nThreads: Int, memPattern: Boolean, tryXnnpack: Boolean = true): OrtSession {
+            fun createWith(optLevel: OrtSession.SessionOptions.OptLevel, nThreads: Int, memPattern: Boolean, tryXnnpack: Boolean = allowXnnpack): OrtSession {
                 val env = OrtEnvironment.getEnvironment()
                 val opts = OrtSession.SessionOptions().apply {
                     setOptimizationLevel(optLevel)
@@ -1428,7 +1429,7 @@ class Maia3Engine : AutoCloseable {
             l.contains("move") || l.contains("policy")
         } ?: session.outputNames.firstOrNull {
             it.lowercase().contains("logit") && !it.lowercase().contains("value")
-        } ?: session.outputNames.first()
+        } ?: session.outputNames.firstOrNull() ?: "logits_move"
 
         // Detect Maia-3 Value Head (logits_value [batch, 3] = [loss, draw, win])
         valueOutputName = session.outputNames.firstOrNull {

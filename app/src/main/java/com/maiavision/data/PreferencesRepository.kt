@@ -3,17 +3,23 @@ package com.maiavision.data
 import android.content.Context
 import android.graphics.Rect
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "maia_overlay_prefs")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "maia_overlay_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler(produceNewData = { emptyPreferences() })
+)
 
 enum class BotPlayMode(val label: String) {
     MY_SIDE("My Side"),
@@ -243,7 +249,9 @@ class PreferencesRepository(private val context: Context) {
         val LAST_MOVE_HIGHLIGHT_STYLE = stringPreferencesKey("last_move_highlight_style")
     }
 
-    val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data.map { prefs ->
+    val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { prefs ->
         OverlayPreferences(
             boardLeft = prefs[Keys.BOARD_LEFT] ?: 60,
             boardTop = prefs[Keys.BOARD_TOP] ?: 360,

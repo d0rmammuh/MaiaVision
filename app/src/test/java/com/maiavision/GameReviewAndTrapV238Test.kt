@@ -297,5 +297,22 @@ class GameReviewAndTrapV238Test {
         assertTrue("Horizontal offset should remain valid", clamped.first <= 0f)
         assertTrue("Vertical offset should remain bounded within container", clamped.second >= -20f && clamped.second <= 0f)
     }
+
+    @Test
+    fun v270RenderRecoveryUrlAndClockFlowDefaultsWork() {
+        assertEquals(ChessSiteDomBridge.URL_CHESS_COM, ChessSiteDomBridge.sanitizeChessUrl(null))
+        assertEquals(ChessSiteDomBridge.URL_CHESS_COM, ChessSiteDomBridge.sanitizeChessUrl("javascript:alert(1)"))
+
+        val defaultClock = BotClockUiState()
+        assertEquals(-1L, defaultClock.ownMs)
+        assertEquals(-1L, defaultClock.oppMs)
+        val liveClock = defaultClock.copy(ownMs = 45_000L, oppMs = 52_000L)
+        assertEquals(45_000L, liveClock.ownMs)
+        assertEquals(52_000L, liveClock.oppMs)
+
+        assertEquals(FloatingPanelMode.EXPANDED, FloatingPanelMode.fromScale(1.0f))
+        assertEquals(FloatingPanelMode.COMPACT, FloatingPanelMode.fromScale(0.65f))
+        assertEquals(FloatingPanelMode.MINIMIZED, FloatingPanelMode.fromScale(0.45f))
+    }
 }
 

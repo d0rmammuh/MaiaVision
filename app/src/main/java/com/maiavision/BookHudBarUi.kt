@@ -205,7 +205,6 @@ internal fun MovableBookIndicatorBar(
                 val b = coords.boundsInRoot()
                 onBoundsChanged(android.graphics.RectF(b.left, b.top, b.right, b.bottom))
             }
-            .isolateOverlayTouches()
             .pointerInput(defaultX, defaultY, overlaySize, barSize) {
                 detectDragGestures(
                     onDragEnd = { onSaveOffset(dragDx, dragDy) },

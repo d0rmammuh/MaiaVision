@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -129,6 +130,8 @@ internal fun FloatingPanelDragHandle(
     scale: Float,
     onCycleMode: () -> Unit,
     onResetPosition: () -> Unit,
+    onDragDelta: (Float, Float) -> Unit = { _, _ -> },
+    onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val pal = LocalMvPalette.current
@@ -140,10 +143,19 @@ internal fun FloatingPanelDragHandle(
         border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.85f)),
         shadowElevation = 6.dp,
         modifier = modifier
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragEnd() }
+                ) { change, dragAmount ->
+                    change.consume()
+                    onDragDelta(dragAmount.x, dragAmount.y)
+                }
+            }
     ) {
         Row(
             modifier = Modifier
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = 11.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -259,7 +271,6 @@ internal fun MaiaCommandPillV2(
                 border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(pal.primary, pal.secondary))),
                 shadowElevation = 12.dp,
                 modifier = Modifier
-                    .isolateOverlayTouches()
                     .clickable {
                         onWakeDock()
                         isCollapsed = false
@@ -291,7 +302,6 @@ internal fun MaiaCommandPillV2(
             Surface(
                 shape = cardShape,
                 color = Color.Transparent,
-                modifier = Modifier.isolateOverlayTouches(),
                 border = BorderStroke(
                     1.2.dp,
                     Brush.horizontalGradient(
@@ -621,7 +631,7 @@ internal fun BotQuickBar(
                     else accent.copy(alpha = if (enabled) 0.56f else 0.34f)
                 ),
                 shadowElevation = 12.dp,
-                modifier = modifier.widthIn(max = CommandDockCardWidth).isolateOverlayTouches()
+                modifier = modifier.widthIn(max = CommandDockCardWidth)
             ) {
                 Row(
                     modifier = Modifier
@@ -746,7 +756,7 @@ internal fun BotQuickBar(
                     )
                 ),
                 shadowElevation = 14.dp,
-                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth().isolateOverlayTouches()
+                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
@@ -1050,7 +1060,6 @@ internal fun VerticalProMoveCard(
                 ),
                 shadowElevation = 12.dp,
                 modifier = modifier
-                    .isolateOverlayTouches()
                     .clickable {
                         isMinimized = false
                         if (autoCompactTriggered) manualExpandDuringCompact = true
@@ -1113,7 +1122,7 @@ internal fun VerticalProMoveCard(
                     )
                 ),
                 shadowElevation = 14.dp,
-                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth().isolateOverlayTouches()
+                modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier

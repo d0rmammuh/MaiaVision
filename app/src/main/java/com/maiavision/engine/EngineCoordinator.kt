@@ -83,7 +83,8 @@ class EngineCoordinator(
      */
     suspend fun switchMaiaSlot(
         target: MaiaModelSlot,
-        forceReload: Boolean = false
+        forceReload: Boolean = false,
+        allowXnnpack: Boolean = true
     ): Pair<MaiaModelSlot?, Boolean> = swapMutex.withLock {
         modelManager.refreshStatus()
         val candidates = listOf(target, MaiaModelSlot.BALANCED, MaiaModelSlot.FAST, MaiaModelSlot.PRO)
@@ -109,7 +110,8 @@ class EngineCoordinator(
             val ok = maiaEngine.loadModel(
                 modelFile = file,
                 preferredThreads = slot.recommendedThreads,
-                forceReload = forceReload
+                forceReload = forceReload,
+                allowXnnpack = allowXnnpack
             )
             if (ok) {
                 activeModelSlot = slot
@@ -122,9 +124,12 @@ class EngineCoordinator(
         null to false
     }
 
-    suspend fun initializeEngines(preferredSlot: MaiaModelSlot = MaiaModelSlot.BALANCED): Boolean {
+    suspend fun initializeEngines(
+        preferredSlot: MaiaModelSlot = MaiaModelSlot.BALANCED,
+        allowXnnpack: Boolean = true
+    ): Boolean {
         modelManager.refreshStatus()
-        val (_, maiaOk) = switchMaiaSlot(preferredSlot, forceReload = false)
+        val (_, maiaOk) = switchMaiaSlot(preferredSlot, forceReload = false, allowXnnpack = allowXnnpack)
         return maiaOk
     }
 
