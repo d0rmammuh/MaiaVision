@@ -2596,7 +2596,9 @@ class WebChessActivity : ComponentActivity() {
                 moveCountPlies = gameReview.getUciMoves().size,
                 tiltMomentum = tiltMomentum,
                 temperatureScale = gov.temperatureScale,
-                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance
+                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
+                policyBoostWeight = gov.policyBoostWeight,
+                maxSampleCandidates = gov.maxSampleCandidates
             ) ?: return false
             val selected = decision.move
             cancelBotTimerOnly()
@@ -2651,7 +2653,8 @@ class WebChessActivity : ComponentActivity() {
         val hasMaiaCandidates = res.maiaTopMoves.isNotEmpty() || res.maia1 != null
         if (!hasMaiaCandidates) return false
         if (!res.isAnalyzing) return true
-        return isBotBulletFastMode() && res.stageOneReady
+        // Use Stage-1 shortcut strictly under time scramble or explicit Bullet Turbo mode so normal play keeps full calibration.
+        return (currentPrefs.bulletTurboMode || isTimeScrambleMode) && res.stageOneReady
     }
 
     private fun maybeAutoPlay(res: AnalysisResult) {
@@ -2718,8 +2721,18 @@ class WebChessActivity : ComponentActivity() {
             openingBookMode = currentPrefs.openingBookMode
         )
 
-        // Preloaded ECO Opening Book fast path with ELO-scaled / Short / Off mode.
-        val bookChoice = if (currentPrefs.botOpeningBookEnabled && gov.openingBookMaxPlies > 0) {
+        val earlyBookExitChance = HumanRealismEngine.organicBookExitProbability(
+            targetElo = currentPrefs.maiaElo1,
+            plyCount = sessionUcis.size,
+            maxPlies = gov.openingBookMaxPlies,
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+            variationEnabled = currentPrefs.botHumanVariation && currentPrefs.eloScaledBookDepth
+        )
+        val exitBookEarly = earlyBookExitChance > 0f &&
+            kotlin.random.Random(positionKey.hashCode().toLong() * 31L + sessionUcis.size).nextFloat() < earlyBookExitChance
+
+        // Preloaded ECO Opening Book fast path with ELO-scaled / Short / Off mode + organic early exit.
+        val bookChoice = if (!exitBookEarly && currentPrefs.botOpeningBookEnabled && gov.openingBookMaxPlies > 0) {
             OpeningBook.selectBookMove(
                 uciMoves = sessionUcis,
                 board = board,
@@ -2752,8 +2765,9 @@ class WebChessActivity : ComponentActivity() {
                 complexityScore = compScore,
                 realismIntensityPct = currentPrefs.humanRealismIntensityPct
             )
+            val floorMs = if (fastBullet) 55L else 160L
             val remainingDelayMs = if (elapsedOnTurnMs > 0L) {
-                (timing.delayMs - elapsedOnTurnMs).coerceIn(75L, timing.delayMs)
+                (timing.delayMs - elapsedOnTurnMs).coerceIn(floorMs, maxOf(timing.delayMs, floorMs))
             } else timing.delayMs
             val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
             startBotMoveJob(
@@ -2796,7 +2810,9 @@ class WebChessActivity : ComponentActivity() {
             moveCountPlies = sessionUcis.size,
             tiltMomentum = tiltMomentum,
             temperatureScale = gov.temperatureScale,
-            softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance
+            softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
+            policyBoostWeight = gov.policyBoostWeight,
+            maxSampleCandidates = gov.maxSampleCandidates
         )
         val move = decision?.move
         if (move == null) {
@@ -2840,8 +2856,9 @@ class WebChessActivity : ComponentActivity() {
             complexityScore = compScore,
             realismIntensityPct = currentPrefs.humanRealismIntensityPct
         )
+        val floorMs = if (fastBullet) 55L else 185L
         val remainingDelayMs = if (elapsedOnTurnMs > 0L) {
-            (timing.delayMs - elapsedOnTurnMs).coerceIn(75L, timing.delayMs)
+            (timing.delayMs - elapsedOnTurnMs).coerceIn(floorMs, maxOf(timing.delayMs, floorMs))
         } else timing.delayMs
         val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
         startBotMoveJob(

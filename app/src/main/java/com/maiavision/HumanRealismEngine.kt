@@ -23,7 +23,9 @@ internal data class AccuracyGovernorProfile(
     val temperatureScale: Float,
     val softInaccuracyDropAllowance: Float,
     val openingBookMaxPlies: Int,
-    val statusLabel: String
+    val statusLabel: String,
+    val policyBoostWeight: Float = 0f,
+    val maxSampleCandidates: Int = 4
 )
 
 /**
@@ -54,6 +56,30 @@ internal object HumanRealismEngine {
             elo <= 2050 -> 11
             else -> 12
         }
+    }
+
+    /**
+     * Probability [0f..0.45f] of naturally improvising out of the static opening book slightly
+     * before [maxPlies] so games do not mechanically exit theory on the exact same ply every match.
+     */
+    fun organicBookExitProbability(
+        targetElo: Int,
+        plyCount: Int,
+        maxPlies: Int,
+        realismIntensityPct: Int,
+        variationEnabled: Boolean
+    ): Float {
+        if (!variationEnabled || plyCount < 4 || maxPlies <= 4 || plyCount >= maxPlies) return 0f
+        val distanceFromEnd = (maxPlies - plyCount).coerceAtLeast(1)
+        if (distanceFromEnd > 3) return 0f
+        val eloFactor = ((2000 - targetElo.coerceIn(800, 2400)) / 1200f).coerceIn(0f, 1f)
+        val intensity = (realismIntensityPct.coerceIn(50, 150) / 100f)
+        val proximity = when (distanceFromEnd) {
+            1 -> 0.28f
+            2 -> 0.16f
+            else -> 0.08f
+        }
+        return (proximity * (0.65f + 0.45f * eloFactor) * intensity).coerceIn(0f, 0.45f)
     }
 
     /**
@@ -104,7 +130,7 @@ internal object HumanRealismEngine {
 
     /**
      * Live accuracy feedback governor: keeps played accuracy aligned with target human ELO band
-     * instead of drifting to robotic >92% perfection at 1200-1600 ELO.
+     * instead of drifting to robotic >92% perfection at 1200-1650 ELO.
      */
     fun calibrateAccuracyGovernor(
         targetElo: Int,
@@ -137,43 +163,58 @@ internal object HumanRealismEngine {
                 temperatureScale = (0.85f + (intensityNorm - 1f) * 0.35f).coerceIn(0.65f, 1.40f),
                 softInaccuracyDropAllowance = 0.0f,
                 openingBookMaxPlies = bookPlies,
-                statusLabel = "Governor Off (Raw Engine)"
+                statusLabel = "Governor Off (Raw Engine)",
+                policyBoostWeight = 0f,
+                maxSampleCandidates = if (intensityNorm >= 1.15f) 4 else 3
             )
         }
 
         val eloFactor = ((2000 - targetElo.coerceIn(600, 2400)) / 1400f).coerceIn(0f, 1f)
-        var tempScale = (0.92f + eloFactor * 0.34f) * (0.68f + 0.32f * intensityNorm)
+        var tempScale = (0.98f + eloFactor * 0.42f) * (0.68f + 0.32f * intensityNorm)
+        var policyBoost = (0.04f + eloFactor * 0.14f) * (0.75f + 0.25f * intensityNorm)
+        var maxSample = if (targetElo <= 1700 || intensityNorm >= 1.05f) 5 else 4
 
         // Complexity variance: easy positions stay sharp, sharp tactics allow more human spread
         if (complexityScore >= 55) {
-            tempScale += 0.14f * intensityNorm
+            tempScale += 0.16f * intensityNorm
+            policyBoost += 0.04f
         } else if (complexityScore <= 22) {
             tempScale -= 0.08f
         }
 
         // Fatigue & time-trouble natural drift
-        if (plyCount >= 56) tempScale += 0.12f * intensityNorm
-        if (ownClockMs in 1L..25_000L) tempScale += 0.16f
+        if (plyCount >= 56) {
+            tempScale += 0.14f * intensityNorm
+            policyBoost += 0.04f
+        }
+        if (ownClockMs in 1L..25_000L) {
+            tempScale += 0.18f
+            policyBoost += 0.06f
+        }
 
         val bandCenter = (band.first + band.last) / 2
         val statusLabel: String
-        var softDropAllowance = if (targetElo <= 1650 || clampedBias < 0 || realismIntensityPct >= 115) {
-            ((0.05f + eloFactor * 0.07f) * intensityNorm).coerceIn(0f, 0.14f)
+        var softDropAllowance = if (targetElo <= 1700 || clampedBias < 0 || realismIntensityPct >= 110) {
+            ((0.06f + eloFactor * 0.08f) * intensityNorm).coerceIn(0f, 0.16f)
         } else 0.0f
 
         if (ownReviewedMoves >= 4) {
             val delta = liveAccuracyPct - bandCenter
             when {
-                liveAccuracyPct > band.last + 2 || delta >= 5 -> {
-                    // Playing too strong/robotic for target ELO -> ease softmax and permit minor human inaccuracies
-                    tempScale += 0.28f * intensityNorm
-                    softDropAllowance = (softDropAllowance + 0.045f * intensityNorm).coerceAtMost(0.16f)
+                liveAccuracyPct > band.last + 2 || delta >= 4 -> {
+                    // Playing too strong/robotic for target ELO -> ease softmax, boost raw human policy & permit soft inaccuracies
+                    tempScale += 0.36f * intensityNorm
+                    softDropAllowance = (softDropAllowance + 0.06f * intensityNorm).coerceAtMost(0.20f)
+                    policyBoost = (policyBoost + 0.14f * intensityNorm).coerceAtMost(0.32f)
+                    maxSample = 5
                     statusLabel = "Above Target (${liveAccuracyPct}% vs ${band.first}-${band.last}%) · Easing"
                 }
                 liveAccuracyPct < band.first - 2 || delta <= -6 -> {
                     // Playing sloppy -> tighten temperature & block positional drops temporarily
-                    tempScale -= 0.22f
+                    tempScale -= 0.24f
                     softDropAllowance = 0.0f
+                    policyBoost = 0f
+                    maxSample = 3
                     statusLabel = "Below Target (${liveAccuracyPct}% vs ${band.first}-${band.last}%) · Tightening"
                 }
                 else -> {
@@ -186,10 +227,12 @@ internal object HumanRealismEngine {
 
         return AccuracyGovernorProfile(
             targetBand = band,
-            temperatureScale = tempScale.coerceIn(0.55f, 2.00f),
-            softInaccuracyDropAllowance = softDropAllowance.coerceIn(0f, 0.16f),
+            temperatureScale = tempScale.coerceIn(0.55f, 2.25f),
+            softInaccuracyDropAllowance = softDropAllowance.coerceIn(0f, 0.20f),
             openingBookMaxPlies = bookPlies,
-            statusLabel = statusLabel
+            statusLabel = statusLabel,
+            policyBoostWeight = policyBoost.coerceIn(0f, 0.35f),
+            maxSampleCandidates = maxSample.coerceIn(3, 5)
         )
     }
 

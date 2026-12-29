@@ -112,8 +112,10 @@ import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,6 +136,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maiavision.assets.MaiaModelSlot
 import com.maiavision.assets.MaiaSlotStatus
+import com.maiavision.chess.BoardInsightsAnalyzer
+import com.maiavision.chess.Color as ChessColor
+import com.maiavision.chess.KingSafetyLevel
 import com.maiavision.data.BotEngineStyle
 import com.maiavision.data.BotPlayMode
 import com.maiavision.data.OverlayPreferences
@@ -141,6 +146,7 @@ import com.maiavision.data.PremoveMode
 import com.maiavision.data.KeepScreenOnMode
 import com.maiavision.data.SpeedPreset
 import com.maiavision.engine.MaiaDiagnosticsSnapshot
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color as ComposeColor
 
@@ -571,12 +577,8 @@ internal fun ProSettingsDrawer(
                                                 onShowBestDefense = onShowBestDefense,
                                                 onRunSystemSelfCheck = onRunSystemSelfCheck,
                                                 onToggleSystemHealthModule = onToggleSystemHealthModule,
-                                                onAdjustMaiaElo1 = onAdjustMaiaElo1,
-                                                onSetHumanAccuracyBias = onSetHumanAccuracyBias,
-                                                onSetHumanRealismIntensity = onSetHumanRealismIntensity,
                                                 onApplyRealismPreset = onApplyRealismPreset,
-                                                onToggleEloScaledBookDepth = onToggleEloScaledBookDepth,
-                                                onToggleBotOpeningVariety = onToggleBotOpeningVariety,
+                                                onOpenEngineTab = { onSelectTab(1) },
                                                 onOpenHumanStudio = { onSelectTab(2) }
                                             )
 
@@ -584,8 +586,11 @@ internal fun ProSettingsDrawer(
                                                 state = state,
                                                 useTwoColumns = isWideTabletSheet,
                                                 onTogglePref = onTogglePref,
+                                                onElo1Change = onElo1Change,
                                                 onElo2Change = onElo2Change,
                                                 onEloCommit = onEloCommit,
+                                                onAdjustMaiaElo1 = onAdjustMaiaElo1,
+                                                onToggleAutoSwitchModel = onToggleAutoSwitchModel,
                                                 onOpenModelManager = { activeSubScreen = ProSubScreen.MODEL_MANAGER },
                                                 onOpenRootTurbo = { activeSubScreen = ProSubScreen.ROOT_TURBO },
                                                 onOpenHumanStudio = { onSelectTab(2) }
@@ -608,12 +613,8 @@ internal fun ProSettingsDrawer(
                                                 onToggleBulletTurbo = onToggleBulletTurbo,
                                                 onToggleBotHumanEnhance = onToggleBotHumanEnhance,
                                                 onToggleBotInstantAnim = onToggleBotInstantAnim,
-                                                onToggleBotOpeningBook = onToggleBotOpeningBook,
                                                 onToggleBotOpeningVariety = onToggleBotOpeningVariety,
                                                 onToggleBotHumanTimeManagement = onToggleBotHumanTimeManagement,
-                                                onApplyBotPreset = onApplyBotPreset,
-                                                onSaveCustomBotPreset = onSaveCustomBotPreset,
-                                                onDeleteCustomBotPreset = onDeleteCustomBotPreset,
                                                 onResetBotSettings = onResetBotSettings,
                                                 onTogglePref = onTogglePref,
                                                 onSetTrapTendency = onSetTrapTendency,
@@ -621,14 +622,11 @@ internal fun ProSettingsDrawer(
                                                 onUpdatePalette = onUpdatePalette,
                                                 onToggleHumanTouchPhysics = onToggleHumanTouchPhysics,
                                                 onToggleHumanAccuracyGovernor = onToggleHumanAccuracyGovernor,
-                                                onToggleEloScaledBookDepth = onToggleEloScaledBookDepth,
-                                                onElo1Change = onElo1Change,
-                                                onEloCommit = onEloCommit,
-                                                onAdjustMaiaElo1 = onAdjustMaiaElo1,
                                                 onSetHumanAccuracyBias = onSetHumanAccuracyBias,
                                                 onSetHumanRealismIntensity = onSetHumanRealismIntensity,
                                                 onApplyRealismPreset = onApplyRealismPreset,
-                                                onSetOpeningBookMode = onSetOpeningBookMode
+                                                onSetOpeningBookMode = onSetOpeningBookMode,
+                                                onOpenEngineTab = { onSelectTab(1) }
                                             )
 
                                             else -> ProDisplayTab(
@@ -777,44 +775,967 @@ private fun ProPlayTab(
     onShowBestDefense: () -> Unit = {},
     onRunSystemSelfCheck: () -> Unit = {},
     onToggleSystemHealthModule: (String) -> Unit = {},
-    onAdjustMaiaElo1: (Int) -> Unit = {},
-    onSetHumanAccuracyBias: (Int) -> Unit = {},
-    onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
-    onToggleEloScaledBookDepth: () -> Unit = {},
-    onToggleBotOpeningVariety: () -> Unit = {},
+    onOpenEngineTab: () -> Unit = {},
     onOpenHumanStudio: () -> Unit = {}
 ) {
-    ProPlayTabRedesigned(
-        state = state,
-        clockFlow = clockFlow,
-        onSelectSpeed = onSelectSpeed,
-        onToggleMyTurn = onToggleMyTurn,
-        onToggleTurnOverride = onToggleTurnOverride,
-        onLoadSite = onLoadSite,
-        onOpenReview = onOpenReview,
-        onCopyPgn = onCopyPgn,
-        onToggleFlip = onToggleFlip,
-        onForceSync = onForceSync,
-        onToggleBookIndicatorBar = onToggleBookIndicatorBar,
-        onCopyFen = onCopyFen,
-        onToggleZenMode = onToggleZenMode,
-        onToggleAdBlock = onToggleAdBlock,
-        onShowBestDefense = onShowBestDefense,
-        onRunSystemSelfCheck = onRunSystemSelfCheck,
-        onToggleSystemHealthModule = onToggleSystemHealthModule,
-        onAdjustMaiaElo1 = onAdjustMaiaElo1,
-        onSetHumanAccuracyBias = onSetHumanAccuracyBias,
-        onSetHumanRealismIntensity = onSetHumanRealismIntensity,
-        onApplyRealismPreset = onApplyRealismPreset,
-        onToggleEloScaledBookDepth = onToggleEloScaledBookDepth,
-        onToggleBotOpeningVariety = onToggleBotOpeningVariety,
-        onOpenHumanStudio = onOpenHumanStudio
+    val pal = LocalMvPalette.current
+    val bn = LocalAppBn.current
+    val clockState by clockFlow.collectAsState()
+    var subTab by rememberSaveable { mutableIntStateOf(0) }
+    val clampedSubTab = subTab.coerceIn(0, 1)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        PlaySubTabBar(
+            selected = clampedSubTab,
+            hasThreatAlert = !state.activeThreatSummary.isNullOrBlank(),
+            bn = bn,
+            onSelect = { subTab = it }
+        )
+
+        AnimatedContent(
+            targetState = clampedSubTab,
+            transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
+            label = "playSubTabContent"
+        ) { currentSubTab ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when (currentSubTab) {
+                    0 -> PlayLiveMatchSection(
+                        state = state,
+                        clockState = clockState,
+                        bn = bn,
+                        pal = pal,
+                        onOpenReview = onOpenReview,
+                        onCopyPgn = onCopyPgn,
+                        onCopyFen = onCopyFen,
+                        onToggleFlip = onToggleFlip,
+                        onForceSync = onForceSync,
+                        onToggleZenMode = onToggleZenMode,
+                        onToggleAdBlock = onToggleAdBlock,
+                        onToggleBookIndicatorBar = onToggleBookIndicatorBar,
+                        onToggleMyTurn = onToggleMyTurn,
+                        onToggleTurnOverride = onToggleTurnOverride,
+                        onShowBestDefense = onShowBestDefense,
+                        onApplyRealismPreset = onApplyRealismPreset,
+                        onOpenEngineTab = onOpenEngineTab,
+                        onOpenHumanStudio = onOpenHumanStudio
+                    )
+
+                    else -> PlaySetupSection(
+                        state = state,
+                        bn = bn,
+                        pal = pal,
+                        onLoadSite = onLoadSite,
+                        onSelectSpeed = onSelectSpeed,
+                        onToggleMyTurn = onToggleMyTurn,
+                        onToggleTurnOverride = onToggleTurnOverride,
+                        onRunSystemSelfCheck = onRunSystemSelfCheck,
+                        onToggleSystemHealthModule = onToggleSystemHealthModule
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaySubTabBar(
+    selected: Int,
+    hasThreatAlert: Boolean,
+    bn: Boolean,
+    onSelect: (Int) -> Unit
+) {
+    val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
+    val items = listOf(
+        Triple("Live Match", Icons.Rounded.PlayArrow, 0),
+        Triple("Setup", Icons.Rounded.Tune, 1)
     )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(pal.cardSurfaceBottom)
+            .border(1.dp, pal.subtleBorder.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        items.forEach { (label, icon, idx) ->
+            val isSelected = selected == idx
+            val borderCol by animateColorAsState(
+                targetValue = if (isSelected) pal.primary.copy(alpha = 0.58f) else ComposeColor.Transparent,
+                animationSpec = tween(150),
+                label = "playSubBorder"
+            )
+            val iconTint by animateColorAsState(
+                targetValue = if (isSelected) pal.primary else pal.textMuted,
+                animationSpec = tween(150),
+                label = "playSubIcon"
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(
+                        if (isSelected) {
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(pal.primary.copy(alpha = 0.18f), pal.secondary.copy(alpha = 0.12f))
+                            )
+                        } else {
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(ComposeColor.Transparent, ComposeColor.Transparent))
+                        }
+                    )
+                    .border(1.dp, borderCol, RoundedCornerShape(9.dp))
+                    .clickable { onSelect(idx) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                val tabTxt = AppStrings.t(bn, label)
+                Text(
+                    text = tabTxt,
+                    style = mvType.forText(
+                        mvType.navigation.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
+                        tabTxt
+                    ),
+                    color = if (isSelected) pal.textPrimary else pal.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (idx == 0 && hasThreatAlert && !isSelected) {
+                    Spacer(Modifier.width(4.dp))
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(pal.danger))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayLiveMatchSection(
+    state: WebHudUiState,
+    clockState: BotClockUiState,
+    bn: Boolean,
+    pal: MvThemePalette,
+    onOpenReview: () -> Unit,
+    onCopyPgn: () -> Unit,
+    onCopyFen: () -> Unit,
+    onToggleFlip: () -> Unit,
+    onForceSync: () -> Unit,
+    onToggleZenMode: () -> Unit,
+    onToggleAdBlock: () -> Unit,
+    onToggleBookIndicatorBar: () -> Unit,
+    onToggleMyTurn: () -> Unit,
+    onToggleTurnOverride: () -> Unit,
+    onShowBestDefense: () -> Unit,
+    onApplyRealismPreset: (String) -> Unit,
+    onOpenEngineTab: () -> Unit,
+    onOpenHumanStudio: () -> Unit
+) {
+    val mvType = LocalMvTypography.current
+    val bookHud = state.bookHud
+    val ownMs = clockState.ownMs.takeIf { it > 0L } ?: state.ownClockMs
+    val oppMs = clockState.oppMs.takeIf { it > 0L } ?: state.oppClockMs
+    val ownClockColor = when {
+        ownMs in 1..9_999L -> pal.danger
+        ownMs in 10_000L..19_999L -> pal.warning
+        else -> pal.textPrimary
+    }
+    val oppClockColor = when {
+        oppMs in 1..9_999L -> pal.danger
+        oppMs in 10_000L..19_999L -> pal.warning
+        else -> pal.textPrimary
+    }
+    val evalColor = when {
+        state.evalScore.startsWith("+") -> pal.success
+        state.evalScore.startsWith("-") -> pal.danger
+        else -> pal.primary
+    }
+
+    val bookBadgeLabel = when (bookHud.phaseStatus) {
+        BookPhaseStatus.IN_BOOK -> "In Book"
+        BookPhaseStatus.OUT_OF_BOOK -> "Out of Book"
+        BookPhaseStatus.STARTING -> "Opening"
+    }
+    val bookBadgeColor = when (bookHud.phaseStatus) {
+        BookPhaseStatus.IN_BOOK -> pal.success
+        BookPhaseStatus.OUT_OF_BOOK -> pal.warning
+        BookPhaseStatus.STARTING -> pal.primary
+    }
+
+    // 1. Unified Hero Scoreboard Card
+    MvCard(contentPadding = PaddingValues(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(pal.success))
+                Text(
+                    text = state.site,
+                    style = mvType.secondary,
+                    color = pal.textSecondary
+                )
+                if (bookHud.ecoCode.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(pal.primary.copy(alpha = 0.12f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = bookHud.ecoCode,
+                            style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
+                            color = pal.primary
+                        )
+                    }
+                }
+            }
+            MvBadge(bookBadgeLabel, bookBadgeColor)
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val openingTitle = bookHud.openingName.ifBlank { state.openingName }.ifBlank { "Starting Position" }
+            val openingText = AppStrings.t(bn, openingTitle)
+            Text(
+                text = openingText,
+                style = mvType.forText(mvType.cardTitle, openingText),
+                color = pal.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (bookHud.variationName.isNotBlank()) {
+                Text(
+                    text = bookHud.variationName,
+                    style = mvType.forText(mvType.captionRegular, bookHud.variationName),
+                    color = pal.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        val hasMoves = bookHud.myLastMoveSan.isNotBlank() || bookHud.oppLastMoveSan.isNotBlank() || bookHud.outOfBookMoveNumber != null
+        if (hasMoves) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.elevatedSurface.copy(alpha = 0.60f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PlayInlineMoveDot(
+                    label = if (bn) "আপনি" else "You",
+                    moveSan = bookHud.myLastMoveSan,
+                    inBook = bookHud.myLastMoveInBook,
+                    pal = pal,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(modifier = Modifier.width(1.dp).height(14.dp).background(pal.divider))
+                PlayInlineMoveDot(
+                    label = if (bn) "প্রতিপক্ষ" else "Opp",
+                    moveSan = bookHud.oppLastMoveSan,
+                    inBook = bookHud.oppLastMoveInBook,
+                    pal = pal,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (bookHud.phaseStatus == BookPhaseStatus.OUT_OF_BOOK && bookHud.outOfBookMoveNumber != null) {
+            val sideTxt = if (bookHud.outOfBookByWhite == true) (if (bn) "সাদা" else "White") else (if (bn) "কালো" else "Black")
+            val outText = if (bn) "মুভ ${bookHud.outOfBookMoveNumber} ($sideTxt)-এ বুকের বাইরে" else "Left Book at Move ${bookHud.outOfBookMoveNumber} ($sideTxt)"
+            Text(
+                text = outText,
+                style = mvType.forText(mvType.caption, outText),
+                color = pal.warning
+            )
+        }
+
+        HorizontalDivider(color = pal.divider, thickness = 1.dp)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                val yourClockLbl = AppStrings.t(bn, "Your Clock")
+                Text(
+                    text = yourClockLbl,
+                    style = mvType.forText(mvType.captionRegular, yourClockLbl),
+                    color = pal.textMuted
+                )
+                Text(
+                    text = formatBotClockMs(ownMs),
+                    style = mvType.numericTitle,
+                    color = ownClockColor,
+                    maxLines = 1
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(evalColor.copy(alpha = 0.16f), evalColor.copy(alpha = 0.08f))
+                        )
+                    )
+                    .border(1.dp, evalColor.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = state.evalScore,
+                    style = mvType.numericTitle,
+                    color = evalColor,
+                    maxLines = 1
+                )
+                val winSub = "${state.whiteWinPct}% ${if (bn) "সাদা" else "W"}"
+                Text(
+                    text = winSub,
+                    style = mvType.forText(mvType.caption, winSub),
+                    color = pal.textSecondary,
+                    maxLines = 1
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.End
+            ) {
+                val oppLabel = buildString {
+                    append(AppStrings.t(bn, "Opp Clock"))
+                    state.opponentRating?.let { append(" · $it") }
+                }
+                Text(
+                    text = oppLabel,
+                    style = mvType.forText(mvType.captionRegular, oppLabel),
+                    color = pal.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = formatBotClockMs(oppMs),
+                    style = mvType.numericTitle,
+                    color = oppClockColor,
+                    maxLines = 1
+                )
+            }
+        }
+
+        val wdl = state.wdlProbs
+        val wWeight = wdl.whitePct.coerceAtLeast(2).toFloat()
+        val dWeight = wdl.drawPct.coerceAtLeast(2).toFloat()
+        val bWeight = wdl.blackPct.coerceAtLeast(2).toFloat()
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .border(0.6.dp, pal.subtleBorder.copy(alpha = 0.6f), CircleShape)
+            ) {
+                Box(modifier = Modifier.weight(wWeight).fillMaxHeight().background(if (pal.isDark) ComposeColor(0xFFF1F5F9) else ComposeColor(0xFF0F172A)))
+                Box(modifier = Modifier.weight(dWeight).fillMaxHeight().background(pal.textMuted.copy(alpha = 0.45f)))
+                Box(modifier = Modifier.weight(bWeight).fillMaxHeight().background(if (pal.isDark) ComposeColor(0xFF334155) else ComposeColor(0xFF94A3B8)))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val wText = "${if (bn) "সাদা" else "W"} ${wdl.whitePct}%"
+                val dText = "${if (bn) "ড্র" else "D"} ${wdl.drawPct}%"
+                val bText = "${if (bn) "কালো" else "B"} ${wdl.blackPct}%"
+                Text(wText, style = mvType.forText(mvType.caption, wText), color = pal.textSecondary)
+                Text(dText, style = mvType.forText(mvType.captionRegular, dText), color = pal.textMuted)
+                Text(bText, style = mvType.forText(mvType.caption, bText), color = pal.textSecondary)
+            }
+        }
+
+        val insights = state.boardInsights
+        val matDiff = insights.material.whiteAdvPawns
+        val kingHazard = insights.whiteKingSafety != KingSafetyLevel.SAFE ||
+            insights.blackKingSafety != KingSafetyLevel.SAFE ||
+            insights.whiteInCheck ||
+            insights.blackInCheck
+        val passedCount = insights.passedPawns.size
+
+        if (matDiff != 0 || insights.material.whiteCaptured.isNotEmpty() || insights.material.blackCaptured.isNotEmpty() || kingHazard || passedCount > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.elevatedSurface.copy(alpha = 0.50f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (matDiff != 0) {
+                    val matColor = if (matDiff > 0) pal.success else pal.warning
+                    Text(
+                        text = if (matDiff > 0) "+$matDiff" else "$matDiff",
+                        style = mvType.numericSecondary.copy(fontWeight = FontWeight.SemiBold),
+                        color = matColor
+                    )
+                }
+                val whiteCapStr = insights.material.whiteCaptured.take(5).joinToString("") { BoardInsightsAnalyzer.pieceGlyph(it, false) }
+                val blackCapStr = insights.material.blackCaptured.take(5).joinToString("") { BoardInsightsAnalyzer.pieceGlyph(it, true) }
+                val capCombined = listOf(whiteCapStr, blackCapStr).filter { it.isNotBlank() }.joinToString(" · ")
+                if (capCombined.isNotBlank()) {
+                    Text(
+                        text = capCombined,
+                        style = mvType.secondaryRegular,
+                        color = pal.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (kingHazard) {
+                    val kText = when {
+                        insights.whiteInCheck -> if (bn) "সাদা চেক" else "W Check"
+                        insights.blackInCheck -> if (bn) "কালো চেক" else "B Check"
+                        insights.whiteKingSafety == KingSafetyLevel.DANGER || insights.blackKingSafety == KingSafetyLevel.DANGER -> if (bn) "রাজা বিপদে" else "King Risk"
+                        else -> if (bn) "রাজা উন্মুক্ত" else "Exposed"
+                    }
+                    Text(kText, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), kText), color = pal.danger)
+                }
+                if (passedCount > 0) {
+                    val ppTxt = "${if (bn) "পাস" else "PP"} $passedCount"
+                    Text(
+                        text = ppTxt,
+                        style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), ppTxt),
+                        color = pal.primary
+                    )
+                }
+            }
+        }
+    }
+
+    // 2. Threat Banner
+    if (!state.activeThreatSummary.isNullOrBlank()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(pal.danger.copy(alpha = 0.11f))
+                .border(1.dp, pal.danger.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Icon(Icons.Rounded.Warning, contentDescription = null, tint = pal.danger, modifier = Modifier.size(18.dp))
+            Text(
+                text = state.activeThreatSummary,
+                style = mvType.forText(mvType.secondary, state.activeThreatSummary),
+                color = pal.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            if (state.bestDefenseMoveUci != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(pal.primary.copy(alpha = 0.18f))
+                        .border(0.8.dp, pal.primary.copy(alpha = 0.55f), CircleShape)
+                        .clickable { onShowBestDefense() }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    val defTxt = if (bn) "ডিফেন্স" else "Defense"
+                    Text(
+                        text = defTxt,
+                        style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), defTxt),
+                        color = pal.primary
+                    )
+                }
+            }
+        }
+    }
+
+    // 3. Quick Actions
+    MvCard(contentPadding = PaddingValues(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            val quickTitle = AppStrings.t(bn, "Quick Actions")
+            Text(
+                text = quickTitle,
+                style = mvType.forText(mvType.sectionHeading, quickTitle),
+                color = pal.textPrimary
+            )
+            val turnStatus = state.manualTurnOverride?.let { side ->
+                if (bn) "ফোর্স: ${if (side == ChessColor.WHITE) "সাদা" else "কালো"}"
+                else "Force ${if (side == ChessColor.WHITE) "White" else "Black"}"
+            } ?: if (state.myTurnOnly) {
+                if (bn) "আমার চাল" else "My Turn"
+            } else {
+                if (bn) "উভয় দিক" else "Both Sides"
+            }
+            MvBadge(turnStatus, if (state.manualTurnOverride != null) pal.warning else pal.primary)
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            PlayQuickTile(Icons.Rounded.BarChart, if (bn) "রিভিউ" else "Review", pal.primary, false, onOpenReview, Modifier.weight(1f))
+            PlayQuickTile(Icons.Rounded.ContentCopy, "PGN", pal.secondary, false, onCopyPgn, Modifier.weight(1f))
+            PlayQuickTile(Icons.Rounded.AutoAwesome, "FEN", pal.primary, false, onCopyFen, Modifier.weight(1f))
+            PlayQuickTile(Icons.Rounded.SwapHoriz, if (bn) "উল্টান" else "Flip", pal.warning, state.manualFlipOverride != null, onToggleFlip, Modifier.weight(1f))
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            PlayQuickTile(Icons.Rounded.Sync, if (bn) "সিঙ্ক" else "Sync", pal.success, false, onForceSync, Modifier.weight(1f))
+            PlayQuickTile(Icons.Rounded.Visibility, if (bn) "জেন" else "Zen", pal.primary, state.zenMode, onToggleZenMode, Modifier.weight(1f))
+            PlayQuickTile(Icons.Rounded.Block, if (bn) "অ্যাডব্লক" else "AdBlock", pal.success, state.adBlockEnabled, onToggleAdBlock, Modifier.weight(1f))
+            PlayQuickTile(Icons.Rounded.AutoStories, if (bn) "বুক বার" else "Book", pal.secondary, state.showBookIndicatorBar, onToggleBookIndicatorBar, Modifier.weight(1f))
+        }
+
+        HorizontalDivider(color = pal.divider, thickness = 1.dp)
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProTogglePill(
+                label = if (bn) "শুধু আমার চাল" else "My Turn Only",
+                active = state.myTurnOnly,
+                icon = Icons.Rounded.PlayArrow,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleMyTurn
+            )
+            val forceLabel = state.manualTurnOverride?.let { side ->
+                if (bn) "ফোর্স: ${if (side == ChessColor.WHITE) "সাদা" else "কালো"}"
+                else "Force: ${if (side == ChessColor.WHITE) "White" else "Black"}"
+            } ?: if (bn) "টার্ন অটো" else "Turn Auto"
+            ProTogglePill(
+                label = forceLabel,
+                active = state.manualTurnOverride != null,
+                icon = Icons.Rounded.GpsFixed,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleTurnOverride
+            )
+        }
+    }
+
+    // 4. Compact Live Calibration Summary + Quick Persona Switch + Tab Deep-Links
+    val realism = state.realismSnapshot
+    val activeMode = when {
+        state.prefs.humanRealismIntensityPct >= 120 && state.prefs.botEngineStyle == BotEngineStyle.MAIA_HUMAN -> "ultra_human"
+        state.prefs.humanRealismIntensityPct <= 80 && state.prefs.botEngineStyle == BotEngineStyle.MAIA_VALUE -> "sharp"
+        state.prefs.humanRealismIntensityPct in 90..115 && state.prefs.humanAccuracyBiasPct == 0 -> "balanced"
+        else -> "custom"
+    }
+    MvCard(contentPadding = PaddingValues(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 3.dp, height = 13.dp)
+                        .clip(CircleShape)
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(pal.primary, pal.secondary)))
+                )
+                val calTitle = if (bn) "লাইভ ক্যালিব্রেশন" else "Live Calibration"
+                Text(
+                    text = calTitle,
+                    style = mvType.forText(mvType.sectionHeading, calTitle),
+                    color = pal.textPrimary
+                )
+            }
+            MvBadge(
+                "${if (bn) "ব্যান্ড" else "Band"} ${realism.targetBandLabel}",
+                if (realism.accuracyStatus.contains("Easing", true)) pal.warning else pal.primary
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlayMinimalStatColumn(
+                label = if (bn) "লাইভ অ্যাকু" else "Live Acc",
+                value = if (realism.ownMovesCount > 0) "${realism.liveAccuracyPct}%" else "—",
+                sub = "${realism.ownMovesCount} ${if (bn) "চাল" else "moves"}",
+                valueColor = pal.primary,
+                pal = pal,
+                modifier = Modifier.weight(1f)
+            )
+            Box(modifier = Modifier.width(1.dp).height(30.dp).background(pal.divider))
+            PlayMinimalStatColumn(
+                label = if (bn) "রিয়েলিজম" else "Realism",
+                value = "${realism.realismScorePct}%",
+                sub = "Top1 ${realism.top1MatchPct}%",
+                valueColor = pal.success,
+                pal = pal,
+                modifier = Modifier.weight(1f)
+            )
+            Box(modifier = Modifier.width(1.dp).height(30.dp).background(pal.divider))
+            PlayMinimalStatColumn(
+                label = if (bn) "টাইম গ্যাপ" else "Pacing SD",
+                value = "±${realism.timeStdDevMs}ms",
+                sub = "T ${String.format("%.2fx", realism.temperatureScale)}",
+                valueColor = pal.secondary,
+                pal = pal,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PlayPersonaTile(if (bn) "আল্ট্রা" else "Ultra", "135%·-4%", pal.success, activeMode == "ultra_human", { onApplyRealismPreset("ultra_human") }, Modifier.weight(1f))
+            PlayPersonaTile(if (bn) "ব্যালেন্সড" else "Balanced", "100%·0%", pal.primary, activeMode == "balanced", { onApplyRealismPreset("balanced") }, Modifier.weight(1f))
+            PlayPersonaTile(if (bn) "শার্প" else "Sharp", "70%·+6%", pal.secondary, activeMode == "sharp", { onApplyRealismPreset("sharp") }, Modifier.weight(1f))
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val eloChipLabel = if (state.prefs.dualEloConsensusEnabled) {
+                "ELO ${state.prefs.maiaElo1}/${state.prefs.maiaElo2} →"
+            } else {
+                "ELO ${state.prefs.maiaElo1} →"
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(pal.elevatedSurface)
+                    .border(0.9.dp, pal.secondary.copy(alpha = 0.45f), CircleShape)
+                    .clickable { onOpenEngineTab() }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = eloChipLabel,
+                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), eloChipLabel),
+                    color = pal.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(pal.elevatedSurface)
+                    .border(0.9.dp, pal.primary.copy(alpha = 0.45f), CircleShape)
+                    .clickable { onOpenHumanStudio() }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val studioTxt = if (bn) "বট ও হিউম্যান →" else "Bot & Human →"
+                Text(
+                    text = studioTxt,
+                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), studioTxt),
+                    color = pal.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaySetupSection(
+    state: WebHudUiState,
+    bn: Boolean,
+    pal: MvThemePalette,
+    onLoadSite: (String) -> Unit,
+    onSelectSpeed: (SpeedPreset) -> Unit,
+    onToggleMyTurn: () -> Unit,
+    onToggleTurnOverride: () -> Unit,
+    onRunSystemSelfCheck: () -> Unit,
+    onToggleSystemHealthModule: (String) -> Unit
+) {
+    val mvType = LocalMvTypography.current
+    MvCard(contentPadding = PaddingValues(12.dp)) {
+        val platLbl = AppStrings.t(bn, "Platform")
+        Text(platLbl, style = mvType.forText(mvType.secondary, platLbl), color = pal.textSecondary)
+        val sites = listOf("Chess.com", "Lichess", "Lumichess")
+        val siteIdx = sites.indexOfFirst { it.equals(state.site, ignoreCase = true) }.coerceAtLeast(0)
+        ProSegmentedControl(
+            options = sites,
+            selectedIndex = siteIdx,
+            onSelect = { idx ->
+                when (idx) {
+                    0 -> onLoadSite(WebChessActivity.URL_CHESS_COM)
+                    1 -> onLoadSite(WebChessActivity.URL_LICHESS)
+                    else -> onLoadSite(WebChessActivity.URL_LUMICHESS)
+                }
+            }
+        )
+
+        val syncLbl = AppStrings.t(bn, "Site Sync Speed (Polling)")
+        Text(syncLbl, style = mvType.forText(mvType.secondary, syncLbl), color = pal.textSecondary)
+        val speeds = SpeedPreset.entries
+        val speedIdx = speeds.indexOf(state.prefs.speedPreset).coerceAtLeast(0)
+        ProSegmentedControl(
+            options = speeds.map { it.shortLabel },
+            selectedIndex = speedIdx,
+            onSelect = { onSelectSpeed(speeds[it]) }
+        )
+
+        val turnLbl = AppStrings.t(bn, "Turn Control")
+        Text(turnLbl, style = mvType.forText(mvType.secondary, turnLbl), color = pal.textSecondary)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProTogglePill(
+                label = if (bn) "শুধু আমার চাল" else "My Turn Only",
+                active = state.myTurnOnly,
+                icon = Icons.Rounded.PlayArrow,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleMyTurn
+            )
+            val forceLabel = state.manualTurnOverride?.let { side ->
+                if (bn) "ফোর্স: ${if (side == ChessColor.WHITE) "সাদা" else "কালো"}"
+                else "Force: ${if (side == ChessColor.WHITE) "White" else "Black"}"
+            } ?: if (bn) "ফোর্স সাইড" else "Force Side"
+            ProTogglePill(
+                label = forceLabel,
+                active = state.manualTurnOverride != null,
+                icon = Icons.Rounded.GpsFixed,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleTurnOverride
+            )
+        }
+    }
+
+    val healthItems = state.systemHealthItems
+    val activeCount = healthItems.count { it.isEnabled }
+    val totalCount = healthItems.size.coerceAtLeast(1)
+
+    MvCard(contentPadding = PaddingValues(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Icon(Icons.Rounded.Shield, contentDescription = null, tint = pal.primary, modifier = Modifier.size(16.dp))
+                val sysHeading = "${AppStrings.t(bn, "Systems")} · $activeCount/$totalCount"
+                Text(sysHeading, style = mvType.forText(mvType.sectionHeading, sysHeading), color = pal.textPrimary)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(pal.primary.copy(alpha = 0.14f))
+                    .border(0.8.dp, pal.primary.copy(alpha = 0.45f), CircleShape)
+                    .clickable { onRunSystemSelfCheck() }
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = pal.primary, modifier = Modifier.size(13.dp))
+                    val verifyTxt = AppStrings.t(bn, "Verify")
+                    Text(verifyTxt, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), verifyTxt), color = pal.primary)
+                }
+            }
+        }
+
+        if (!state.lastSelfCheckSummary.isNullOrBlank()) {
+            val isOk = state.lastSelfCheckSummary.contains("Verified", ignoreCase = true) &&
+                !state.lastSelfCheckSummary.contains("attention", ignoreCase = true)
+            val sumColor = if (isOk) pal.success else pal.warning
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(sumColor.copy(alpha = 0.10f))
+                    .border(0.8.dp, sumColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Text(state.lastSelfCheckSummary, style = mvType.forText(mvType.caption, state.lastSelfCheckSummary), color = pal.textPrimary)
+            }
+        }
+
+        if (healthItems.isNotEmpty()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                healthItems.forEachIndexed { idx, item ->
+                    val statusColor = when (item.state) {
+                        SystemModuleState.ACTIVE -> pal.success
+                        SystemModuleState.READY -> pal.primary
+                        SystemModuleState.WARN -> pal.warning
+                        SystemModuleState.IDLE -> pal.textMuted
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onToggleSystemHealthModule(item.key) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(statusColor))
+                        Column(modifier = Modifier.weight(1f)) {
+                            val modName = AppStrings.t(bn, item.name)
+                            val modDetail = AppStrings.t(bn, item.detail)
+                            Text(modName, style = mvType.forText(mvType.bodyMedium, modName), color = pal.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(modDetail, style = mvType.forText(mvType.captionRegular, modDetail), color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(statusColor.copy(alpha = 0.14f))
+                                .border(0.8.dp, statusColor.copy(alpha = 0.36f), CircleShape)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(item.status, style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold), color = statusColor, maxLines = 1)
+                        }
+                    }
+                    if (idx < healthItems.lastIndex) {
+                        HorizontalDivider(color = pal.divider.copy(alpha = 0.7f), thickness = 1.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayInlineMoveDot(
+    label: String,
+    moveSan: String,
+    inBook: Boolean?,
+    pal: MvThemePalette,
+    modifier: Modifier = Modifier
+) {
+    val mvType = LocalMvTypography.current
+    val dotColor = when (inBook) {
+        true -> pal.success
+        false -> pal.warning
+        null -> pal.textMuted
+    }
+    val moveText = "$label: ${moveSan.ifBlank { "—" }}"
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+        Text(moveText, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), moveText), color = pal.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun PlayQuickTile(
+    icon: ImageVector,
+    label: String,
+    accent: ComposeColor,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
+    val shape = RoundedCornerShape(12.dp)
+    val bg = if (active) accent.copy(alpha = 0.16f) else pal.elevatedSurface.copy(alpha = 0.58f)
+    val borderCol = if (active) accent.copy(alpha = 0.55f) else pal.subtleBorder.copy(alpha = 0.55f)
+    val tint = if (active) accent else pal.textPrimary
+    Column(
+        modifier = modifier
+            .height(54.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, borderCol, shape)
+            .clickable { onClick() }
+            .padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, contentDescription = label, tint = if (active) accent else accent.copy(alpha = 0.88f), modifier = Modifier.size(18.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = mvType.forText(mvType.caption.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium), label),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PlayMinimalStatColumn(
+    label: String,
+    value: String,
+    sub: String,
+    valueColor: ComposeColor,
+    pal: MvThemePalette,
+    modifier: Modifier = Modifier
+) {
+    val mvType = LocalMvTypography.current
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(label, style = mvType.forText(mvType.captionRegular, label), color = pal.textMuted, maxLines = 1)
+        Text(value, style = mvType.numericTitle, color = valueColor, maxLines = 1)
+        Text(sub, style = mvType.forText(mvType.captionRegular, sub), color = pal.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun PlayPersonaTile(
+    title: String,
+    meta: String,
+    accent: ComposeColor,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) accent.copy(alpha = 0.16f) else pal.elevatedSurface.copy(alpha = 0.52f))
+            .border(if (selected) 1.3.dp else 0.9.dp, if (selected) accent else pal.subtleBorder.copy(alpha = 0.6f), shape)
+            .clickable { onClick() }
+            .padding(horizontal = 6.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            style = mvType.forText(mvType.secondary.copy(fontWeight = FontWeight.SemiBold), title),
+            color = if (selected) accent else pal.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(meta, style = mvType.numericCaption, color = pal.textSecondary, maxLines = 1)
+    }
+}
+
+@Composable
+private fun EngineEloStepButton(
+    label: String,
+    onClick: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    val mvType = LocalMvTypography.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(pal.elevatedSurface)
+            .border(1.dp, pal.subtleBorder, RoundedCornerShape(9.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold), color = pal.textPrimary)
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// TAB 1: ENGINE — Neural Models, Hardware, Dual-ELO Consensus & Board Shield
+// TAB 1: ENGINE — Unified Primary & Dual ELO, Lookahead, Shield, Models & Hardware
 // ═══════════════════════════════════════════════════════════════════════════════
 
 @Composable
@@ -822,15 +1743,20 @@ private fun ProEngineTab(
     state: WebHudUiState,
     useTwoColumns: Boolean,
     onTogglePref: ((OverlayPreferences) -> OverlayPreferences) -> Unit,
+    onElo1Change: (Int) -> Unit,
     onElo2Change: (Int) -> Unit,
     onEloCommit: () -> Unit,
+    onAdjustMaiaElo1: (Int) -> Unit,
+    onToggleAutoSwitchModel: () -> Unit,
     onOpenModelManager: () -> Unit,
     onOpenRootTurbo: () -> Unit,
     onOpenHumanStudio: () -> Unit = {}
 ) {
     val bn = LocalAppBn.current
     val mvType = LocalMvTypography.current
+    val realism = state.realismSnapshot
 
+    // 1. Engine Status & Auto Model Switch
     MvCard {
         ProStatusRow(
             icon = Icons.Rounded.Psychology,
@@ -839,29 +1765,66 @@ private fun ProEngineTab(
             subtitle = "${state.activeSlot?.title ?: "No Model"} · ${state.engineStatusLabel}",
             trailing = { MvBadge("ONLY ENGINE", MvColors.SuccessGreen) }
         )
-    }
-
-    ProSectionCard(
-        heading = if (bn) "বোর্ড শিল্ড ও ডুয়াল-ELO" else "Board Shield & Dual-ELO"
-    ) {
-        ProSettingRow(
-            title = "Tactical Blunder Shield (Board)",
-            description = "Board warning pills + flags weak Maia moves; does not force bot play",
-            icon = Icons.Rounded.Shield,
-            iconTint = MvColors.SuccessGreen,
-            checked = state.prefs.blunderShieldEnabled,
-            guide = SettingGuideInfo(
-                howItWorks = "Maia Value-তে বড় পড়তি, পিস হ্যাং বা Mate-in-1 ধরলে লাল সতর্কতা দেখায় এবং নিরাপদ Maia চালকে #1 করে।",
-                bestSetting = "সাধারণ খেলায় ON রাখুন — এন্ডগেমে অটোমেটিক আরও স্পষ্ট থ্রেশহোল্ড ব্যবহার করে।",
-                avoidSetting = "সতর্কতা ছাড়া অপরিবর্তিত Maia ranking দেখতে চাইলে OFF করুন।"
-            ),
-            onToggle = { onTogglePref { it.copy(blunderShieldEnabled = !it.blunderShieldEnabled) } }
-        )
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
         ProSettingRow(
-            title = if (bn) "ডুয়াল-ELO কনসেনসাস (ঐচ্ছিক)" else "Dual-ELO Consensus (Optional)",
-            description = if (bn) "চালু করলে দ্বিতীয় আরেকটি ELO দিয়ে অ্যারো ও ক্যান্ডিডেট ক্রস-চেক করে।"
-                else "Cross-checks candidate arrows with a secondary Maia ELO perspective.",
+            title = if (bn) "টাইম কন্ট্রোল অনুযায়ী অটো-মডেল" else "Auto-Switch Model by Time Control",
+            description = if (bn) "বুলেটে ফাস্ট মডেল ও র‍্যাপিড/ক্লাসিকে বড় মডেল স্বয়ংক্রিয়ভাবে বেছে নেয়।"
+                else "Automatically swaps between FAST in bullet and PRO/BALANCED in rapid.",
+            icon = Icons.Rounded.AutoAwesome,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.autoSwitchModelByTc,
+            onToggle = onToggleAutoSwitchModel
+        )
+    }
+
+    // 2. Unified Primary & Secondary Dual-ELO Card (Single Organized Home!)
+    ProSectionCard(
+        heading = if (bn) "Maia ELO ও ডুয়াল-ELO সিস্টেম" else "Maia ELO & Dual-ELO System",
+        headerAction = {
+            MvBadge(
+                if (state.prefs.dualEloConsensusEnabled) "Dual ${state.prefs.maiaElo1}/${state.prefs.maiaElo2}" else "Band ${realism.targetBandLabel}",
+                if (state.prefs.dualEloConsensusEnabled) MvColors.SecondaryPurple else MvColors.PrimaryCyan
+            )
+        }
+    ) {
+        ProCompactSlider(
+            label = if (bn) "প্রাইমারি Maia ELO" else "Primary Maia ELO",
+            value = state.prefs.maiaElo1,
+            minValue = 600,
+            maxValue = 2600,
+            step = 50,
+            accent = MvColors.PrimaryCyan,
+            infoNote = if (bn) "টার্গেট মানবিক অ্যাকুরেসি ব্যান্ড ${realism.targetBandLabel} · ইন-গেমে সাথে সাথে কাজ করে।"
+                else "Target human accuracy ${realism.targetBandLabel} · Drives policy strength & board arrows.",
+            onValueChange = onElo1Change,
+            onFinished = onEloCommit
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                EngineEloStepButton("-100") { onAdjustMaiaElo1(-100) }
+                EngineEloStepButton("-50") { onAdjustMaiaElo1(-50) }
+            }
+            Text(
+                text = "${state.prefs.maiaElo1} ELO",
+                style = mvType.numericSecondary.copy(fontWeight = FontWeight.Bold),
+                color = MvColors.PrimaryCyan
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                EngineEloStepButton("+50") { onAdjustMaiaElo1(50) }
+                EngineEloStepButton("+100") { onAdjustMaiaElo1(100) }
+            }
+        }
+
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+
+        ProSettingRow(
+            title = if (bn) "ডুয়াল-ELO কনসেনসাস" else "Dual-ELO Consensus",
+            description = if (bn) "প্রাইমারির সাথে দ্বিতীয় একটি ELO-র দৃষ্টিভঙ্গি মিলিয়ে অ্যারো ও ক্যান্ডিডেট যাচাই করে।"
+                else "Blends a secondary ELO perspective into candidate arrows & consensus ranking.",
             icon = Icons.Rounded.SwapHoriz,
             iconTint = MvColors.SecondaryPurple,
             checked = state.prefs.dualEloConsensusEnabled,
@@ -873,13 +1836,14 @@ private fun ProEngineTab(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
                 ProCompactSlider(
-                    label = "Maia Secondary ELO",
+                    label = if (bn) "সেকেন্ডারি Maia ELO" else "Secondary Maia ELO",
                     value = state.prefs.maiaElo2,
                     minValue = 600,
                     maxValue = 2600,
                     step = 50,
                     accent = MvColors.SecondaryPurple,
-                    infoNote = "Second Maia perspective used only while Dual-ELO Consensus is active.",
+                    infoNote = if (bn) "উভয় ELO-র মিল হলে অ্যারোতে Dual Agreed চিহ্ন দেখাবে।"
+                        else "When both agree on top move, shows Dual-ELO Agreed badge.",
                     onValueChange = onElo2Change,
                     onFinished = onEloCommit
                 )
@@ -887,7 +1851,71 @@ private fun ProEngineTab(
         }
     }
 
-    // Unified Human Studio Link Card (Zero duplicate ELO/Lookahead sliders in Engine Tab)
+    // 3. Lookahead Depth, Policy Intuition & Blunder Shield (Core Engine Analysis Mechanisms!)
+    ProSectionCard(
+        heading = if (bn) "লুকঅ্যাহেড, ইনটুইশন ও শিল্ড" else "Lookahead, Intuition & Shield"
+    ) {
+        ProSettingRow(
+            title = "Maia-3 Human Lookahead",
+            description = if (bn) "২-ধাপ প্রতিপক্ষের জবাব যাচাই করে সেরা মানুষী চাল বেছে নেয়।"
+                else "2-ply opponent-reply check before ranking (skips only under 20s scramble).",
+            icon = Icons.Rounded.AutoAwesome,
+            iconTint = MvColors.SecondaryPurple,
+            checked = state.prefs.maiaHumanLookahead,
+            onToggle = { onTogglePref { it.copy(maiaHumanLookahead = !it.maiaHumanLookahead) } }
+        )
+        AnimatedVisibility(visible = state.prefs.maiaHumanLookahead) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ProCompactSlider(
+                    label = if (bn) "লুকঅ্যাহেড ক্যান্ডিডেট" else "Lookahead Candidates",
+                    value = state.prefs.maiaLookaheadCandidates,
+                    minValue = 2,
+                    maxValue = 5,
+                    step = 1,
+                    infoNote = "2–3 faster replies; 4–5 deeper human reply checks.",
+                    onValueChange = { v -> onTogglePref { it.copy(maiaLookaheadCandidates = v) } },
+                    onFinished = {}
+                )
+                ProCompactSlider(
+                    label = if (bn) "পলিসি ইনটুইশন %" else "Policy Intuition %",
+                    value = state.prefs.maiaLookaheadPolicyPct,
+                    minValue = 40,
+                    maxValue = 90,
+                    step = 5,
+                    valueSuffix = "%",
+                    accent = MvColors.SecondaryPurple,
+                    infoNote = "Higher % keeps raw human intuition; lower % leans stronger on 2-ply tactical check.",
+                    onValueChange = { v -> onTogglePref { it.copy(maiaLookaheadPolicyPct = v) } },
+                    onFinished = {}
+                )
+            }
+        }
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProSettingRow(
+            title = "Maia Value Candidate Scoring",
+            description = "Value-head eval labels and win-probability scores per candidate.",
+            icon = Icons.Rounded.BarChart,
+            iconTint = MvColors.PrimaryCyan,
+            checked = state.prefs.maiaValueScoring,
+            onToggle = { onTogglePref { it.copy(maiaValueScoring = !it.maiaValueScoring) } }
+        )
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProSettingRow(
+            title = "Tactical Blunder Shield (Board)",
+            description = "Board warning pills + flags hanging pieces & Mate-in-1 blunders.",
+            icon = Icons.Rounded.Shield,
+            iconTint = MvColors.SuccessGreen,
+            checked = state.prefs.blunderShieldEnabled,
+            guide = SettingGuideInfo(
+                howItWorks = "Maia Value-তে বড় পড়তি, পিস হ্যাং বা Mate-in-1 ধরলে লাল সতর্কতা দেখায়; ELO অনুযায়ী থ্রেশহোল্ড স্কেল হয়।",
+                bestSetting = "সাধারণ খেলায় ON রাখুন।",
+                avoidSetting = "সতর্কতা ছাড়া কাঁচা Maia ranking দেখতে চাইলে OFF করুন।"
+            ),
+            onToggle = { onTogglePref { it.copy(blunderShieldEnabled = !it.blunderShieldEnabled) } }
+        )
+    }
+
+    // Quick Link to Human & Bot Studio
     MvCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -895,24 +1923,11 @@ private fun ProEngineTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val sumTitle = if (bn) "একীভূত হিউম্যান ও বট টিউনিং" else "Unified Human & Accuracy Tuning"
-                val lookSummary = if (state.prefs.maiaHumanLookahead) {
-                    "${state.prefs.maiaLookaheadCandidates} cands · ${state.prefs.maiaLookaheadPolicyPct}% Pol"
-                } else {
-                    if (bn) "লুকঅ্যাহেড বন্ধ" else "Lookahead OFF"
-                }
-                val sumSub = if (bn) "মাস্টার ELO ${state.prefs.maiaElo1} · ব্যান্ড ${state.realismSnapshot.targetBandLabel} · $lookSummary"
-                    else "Master ELO ${state.prefs.maiaElo1} · Band ${state.realismSnapshot.targetBandLabel} · $lookSummary"
-                Text(
-                    text = sumTitle,
-                    style = mvType.forText(mvType.cardTitle, sumTitle),
-                    color = MvColors.TextPrimary
-                )
-                Text(
-                    text = sumSub,
-                    style = mvType.forText(mvType.captionRegular, sumSub),
-                    color = MvColors.TextSecondary
-                )
+                val sumTitle = if (bn) "বট ও মানুষী রিয়েলিজম স্টুডিও" else "Bot & Human Realism Studio"
+                val sumSub = if (bn) "পারসোনা, অ্যাকুরেসি গভর্নর (${realism.targetBandLabel}), প্রিমুভ ও টাইমিং"
+                    else "Persona, Accuracy Governor (${realism.targetBandLabel}), Premove & Timing"
+                Text(sumTitle, style = mvType.forText(mvType.cardTitle, sumTitle), color = MvColors.TextPrimary)
+                Text(sumSub, style = mvType.forText(mvType.captionRegular, sumSub), color = MvColors.TextSecondary)
             }
             Box(
                 modifier = Modifier
@@ -923,16 +1938,12 @@ private fun ProEngineTab(
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 val openLbl = if (bn) "Bot ট্যাবে খুলুন →" else "Open Bot Tab →"
-                Text(
-                    text = openLbl,
-                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), openLbl),
-                    color = MvColors.PrimaryCyan,
-                    maxLines = 1
-                )
+                Text(openLbl, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), openLbl), color = MvColors.PrimaryCyan, maxLines = 1)
             }
         }
     }
 
+    // 4. Model Manager & Root Hardware Navigation
     val installedCount = state.slotStatuses.count { it.isInstalled }
     ProResponsivePair(
         useTwoColumns = useTwoColumns,
@@ -2103,12 +3114,8 @@ private fun ProBotTab(
     onToggleBulletTurbo: () -> Unit,
     onToggleBotHumanEnhance: () -> Unit,
     onToggleBotInstantAnim: () -> Unit,
-    onToggleBotOpeningBook: () -> Unit,
     onToggleBotOpeningVariety: () -> Unit,
     onToggleBotHumanTimeManagement: () -> Unit,
-    onApplyBotPreset: (String) -> Unit,
-    onSaveCustomBotPreset: (String) -> Unit,
-    onDeleteCustomBotPreset: (String) -> Unit,
     onResetBotSettings: () -> Unit,
     onTogglePref: ((OverlayPreferences) -> OverlayPreferences) -> Unit,
     onSetTrapTendency: (Int) -> Unit,
@@ -2116,14 +3123,11 @@ private fun ProBotTab(
     onUpdatePalette: (ArrowColorPalette) -> Unit,
     onToggleHumanTouchPhysics: () -> Unit = {},
     onToggleHumanAccuracyGovernor: () -> Unit = {},
-    onToggleEloScaledBookDepth: () -> Unit = {},
-    onElo1Change: (Int) -> Unit = {},
-    onEloCommit: () -> Unit = {},
-    onAdjustMaiaElo1: (Int) -> Unit = {},
     onSetHumanAccuracyBias: (Int) -> Unit = {},
     onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
-    onSetOpeningBookMode: (String) -> Unit = {}
+    onSetOpeningBookMode: (String) -> Unit = {},
+    onOpenEngineTab: () -> Unit = {}
 ) {
     val clockState by clockFlow.collectAsState()
     val botProgress by delayProgressFlow.collectAsState()
@@ -2144,7 +3148,7 @@ private fun ProBotTab(
         else -> MvColors.SuccessGreen
     }
 
-    // 1. Live control: status, live config verification strip & primary actions
+    // 1. Live control: status, quick Engine ELO badge & primary actions
     MvCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2171,18 +3175,37 @@ private fun ProBotTab(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            MvBadge(
-                text = when {
-                    state.botPaused -> if (bn) "বিরতি" else "PAUSED"
-                    state.botStatus == "ANALYZING" && bn -> "বিশ্লেষণ"
-                    state.botStatus == "MOVING" && bn -> "চাল দিচ্ছে"
-                    state.botStatus == "WAITING" && bn -> "অপেক্ষা"
-                    state.botStatus == "READY" && bn -> "প্রস্তুত"
-                    state.botStatus == "OFF" && bn -> "বন্ধ"
-                    else -> state.botStatus
-                },
-                color = statusColor
-            )
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                MvBadge(
+                    text = when {
+                        state.botPaused -> if (bn) "বিরতি" else "PAUSED"
+                        state.botStatus == "ANALYZING" && bn -> "বিশ্লেষণ"
+                        state.botStatus == "MOVING" && bn -> "চাল দিচ্ছে"
+                        state.botStatus == "WAITING" && bn -> "অপেক্ষা"
+                        state.botStatus == "READY" && bn -> "প্রস্তুত"
+                        state.botStatus == "OFF" && bn -> "বন্ধ"
+                        else -> state.botStatus
+                    },
+                    color = statusColor
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MvColors.PrimaryCyan.copy(alpha = 0.14f))
+                        .border(0.8.dp, MvColors.PrimaryCyan.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .clickable { onOpenEngineTab() }
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    val eloChip = if (bn) "ELO ${state.prefs.maiaElo1} -> Edit in Engine" else "ELO ${state.prefs.maiaElo1} -> Edit in Engine"
+                    Text(
+                        text = eloChip,
+                        color = MvColors.PrimaryCyan,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
         }
 
         if (state.botEnabled && botProgress > 0.001f) {
@@ -2209,14 +3232,13 @@ private fun ProBotTab(
             )
         }
 
-        // Instant Active Config Readout Strip
         val bookLabel = when {
             !state.prefs.botOpeningBookEnabled || state.prefs.openingBookMode == "OFF" -> "Off"
             state.prefs.openingBookMode == "SHORT" -> "4p"
             else -> "${realism.bookMaxPlies}p"
         }
         val activeStrip = if (bn) {
-            "সক্রিয়: ব্যান্ড ${realism.targetBandLabel} · T ${String.format("%.2fx", realism.temperatureScale)} · বুক $bookLabel"
+            "সক্রিয়: ব্যান্ড ${realism.targetBandLabel} · Spread ${String.format("%.2fx", realism.temperatureScale)} · Book $bookLabel"
         } else {
             "Active: Band ${realism.targetBandLabel} · Spread ${String.format("%.2fx", realism.temperatureScale)} · Book $bookLabel"
         }
@@ -2279,7 +3301,7 @@ private fun ProBotTab(
         }
     }
 
-    // 2. Unified Human Profile & Accuracy Studio (Single Source of Truth)
+    // 2. Clean Human Realism Studio (No duplicate Engine/ELO sliders)
     ProSectionCard(
         heading = if (bn) "মানুষী প্রোফাইল ও অ্যাকুরেসি" else "Human Profile & Accuracy",
         headerAction = {
@@ -2292,7 +3314,7 @@ private fun ProBotTab(
             state.prefs.humanRealismIntensityPct in 90..115 && state.prefs.humanAccuracyBiasPct == 0 -> 1
             else -> -1
         }
-        ProMiniLabel(if (bn) "ইউনিফাইড পারসোনা (সব সেটিংস একসাথে)" else "Unified Human Persona")
+        ProMiniLabel(if (bn) "মানুষী পারসোনা" else "Human Persona")
         ProSegmentedControl(
             options = if (bn) listOf("আল্ট্রা হিউম্যান", "ব্যালেন্সড", "শার্প") else listOf("Ultra Human", "Balanced", "Sharp"),
             selectedIndex = activePersonaIdx,
@@ -2305,14 +3327,14 @@ private fun ProBotTab(
             }
         )
         val personaSummary = when (activePersonaIdx) {
-            0 -> if (bn) "Ultra Human: Policy-প্রধান, ১৩৫% রিয়েলিজম, -৪% নমনীয় ব্যান্ড, ৫-ক্যান্ডিডেট লুকঅ্যাহেড।"
-                else "Ultra Human: Policy-led, 135% realism, -4% softer accuracy, deep human lookahead."
-            1 -> if (bn) "Balanced: ১০০% প্রাকৃতিক রিয়েলিজম, ০% অফসেট, ৪-ক্যান্ডিডেট সুষম লুকঅ্যাহেড।"
+            0 -> if (bn) "Ultra Human: Policy-প্রধান, ১৩৫% রিয়েলিজম, -৪% নমনীয় ব্যান্ড, ৫-ক্যান্ডিডেট বৈচিত্র্য।"
+                else "Ultra Human: Policy-led, 135% realism, -4% softer accuracy, 5-candidate natural spread."
+            1 -> if (bn) "Balanced: ১০০% প্রাকৃতিক রিয়েলিজম, ০% অফসেট, ৪-ক্যান্ডিডেট সুষম ব্যালেন্স।"
                 else "Balanced: 100% natural realism, 0% offset, 4-candidate Policy + Value balance."
             2 -> if (bn) "Sharp: Value-সহায়ক, ৭০% রিয়েলিজম, +৬% নির্ভুল ব্যান্ড, ট্যাকটিকাল প্রিসিশন।"
                 else "Sharp: Value-assisted, 70% realism, +6% tighter accuracy band & sharp tactics."
-            else -> if (bn) "Custom: আপনার স্লাইডার ও অ্যাডভান্সড টিউন অনুযায়ী চলছে।"
-                else "Custom: Active manual tuning across your sliders and mechanics."
+            else -> if (bn) "Custom: আপনার স্লাইডার ও টিউনিং অনুযায়ী চলছে।"
+                else "Custom: Active manual tuning across your sliders."
         }
         Text(
             text = personaSummary,
@@ -2320,18 +3342,14 @@ private fun ProBotTab(
             color = MvColors.TextSecondary
         )
 
-        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
-
-        ProCompactSlider(
-            label = if (bn) "মাস্টার টার্গেট ELO" else "Master Target ELO",
-            value = state.prefs.maiaElo1,
-            minValue = 600,
-            maxValue = 2600,
-            step = 50,
-            infoNote = if (bn) "টার্গেট ব্যান্ড ${realism.targetBandLabel} · স্লাইডার টানলেই সাথে সাথে অ্যাডাপ্ট হয়।"
-                else "Target accuracy ${realism.targetBandLabel} · Adapts immediately mid-game.",
-            onValueChange = onElo1Change,
-            onFinished = onEloCommit
+        ProSettingRow(
+            title = if (bn) "মানুষী অ্যাকুরেসি গভর্নর" else "Human Accuracy Governor",
+            description = if (bn) "ELO ব্যান্ড (${realism.targetBandLabel}) অনুযায়ী চাল ও হালকা ভুল ব্যালেন্স করে।"
+                else "Calibrates temperature, soft inaccuracies & 5-move spread to match ELO ${state.prefs.maiaElo1}.",
+            icon = Icons.Rounded.VerifiedUser,
+            iconTint = MvColors.SuccessGreen,
+            checked = state.prefs.humanAccuracyGovernor,
+            onToggle = onToggleHumanAccuracyGovernor
         )
 
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
@@ -2344,23 +3362,21 @@ private fun ProBotTab(
             step = 5,
             valueSuffix = "%",
             accent = MvColors.SecondaryPurple,
-            infoNote = if (bn) "৫০% শার্প/নির্দিষ্ট · ১০০% স্বাভাবিক · ১৫০% সর্বোচ্চ মানুষী বৈচিত্র্য"
-                else "50% tighter top picks · 100% natural default · 150% richer human variety",
+            infoNote = if (bn) "৫০% নির্ভুল · ১০০% স্বাভাবিক · ১৫০% সর্বোচ্চ প্রাকৃতিক মানুষী বৈচিত্র্য"
+                else "50% tighter picks · 100% natural human · 150% richer human imperfection",
             onValueChange = onSetHumanRealismIntensity,
             onFinished = {}
         )
 
-        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
-
         val bias = state.prefs.humanAccuracyBiasPct
         val signedBias = if (bias > 0) "+$bias%" else "$bias%"
         val biasHint = when {
-            bias > 0 -> if (bn) "$signedBias → আরও শক্তিশালী ও নিখুঁত চাল (${realism.targetBandLabel})"
+            bias > 0 -> if (bn) "$signedBias → আরও শক্তিশালী চাল (${realism.targetBandLabel})"
                 else "$signedBias → Sharper top-choice accuracy (${realism.targetBandLabel})"
-            bias < 0 -> if (bn) "$signedBias → তুলনামূলক মানুষী বৈচিত্র্য ও নমনীয় (${realism.targetBandLabel})"
-                else "$signedBias → Softer human spread around target ELO (${realism.targetBandLabel})"
-            else -> if (bn) "0% → নির্বাচিত ELO-র স্বাভাবিক ব্যান্ড (${realism.targetBandLabel})"
-                else "0% → Standard band for target ELO (${realism.targetBandLabel})"
+            bias < 0 -> if (bn) "$signedBias → বেশি মানুষী বৈচিত্র্য (${realism.targetBandLabel})"
+                else "$signedBias → Softer human spread around ELO (${realism.targetBandLabel})"
+            else -> if (bn) "0% → ELO ${state.prefs.maiaElo1}-এর স্বাভাবিক ব্যান্ড (${realism.targetBandLabel})"
+                else "0% → Natural band for ELO ${state.prefs.maiaElo1} (${realism.targetBandLabel})"
         }
         ProCompactSlider(
             label = if (bn) "টার্গেট অ্যাকুরেসি অফসেট ($signedBias)" else "Target Accuracy Offset ($signedBias)",
@@ -2375,6 +3391,34 @@ private fun ProBotTab(
             onFinished = {}
         )
 
+        // Engine tab shortcut strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .background(MvColors.PrimaryCyan.copy(alpha = 0.08f))
+                .border(0.8.dp, MvColors.PrimaryCyan.copy(alpha = 0.28f), RoundedCornerShape(9.dp))
+                .clickable { onOpenEngineTab() }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            val engineSummary = if (bn) {
+                val dualLabel = if (state.prefs.dualEloConsensusEnabled) " + ${state.prefs.maiaElo2}" else ""
+                "ELO ${state.prefs.maiaElo1}$dualLabel ও Lookahead ইঞ্জিন ট্যাবে →"
+            } else {
+                val dualLabel = if (state.prefs.dualEloConsensusEnabled) " + ${state.prefs.maiaElo2}" else ""
+                "ELO ${state.prefs.maiaElo1}$dualLabel & Lookahead settings in Engine Tab →"
+            }
+            Text(
+                text = engineSummary,
+                style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), engineSummary),
+                color = MvColors.PrimaryCyan,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(Icons.Rounded.Tune, contentDescription = null, tint = MvColors.PrimaryCyan, modifier = Modifier.size(15.dp))
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2386,8 +3430,8 @@ private fun ProBotTab(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.Info, contentDescription = null, tint = MvColors.PrimaryCyan, modifier = Modifier.size(14.dp))
-                val guideLbl = if (bn) "টিউনিং গাইড (অ্যাকুরেসি বনাম মানুষী ধরন)" else "Quick Tuning Guide"
+                Icon(Icons.Rounded.Info, contentDescription = null, tint = MvColors.TextSecondary, modifier = Modifier.size(14.dp))
+                val guideLbl = if (bn) "টিউনিং গাইড" else "Quick Tuning Guide"
                 Text(guideLbl, style = mvType.forText(mvType.caption, guideLbl), color = MvColors.TextPrimary)
             }
             Icon(
@@ -2479,7 +3523,7 @@ private fun ProBotTab(
         )
     }
 
-    // Premove card: Smart Auto (Maia prediction) and Manual (native site premove via touch drag).
+    // 4. Premove card
     ProSectionCard(heading = if (bn) "প্রিমুভ অ্যারো (Premove)" else "Premove Arrow") {
         val premoveCol = parseHexColorSafe(state.palette.premoveHex, ComposeColor(0xFF1E293B))
         val premoveOpacityPct = (state.palette.premoveOpacity * 100f).roundToInt().coerceIn(25, 100)
@@ -2560,7 +3604,7 @@ private fun ProBotTab(
         }
         if (!state.arrowsEnabled && (state.premoveArmed || state.premovePreparing)) {
             Text(
-                text = if (bn) "Board arrows বন্ধ থাকায় কালো প্রিমুভ অ্যারো লুকানো আছে।" else "Board arrows are OFF — enable arrows to see the black premove arrow.",
+                text = if (bn) "Board arrows বন্ধ থাকায় প্রিমুভ অ্যারো লুকানো আছে।" else "Board arrows are OFF — enable arrows to see the premove arrow.",
                 color = MvColors.WarningYellow,
                 fontSize = 11.sp
             )
@@ -2709,61 +3753,18 @@ private fun ProBotTab(
         }
     }
 
-    // 4. Collapsed by default: Advanced Human Mechanics (Lookahead, Engine Style, Opening Book Mode, Traps, Governor & Touch)
+    // 5. Collapsed by default: Bot Timing, Touch, Book & Traps (Engine Lookahead/ELO moved cleanly to Engine Tab)
     CollapsibleProSection(
-        heading = if (bn) "অ্যাডভান্সড হিউম্যান মেকানিক্স" else "Advanced Human Mechanics",
+        heading = if (bn) "বট টাইমিং, টাচ, বুক ও ট্র্যাপ" else "Bot Timing, Touch, Book & Traps",
         icon = Icons.Rounded.Tune,
         expanded = advancedHumanOpen,
         onExpandedChange = { advancedHumanOpen = it }
     ) {
-        ProMiniLabel(if (bn) "চিন্তাধারা ও ইঞ্জিন স্টাইল" else "Thinking & Engine Style")
+        ProMiniLabel(if (bn) "বট সিলেকশন স্টাইল" else "Bot Move Style")
         ProSegmentedControl(
             options = listOf("Balanced", "Human", "Value"),
             selectedIndex = BotEngineStyle.entries.indexOf(state.prefs.botEngineStyle).coerceAtLeast(0),
             onSelect = { idx -> BotEngineStyle.entries.getOrNull(idx)?.let(onSelectBotEngineStyle) }
-        )
-        ProSettingRow(
-            title = "Maia-3 Human Lookahead",
-            description = if (bn) "২-ধাপ প্রতিপক্ষের জবাব যাচাই করে সেরা মানুষী চাল বেছে নেয়।"
-                else "2-ply opponent-reply check before ranking (skips only under 20s scramble).",
-            icon = Icons.Rounded.AutoAwesome,
-            iconTint = MvColors.SecondaryPurple,
-            checked = state.prefs.maiaHumanLookahead,
-            onToggle = { onTogglePref { it.copy(maiaHumanLookahead = !it.maiaHumanLookahead) } }
-        )
-        AnimatedVisibility(visible = state.prefs.maiaHumanLookahead) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProCompactSlider(
-                    label = if (bn) "লুকঅ্যাহেড ক্যান্ডিডেট" else "Lookahead Candidates",
-                    value = state.prefs.maiaLookaheadCandidates,
-                    minValue = 2,
-                    maxValue = 5,
-                    step = 1,
-                    infoNote = "2–3 faster replies; 4–5 deeper human reply checks.",
-                    onValueChange = { v -> onTogglePref { it.copy(maiaLookaheadCandidates = v) } },
-                    onFinished = {}
-                )
-                ProCompactSlider(
-                    label = if (bn) "পলিসি ইনটুইশন %" else "Policy Intuition %",
-                    value = state.prefs.maiaLookaheadPolicyPct,
-                    minValue = 40,
-                    maxValue = 90,
-                    step = 5,
-                    valueSuffix = "%",
-                    accent = MvColors.SecondaryPurple,
-                    infoNote = "Higher % trusts human intuition; lower % weighs Value + 2-ply checks more.",
-                    onValueChange = { v -> onTogglePref { it.copy(maiaLookaheadPolicyPct = v) } },
-                    onFinished = {}
-                )
-            }
-        }
-        ProSettingRow(
-            title = "Maia Value Candidate Scoring",
-            description = "Value-head eval labels and win-probability scores per candidate.",
-            icon = Icons.Rounded.BarChart,
-            iconTint = MvColors.PrimaryCyan,
-            checked = state.prefs.maiaValueScoring,
-            onToggle = { onTogglePref { it.copy(maiaValueScoring = !it.maiaValueScoring) } }
         )
         ProSettingRow(
             title = "Bot Value / Lookahead Blend",
@@ -2818,15 +3819,7 @@ private fun ProBotTab(
         }
 
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
-        ProMiniLabel(if (bn) "গভর্নর, টাইমিং ও সেফটি" else "Governor, Timing & Safety")
-        ProSettingRow(
-            title = if (bn) "মানুষী অ্যাকুরেসি গভর্নর" else "Human Accuracy Governor",
-            description = if (bn) "টার্গেট ELO অনুযায়ী অ্যাকুরেসি ব্যালেন্স রাখে (রোবটিক >৯২% এড়ায়)।" else "Calibrates temperature & minor inaccuracies to match target ELO accuracy.",
-            icon = Icons.Rounded.VerifiedUser,
-            iconTint = MvColors.SuccessGreen,
-            checked = state.prefs.humanAccuracyGovernor,
-            onToggle = onToggleHumanAccuracyGovernor
-        )
+        ProMiniLabel(if (bn) "টাইমিং, টাচ ও সেফটি" else "Timing, Touch & Safety")
         ProSettingRow(
             title = "Human Variation",
             description = if (bn) "শীর্ষ Maia ক্যান্ডিডেট থেকে সামান্য বৈচিত্র্য রাখে।" else "Varies among top Maia candidates and humanizes delay.",
@@ -2869,7 +3862,7 @@ private fun ProBotTab(
         )
     }
 
-    // 5. Collapsed session safety + default reset.
+    // 6. Collapsed session safety + default reset.
     CollapsibleProSection(
         heading = if (bn) "সেশন সেফটি (Session Safety)" else "Session Safety",
         icon = Icons.Rounded.VerifiedUser,
@@ -2894,7 +3887,7 @@ private fun ProBotTab(
         )
     }
 
-    // 6. Activity feed hidden inside a collapsed section.
+    // 7. Activity feed hidden inside a collapsed section.
     CollapsibleProSection(
         heading = if (bn) "সাম্প্রতিক বট কার্যক্রম" else "Recent Bot Activity",
         icon = Icons.Rounded.BarChart,

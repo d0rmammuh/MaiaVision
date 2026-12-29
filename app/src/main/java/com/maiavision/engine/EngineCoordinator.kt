@@ -255,7 +255,7 @@ class EngineCoordinator(
             elo2Moves = maiaRes.maia2Top3,
             elo1 = prefs.maiaElo1,
             elo2 = effectiveElo2,
-            preservePrimaryAccuracy = prefs.humanAccuracyGovernor
+            preservePrimaryAccuracy = !prefs.dualEloConsensusEnabled && prefs.humanAccuracyGovernor
         )
         val dualAgreed = prefs.dualEloConsensusEnabled && rawDualAgreed
 
@@ -292,7 +292,7 @@ class EngineCoordinator(
             if (outcome.ranked.isNotEmpty()) {
                 val metaByMove = (lookaheadPool + mergedTop).associateBy { it.move }
                 val orderedMoves = (outcome.ranked.map { it.move } + mergedTop.map { it.move }).distinct()
-                refinedTop = orderedMoves.take(3).mapNotNull { mv -> metaByMove[mv] }
+                refinedTop = orderedMoves.take(5).mapNotNull { mv -> metaByMove[mv] }
             }
         }
 
@@ -382,7 +382,7 @@ class EngineCoordinator(
         )
 
         val shieldNeeded = prefs.blunderShieldEnabled || (prefs.botActiveForEngine && prefs.botBlunderGuard)
-        var result = if (shieldNeeded) applyMaiaBlunderShield(board, base) else base
+        var result = if (shieldNeeded) applyMaiaBlunderShield(board, base, prefs) else base
 
         // Maia predicted opponent reply used as fallback threat indicator when it wins material or gives check.
         val bestSafe = result.maiaTopMoves.firstOrNull { it.move !in result.blunderMoves } ?: result.maiaTopMoves.firstOrNull()
@@ -415,18 +415,30 @@ class EngineCoordinator(
     }
 
     /**
-     * Maia Value + exact board-rule Blunder Shield. Soft flags come from Maia Value score drop;
+     * Maia Value + exact board-rule Blunder Shield. Soft flags scale by target ELO & human realism;
      * hard flags are immediate checkmate loss or net hanging material. Never leaves zero options.
      */
-    private fun applyMaiaBlunderShield(board: ChessBoard, res: AnalysisResult): AnalysisResult {
+    private fun applyMaiaBlunderShield(
+        board: ChessBoard,
+        res: AnalysisResult,
+        prefs: OverlayPreferences = OverlayPreferences()
+    ): AnalysisResult {
         if (res.maiaTopMoves.isEmpty()) return res
         val evalForDrop = if (res.maiaLookaheadTwoPly.isNotEmpty()) res.maiaLookaheadTwoPly else res.maiaMoveWinProbs
         val bestWin = evalForDrop.values.maxOrNull()
         val totalPieces = (0..63).count { board.pieceAtIndex(it) != null }
-        val dropThreshold = if (totalPieces <= 10) 0.09f else 0.14f
+        val baseDrop = if (totalPieces <= 10) 0.105f else 0.145f
+        val eloSlack = if (prefs.humanAccuracyGovernor && prefs.maiaElo1 <= 1700) {
+            ((1700 - prefs.maiaElo1.coerceIn(700, 1700)) / 1000f) * 0.055f
+        } else 0f
+        val intensitySlack = if (prefs.humanAccuracyGovernor) {
+            ((prefs.humanRealismIntensityPct.coerceIn(50, 150) - 100) / 100f) * 0.04f -
+                (prefs.humanAccuracyBiasPct.coerceIn(-12, 12) / 100f) * 0.35f
+        } else 0f
+        val dropThreshold = (baseDrop + eloSlack + intensitySlack).coerceIn(0.085f, 0.23f)
 
         val originalTop = res.maiaTopMoves.first().move
-        val blunderMap = LinkedHashMap<Move, String>(3)
+        val blunderMap = LinkedHashMap<Move, String>(5)
 
         res.maiaTopMoves.forEach { rec ->
             val reason = evaluateMaiaMoveRisk(board, rec.move, evalForDrop[rec.move] ?: res.maiaMoveWinProbs[rec.move], bestWin, dropThreshold)
@@ -671,7 +683,9 @@ class EngineCoordinator(
                 trapTendency = trapTendency,
                 moveCountPlies = history.size + 1,
                 temperatureScale = gov.temperatureScale,
-                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance
+                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
+                policyBoostWeight = gov.policyBoostWeight,
+                maxSampleCandidates = gov.maxSampleCandidates
             )?.move ?: return@mapNotNull null
             val afterResponse = runCatching { afterOpp.applyMove(response) }.getOrNull() ?: return@mapNotNull null
             SmartPremoveOption(

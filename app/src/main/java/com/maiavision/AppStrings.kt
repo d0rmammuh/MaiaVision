@@ -485,7 +485,14 @@ internal object AppStrings {
         "Loss" to "হার",
         "Systems" to "সিস্টেমস",
         "Verify" to "যাচাই",
-        "Book Options" to "বুক অপশন"
+        "Book Options" to "বুক অপশন",
+        "Maia ELO & Dual-ELO System" to "Maia ELO ও ডুয়াল-ELO সিস্টেম",
+        "Lookahead, Intuition & Shield" to "লুকঅ্যাহেড, ইনটুইশন ও শিল্ড",
+        "Bot & Human Realism Studio" to "বট ও মানুষী রিয়েলিজম স্টুডিও",
+        "Blunder Shield" to "ব্লান্ডার শিল্ড",
+        "Target ELO 1 (Self)" to "টার্গেট ELO ১ (নিজের)",
+        "Dual-ELO Consensus" to "ডুয়াল-ELO কনসেনসাস",
+        "Target ELO 2 (Opponent)" to "টার্গেট ELO ২ (প্রতিপক্ষ)"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */

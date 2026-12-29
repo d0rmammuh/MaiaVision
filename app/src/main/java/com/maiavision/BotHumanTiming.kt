@@ -128,13 +128,13 @@ internal object BotHumanTiming {
             else -> 1.0
         }
         val intensityNorm = (realismIntensityPct.coerceIn(50, 150) / 100.0)
-        val spread = (if (fastBullet) 0.42 else 0.36) * (0.65 + 0.35 * intensityNorm)
+        val spread = (if (fastBullet) 0.44 else 0.40) * (0.65 + 0.35 * intensityNorm)
         val bell = (random.nextDouble() + random.nextDouble()) * 0.5 - 0.5
-        val jitter = (1.0 + bell * 2.0 * spread).coerceIn(0.45, 1.68)
-        val drift = 1.0 + 0.07 * sin(sessionElapsedMs / 24000.0)
-        val hesitationChance = (0.08 * intensityNorm).coerceIn(0.02, 0.14)
+        val jitter = (1.0 + bell * 2.0 * spread).coerceIn(0.42, 1.75)
+        val drift = 1.0 + 0.08 * sin(sessionElapsedMs / 24000.0)
+        val hesitationChance = (0.095 * intensityNorm).coerceIn(0.02, 0.16)
         val hesitation = if (clockMs >= 8000L && !quickMove && random.nextDouble() < hesitationChance) {
-            1.55 + random.nextDouble() * 0.45
+            1.60 + random.nextDouble() * 0.55
         } else 1.0
 
         val canPause = clockMs <= 0L || clockMs >= 8000L
