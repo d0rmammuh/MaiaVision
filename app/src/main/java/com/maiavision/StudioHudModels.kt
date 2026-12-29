@@ -95,6 +95,7 @@ internal enum class MoveBadgeTier(
             MoveClassification.MISTAKE -> MISTAKE
             MoveClassification.MISS -> MISS
             MoveClassification.BLUNDER -> BLUNDER
+            MoveClassification.FORCED -> GOOD
         }
     }
 }
@@ -287,7 +288,11 @@ internal data class WebHudUiState(
     val activeDisplayProfileId: String = "",
     val savedDisplayProfileIds: Set<String> = emptySet(),
     val isAnalyzingFullGame: Boolean = false,
-    val fullReviewProgressPct: Int = 0
+    val fullReviewProgressPct: Int = 0,
+    val isMasterHudHidden: Boolean = false,
+    val savedMasterFabX: Float = 0f,
+    val savedMasterFabY: Float = 0f,
+    val reviewDepth: Int = 3
 )
 
 internal data class BotClockUiState(

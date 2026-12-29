@@ -404,12 +404,12 @@ internal fun ProSettingsDrawer(
                 .isolateOverlayTouches()
         ) {
             Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-                if (!isDockedPanel) {
+                run {
                     val bn = LocalAppBn.current
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pointerInput(isDockedPanel) {
+                            .pointerInput(Unit) {
                                 detectDragGestures(
                                     onDragEnd = { onDragPanelEnd() },
                                     onDragCancel = { onDragPanelEnd() }

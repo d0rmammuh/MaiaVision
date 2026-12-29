@@ -508,7 +508,20 @@ internal object AppStrings {
         "Top-1" to "টপ-১",
         "Top-3" to "টপ-৩",
         "Dual" to "ডুয়াল",
-        "Analyze All" to "সব এনালাইজ"
+        "Analyze All" to "সব এনালাইজ",
+        "Game Report" to "গেম রিপোর্ট",
+        "Game rating" to "গেম রেটিং",
+        "Accuracy by Phase" to "পর্ব অনুযায়ী সঠিকতা",
+        "Start Review" to "রিভিউ শুরু করুন",
+        "Explain" to "ব্যাখ্যা (Explain)",
+        "AI Prompt" to "AI প্রম্পট",
+        "Brilliancy" to "ব্রিলিয়ান্ট",
+        "Missed" to "মিসড",
+        "Forced" to "বাধ্যতামূলক",
+        "Coach Assessment" to "কোচের মূল্যায়ন",
+        "Evaluation Graph" to "ইভ্যালুয়েশন গ্রাফ",
+        "Hide Everything" to "সব লুকান",
+        "Show HUD & Arrows" to "HUD ও তীর দেখান"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */

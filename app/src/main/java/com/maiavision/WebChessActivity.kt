@@ -385,8 +385,10 @@ class WebChessActivity : ComponentActivity() {
         val savedThemeMode = AppThemeMode.fromName(studioSp.getString("theme_mode", null))
         soundAlertsEnabled = studioSp.getBoolean("sound_alerts", true)
         showPassedPawns = studioSp.getBoolean("show_passed_pawns", true)
-        val isTabletScreen = resources.configuration.screenWidthDp >= 600
-        dockedPanelMode = isTabletScreen
+        val savedMasterFabX = studioSp.getFloat("master_fab_x", 0f)
+        val savedMasterFabY = studioSp.getFloat("master_fab_y", 0f)
+        val savedReviewDepth = studioSp.getInt("review_depth", 3).coerceIn(2, 4)
+        dockedPanelMode = false
         autoSwitchModelByTc = studioSp.getBoolean("auto_switch_model_tc", true)
         showOnBoardTelemetryHud = studioSp.getBoolean("show_onboard_telemetry_hud", true)
         rootAntiKillRam = studioSp.getBoolean("root_anti_kill_ram", false)
@@ -411,11 +413,14 @@ class WebChessActivity : ComponentActivity() {
             showBookIndicatorBar = initialShowBookBar,
             savedTelemetryX = savedTelemetryX,
             savedTelemetryY = savedTelemetryY,
+            savedMasterFabX = savedMasterFabX,
+            savedMasterFabY = savedMasterFabY,
+            reviewDepth = savedReviewDepth,
             themeMode = savedThemeMode,
             soundAlertsEnabled = soundAlertsEnabled,
             showPassedPawns = showPassedPawns,
-            dockedPanelMode = dockedPanelMode,
-            isPanelOpen = isTabletScreen,
+            dockedPanelMode = false,
+            isPanelOpen = false,
             autoSwitchModelByTc = autoSwitchModelByTc,
             showOnBoardTelemetryHud = showOnBoardTelemetryHud,
             rootAntiKillRam = rootAntiKillRam,
@@ -460,7 +465,7 @@ class WebChessActivity : ComponentActivity() {
             isModalBlockingAll = {
                 hudState.isReviewOpen ||
                     hudState.isChangelogOpen ||
-                    (hudState.isPanelOpen && resources.configuration.screenWidthDp < 600)
+                    hudState.isPanelOpen
             },
             hitOverlayRect = { tx, ty ->
                 overlayTouchBounds.values.any { r ->
@@ -747,14 +752,11 @@ class WebChessActivity : ComponentActivity() {
                                 reviewSummary = snap
                             )
                             if (snap.moveCount > 0 && (!snap.fullGameAnalyzed || snap.reviewedMoves.size < snap.moveCount)) {
-                                runFullGameReviewAnalysis()
+                                runFullGameReviewAnalysis(hudState.reviewDepth)
                             }
                         },
                         onCloseReview = {
-                            hudState = hudState.copy(
-                                isReviewOpen = false,
-                                isPanelOpen = resources.configuration.screenWidthDp >= 600
-                            )
+                            hudState = hudState.copy(isReviewOpen = false)
                         },
                         onJumpToPly = { plyIdx ->
                             jumpToMoveOnWebSite(plyIdx)
@@ -779,10 +781,7 @@ class WebChessActivity : ComponentActivity() {
                             hudState = hudState.copy(isChangelogOpen = true, isPanelOpen = false)
                         },
                         onCloseChangelog = {
-                            hudState = hudState.copy(
-                                isChangelogOpen = false,
-                                isPanelOpen = resources.configuration.screenWidthDp >= 600
-                            )
+                            hudState = hudState.copy(isChangelogOpen = false)
                         },
                         onCycleSlot = { cycleNextInstalledSlot() },
                         onActivateSlot = { slot -> switchToSlot(slot) },
@@ -967,7 +966,7 @@ class WebChessActivity : ComponentActivity() {
                         onApplyDisplayProfile = { profileId -> applyDisplayProfile(profileId) },
                         onSaveDisplayProfile = { profileId -> saveDisplayProfile(profileId) },
                         onSavePanelOffset = { px, py -> savePanelOffset(px, py) },
-                        onReanalyzeFullGame = { runFullGameReviewAnalysis() },
+                        onReanalyzeFullGame = { runFullGameReviewAnalysis(hudState.reviewDepth) },
                         onReportOverlayBounds = { key, rect ->
                             if (rect == null || rect.width() <= 1f || rect.height() <= 1f) {
                                 overlayTouchBounds.remove(key)
@@ -975,7 +974,12 @@ class WebChessActivity : ComponentActivity() {
                                 overlayTouchBounds[key] = rect
                             }
                         },
-                        onDockedPanelWidthPxChange = { widthPx -> applyDockedWebViewSplit(widthPx) }
+                        onDockedPanelWidthPxChange = { _ -> applyDockedWebViewSplit(0) },
+                        onToggleMasterHudHidden = { toggleMasterHudHidden() },
+                        onSaveMasterFabOffset = { fx, fy -> saveMasterFabOffset(fx, fy) },
+                        onSelectReviewDepth = { depth -> selectReviewDepth(depth) },
+                        onShowReviewArrows = { bestUci, refUci -> showReviewArrowsOnBoard(bestUci, refUci) },
+                        onCopyExplainPrompt = { prompt -> copyExplainPromptToClipboard(prompt) }
                     )
                 }
             }
@@ -985,20 +989,14 @@ class WebChessActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (hudState.isChangelogOpen) {
-                    hudState = hudState.copy(
-                        isChangelogOpen = false,
-                        isPanelOpen = resources.configuration.screenWidthDp >= 600
-                    )
+                    hudState = hudState.copy(isChangelogOpen = false)
                     return
                 }
                 if (hudState.isReviewOpen) {
-                    hudState = hudState.copy(
-                        isReviewOpen = false,
-                        isPanelOpen = resources.configuration.screenWidthDp >= 600
-                    )
+                    hudState = hudState.copy(isReviewOpen = false)
                     return
                 }
-                if (hudState.isPanelOpen && !dockedPanelMode) {
+                if (hudState.isPanelOpen) {
                     hudState = hudState.copy(isPanelOpen = false)
                     return
                 }
@@ -1250,7 +1248,7 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
-    private fun runFullGameReviewAnalysis(searchDepth: Int = 2) {
+    private fun runFullGameReviewAnalysis(searchDepth: Int = hudState.reviewDepth.coerceIn(2, 4)) {
         val snapshot = gameReview.getUciMoves()
         if (snapshot.isEmpty()) {
             hudState = hudState.copy(isAnalyzingFullGame = false, fullReviewProgressPct = 100)
@@ -3810,25 +3808,73 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
-    private fun applyDockedWebViewSplit(widthPx: Int) {
-        val safeW = widthPx.coerceAtLeast(0)
-        if (currentDockedPanelPx == safeW) return
-        currentDockedPanelPx = safeW
+    private fun applyDockedWebViewSplit(@Suppress("UNUSED_PARAMETER") widthPx: Int) {
+        currentDockedPanelPx = 0
         val webLp = webView.layoutParams as? FrameLayout.LayoutParams
         val arrowLp = arrowCanvas.layoutParams as? FrameLayout.LayoutParams
-        if (webLp != null && webLp.rightMargin != safeW) {
-            webLp.rightMargin = safeW
+        if (webLp != null && webLp.rightMargin != 0) {
+            webLp.rightMargin = 0
             webView.layoutParams = webLp
         }
-        if (arrowLp != null && arrowLp.rightMargin != safeW) {
-            arrowLp.rightMargin = safeW
+        if (arrowLp != null && arrowLp.rightMargin != 0) {
+            arrowLp.rightMargin = 0
             arrowCanvas.layoutParams = arrowLp
         }
-        webView.postDelayed({
-            if (!isDestroyed) {
-                webView.evaluateJavascript("if (window.__maiaForceTick) window.__maiaForceTick();", null)
-            }
-        }, 120L)
+    }
+
+    private fun toggleMasterHudHidden() {
+        val next = !hudState.isMasterHudHidden
+        arrowCanvas.visibility = if (next) View.GONE else View.VISIBLE
+        if (next) {
+            overlayTouchBounds.remove("dock")
+            overlayTouchBounds.remove("book")
+            overlayTouchBounds.remove("eval")
+            overlayTouchBounds.remove("drawer")
+        }
+        hudState = hudState.copy(isMasterHudHidden = next)
+    }
+
+    private fun saveMasterFabOffset(dx: Float, dy: Float) {
+        val cx = dx.coerceIn(-4000f, 0f)
+        val cy = dy.coerceIn(0f, 4000f)
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putFloat("master_fab_x", cx)
+            .putFloat("master_fab_y", cy)
+            .apply()
+        if (hudState.savedMasterFabX != cx || hudState.savedMasterFabY != cy) {
+            hudState = hudState.copy(savedMasterFabX = cx, savedMasterFabY = cy)
+        }
+    }
+
+    private fun selectReviewDepth(depth: Int) {
+        val clean = depth.coerceIn(2, 4)
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putInt("review_depth", clean)
+            .apply()
+        hudState = hudState.copy(reviewDepth = clean)
+        if (hudState.reviewSummary.moveCount > 0 && !hudState.isAnalyzingFullGame) {
+            runFullGameReviewAnalysis(clean)
+        }
+    }
+
+    private fun showReviewArrowsOnBoard(bestUci: String?, refutationUci: String?) {
+        val bestMv = bestUci?.let { Move.fromUci(it) }
+        val refMv = refutationUci?.let { Move.fromUci(it) }
+        if (hudState.isMasterHudHidden) {
+            toggleMasterHudHidden()
+        }
+        arrowCanvas.flashReviewArrows(bestMv, refMv)
+        hudState = hudState.copy(isReviewOpen = false, isPanelOpen = false)
+    }
+
+    private fun copyExplainPromptToClipboard(prompt: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("MaiaVision Explain Prompt", prompt))
+        Toast.makeText(
+            this,
+            botUiText("Grounded Explain prompt copied!", "গ্রাউন্ডেড Explain প্রম্পট কপি হয়েছে!"),
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun saveFloatingPanelConfig(scale: Float, mode: String) {

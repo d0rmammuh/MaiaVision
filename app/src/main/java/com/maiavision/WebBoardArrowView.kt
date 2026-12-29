@@ -167,6 +167,15 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         }
     }
 
+    private var reviewBestMove: Move? = null
+    private var reviewRefutationMove: Move? = null
+
+    fun flashReviewArrows(best: Move?, refutation: Move?) {
+        reviewBestMove = best
+        reviewRefutationMove = refutation
+        invalidate()
+    }
+
     fun triggerMoveTrailAndRipple(from: Square?, to: Square?, dramatic: Boolean) {
         lastPlayedFromSq = from
         lastPlayedToSq = to
@@ -959,6 +968,19 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         }
         counterPreviewMove?.let { reply ->
             drawThreatArrow(canvas, ImmediateThreat(reply, 5, isMateThreat = false, label = if (uiLanguageBn) "পাল্টা চাল!" else "Punish!"), sqSize, isSecondary = false)
+        }
+
+        reviewBestMove?.let { bMv ->
+            drawSafeMoveGlowingSquares(canvas, bMv, sqW, sqH, Color.rgb(34, 197, 94), strong = true)
+            drawCustomArrow(canvas, bMv, Color.rgb(34, 197, 94), 0f, sqSize, 1.0f, 1.05f, dashed = false, registerForTap = false)
+        }
+        reviewRefutationMove?.let { rMv ->
+            drawThreatArrow(
+                canvas,
+                ImmediateThreat(rMv, 4, isMateThreat = false, label = if (uiLanguageBn) "প্রতি-আক্রমণ" else "Refute"),
+                sqSize,
+                isSecondary = true
+            )
         }
 
         punishTargetSquare?.let { pSq ->

@@ -34,8 +34,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -193,7 +197,12 @@ internal fun WebStudioHudOverlay(
     onSavePanelOffset: (Float, Float) -> Unit = { _, _ -> },
     onReanalyzeFullGame: () -> Unit = {},
     onReportOverlayBounds: (String, RectF?) -> Unit = { _, _ -> },
-    onDockedPanelWidthPxChange: (Int) -> Unit = {}
+    onDockedPanelWidthPxChange: (Int) -> Unit = {},
+    onToggleMasterHudHidden: () -> Unit = {},
+    onSaveMasterFabOffset: (Float, Float) -> Unit = { _, _ -> },
+    onSelectReviewDepth: (Int) -> Unit = {},
+    onShowReviewArrows: (String?, String?) -> Unit = { _, _ -> },
+    onCopyExplainPrompt: (String) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -260,19 +269,23 @@ internal fun WebStudioHudOverlay(
         val configuration = LocalConfiguration.current
         val isTabletWidth = configuration.screenWidthDp >= 600
         val isPhonePortrait = !isTabletWidth && configuration.screenHeightDp > configuration.screenWidthDp
-        val isDockedPanel = isTabletWidth
+        val isDockedPanel = false // Always keep WebView full-width; never shrink site board
         val hudAlpha = state.prefs.hudGlassOpacity.coerceIn(0.60f, 1.0f)
 
         var panelOffsetX by remember(state.savedPanelX) { mutableFloatStateOf(state.savedPanelX) }
         var panelOffsetY by remember(state.savedPanelY) { mutableFloatStateOf(state.savedPanelY) }
         var panelSize by remember { mutableStateOf(IntSize.Zero) }
-        val densityNow = LocalDensity.current
-        val dockedPanelPx = if (isDockedPanel && state.isPanelOpen && configuration.screenWidthDp >= 720) {
-            val dpWidth = if (configuration.screenWidthDp < 760) 304.dp else 348.dp
-            with(densityNow) { dpWidth.roundToPx() }
-        } else 0
-        LaunchedEffect(dockedPanelPx) {
-            onDockedPanelWidthPxChange(dockedPanelPx)
+
+        LaunchedEffect(Unit) {
+            onDockedPanelWidthPxChange(0)
+        }
+        LaunchedEffect(state.isMasterHudHidden) {
+            if (state.isMasterHudHidden) {
+                onReportOverlayBounds("dock", null)
+                onReportOverlayBounds("book", null)
+                onReportOverlayBounds("eval", null)
+                onReportOverlayBounds("drawer", null)
+            }
         }
         DisposableEffect(Unit) {
             onDispose {
@@ -280,6 +293,7 @@ internal fun WebStudioHudOverlay(
                 onReportOverlayBounds("book", null)
                 onReportOverlayBounds("eval", null)
                 onReportOverlayBounds("drawer", null)
+                onReportOverlayBounds("master_fab", null)
                 onDockedPanelWidthPxChange(0)
             }
         }
@@ -287,7 +301,7 @@ internal fun WebStudioHudOverlay(
         Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlaySize = it }) {
             val boardW = state.boardRightPx - state.boardLeftPx
             val boardH = state.boardBottomPx - state.boardTopPx
-            if (state.prefs.showEvalBar && state.arrowsEnabled && boardW >= 80 && boardH >= 80) {
+            if (!state.isMasterHudHidden && state.prefs.showEvalBar && state.arrowsEnabled && boardW >= 80 && boardH >= 80) {
                 val density = LocalDensity.current
                 val barWidthPx = with(density) { 34.dp.roundToPx() }
                 val gapPx = with(density) { 7.dp.roundToPx() }
@@ -313,7 +327,7 @@ internal fun WebStudioHudOverlay(
                 LaunchedEffect(Unit) { onReportOverlayBounds("eval", null) }
             }
 
-            if (state.showBookIndicatorBar && !state.zenMode && !state.isPanelOpen && !state.isReviewOpen && boardW >= 120) {
+            if (!state.isMasterHudHidden && state.showBookIndicatorBar && !state.zenMode && !state.isPanelOpen && !state.isReviewOpen && boardW >= 120) {
                 MovableBookIndicatorBar(
                     bookHud = state.bookHud,
                     savedOffsetX = state.savedBookBarX,
@@ -338,9 +352,9 @@ internal fun WebStudioHudOverlay(
                 LaunchedEffect(Unit) { onReportOverlayBounds("book", null) }
             }
 
-            // Full-viewport touch-isolating backdrop scrim when Drawer/Sheet is open in floating mode
+            // Full-viewport touch-isolating backdrop scrim whenever ProSettingsDrawer is open
             AnimatedVisibility(
-                visible = state.isPanelOpen && !isDockedPanel,
+                visible = state.isPanelOpen && !state.isMasterHudHidden,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(150)),
                 modifier = Modifier.fillMaxSize()
@@ -348,7 +362,7 @@ internal fun WebStudioHudOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(mvPalette.scrim.copy(alpha = 0.44f))
+                        .background(mvPalette.scrim.copy(alpha = if (isTabletWidth) 0.24f else 0.44f))
                         .pointerInput(Unit) {
                             awaitPointerEventScope {
                                 while (true) {
@@ -369,7 +383,7 @@ internal fun WebStudioHudOverlay(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(if (isDockedPanel && state.isPanelOpen) 0.dp else 12.dp)
+                    .padding(12.dp)
             ) {
                 var selectedSettingsTab by remember { mutableIntStateOf(0) }
                 val baseDensity = LocalDensity.current
@@ -378,6 +392,7 @@ internal fun WebStudioHudOverlay(
                 } else {
                     animPanelScale.coerceIn(0.50f, 1.25f)
                 }
+                if (!state.isMasterHudHidden) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -609,12 +624,13 @@ internal fun WebStudioHudOverlay(
                         }
                     }
                 }
+                }
 
                 LaunchedEffect(state.botSettingsRequestTick) {
                     if (state.botSettingsRequestTick > 0) selectedSettingsTab = 2
                 }
-                LaunchedEffect(state.isPanelOpen) {
-                    if (!state.isPanelOpen) onReportOverlayBounds("drawer", null)
+                LaunchedEffect(state.isPanelOpen, state.isMasterHudHidden) {
+                    if (!state.isPanelOpen || state.isMasterHudHidden) onReportOverlayBounds("drawer", null)
                 }
                 val panelAlignMod = when {
                     isDockedPanel -> Modifier.align(Alignment.CenterEnd)
@@ -629,7 +645,7 @@ internal fun WebStudioHudOverlay(
                         .onSizeChanged { panelSize = it }
                 }
                 AnimatedVisibility(
-                    visible = state.isPanelOpen,
+                    visible = state.isPanelOpen && !state.isMasterHudHidden,
                     enter = if (isPhonePortrait) slideInVertically(initialOffsetY = { it }) + fadeIn(tween(220))
                     else slideInHorizontally(initialOffsetX = { it }) + fadeIn(tween(220)),
                     exit = if (isPhonePortrait) slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(180))
@@ -753,6 +769,22 @@ internal fun WebStudioHudOverlay(
                     )
                 }
 
+                // 1-Tap Round Master Hide/Show Button (Stealth Clean Mode)
+                if (!state.isReviewOpen && !state.isChangelogOpen) {
+                    StealthMasterToggleFab(
+                        isHidden = state.isMasterHudHidden,
+                        savedOffsetX = state.savedMasterFabX,
+                        savedOffsetY = state.savedMasterFabY,
+                        overlaySize = overlaySize,
+                        onToggle = onToggleMasterHudHidden,
+                        onSaveOffset = onSaveMasterFabOffset,
+                        onBoundsChanged = { rect -> onReportOverlayBounds("master_fab", rect) },
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    )
+                } else {
+                    LaunchedEffect(Unit) { onReportOverlayBounds("master_fab", null) }
+                }
+
                 AnimatedVisibility(
                     visible = state.isReviewOpen,
                     enter = fadeIn(tween(220)),
@@ -768,7 +800,11 @@ internal fun WebStudioHudOverlay(
                         onReanalyzeFullGame = onReanalyzeFullGame,
                         onCopyPgn = onCopyPgn,
                         onJumpToPly = onJumpToPly,
-                        onClose = onCloseReview
+                        onClose = onCloseReview,
+                        selectedDepth = state.reviewDepth,
+                        onSelectDepth = onSelectReviewDepth,
+                        onShowBoardArrows = onShowReviewArrows,
+                        onCopyExplainPrompt = onCopyExplainPrompt
                     )
                 }
 
@@ -787,3 +823,81 @@ internal fun WebStudioHudOverlay(
         }
     }
 }
+
+@Composable
+private fun StealthMasterToggleFab(
+    isHidden: Boolean,
+    savedOffsetX: Float,
+    savedOffsetY: Float,
+    overlaySize: IntSize,
+    onToggle: () -> Unit,
+    onSaveOffset: (Float, Float) -> Unit,
+    onBoundsChanged: (RectF?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalMvPalette.current
+    var fabOffsetX by remember(savedOffsetX) { mutableFloatStateOf(savedOffsetX) }
+    var fabOffsetY by remember(savedOffsetY) { mutableFloatStateOf(savedOffsetY) }
+    var fabSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampFab(x: Float, y: Float): Pair<Float, Float> {
+        val oW = overlaySize.width.toFloat().coerceAtLeast(360f)
+        val oH = overlaySize.height.toFloat().coerceAtLeast(360f)
+        val fW = fabSize.width.toFloat().coerceAtLeast(44f)
+        val fH = fabSize.height.toFloat().coerceAtLeast(44f)
+        val minX = -(oW - fW - 24f).coerceAtLeast(0f)
+        val maxY = (oH - fH - 24f).coerceAtLeast(0f)
+        return x.coerceIn(minX, 0f) to y.coerceIn(0f, maxY)
+    }
+
+    LaunchedEffect(savedOffsetX, savedOffsetY, overlaySize, fabSize) {
+        val (cx, cy) = clampFab(savedOffsetX, savedOffsetY)
+        fabOffsetX = cx
+        fabOffsetY = cy
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onBoundsChanged(null) }
+    }
+
+    val ringColor = if (isHidden) pal.primary else pal.subtleBorder
+    val bgColor = if (isHidden) pal.pillSurface.copy(alpha = 0.88f) else pal.pillSurface.copy(alpha = 0.94f)
+
+    Surface(
+        onClick = onToggle,
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(1.25.dp, ringColor),
+        shadowElevation = 10.dp,
+        modifier = modifier
+            .size(40.dp)
+            .onSizeChanged { fabSize = it }
+            .offset { IntOffset(fabOffsetX.roundToInt(), fabOffsetY.roundToInt()) }
+            .onGloballyPositioned { coords ->
+                val b = coords.boundsInRoot()
+                onBoundsChanged(RectF(b.left, b.top, b.right, b.bottom))
+            }
+            .pointerInput(overlaySize, fabSize) {
+                detectDragGestures(
+                    onDragEnd = { onSaveOffset(fabOffsetX, fabOffsetY) },
+                    onDragCancel = { onSaveOffset(fabOffsetX, fabOffsetY) }
+                ) { change, dragAmount ->
+                    change.consume()
+                    val (nx, ny) = clampFab(fabOffsetX + dragAmount.x, fabOffsetY + dragAmount.y)
+                    fabOffsetX = nx
+                    fabOffsetY = ny
+                }
+            }
+            .isolateOverlayTouches()
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                contentDescription = if (isHidden) "Show HUD & Arrows" else "Hide Everything",
+                tint = if (isHidden) pal.primary else pal.textSecondary,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+

@@ -205,5 +205,71 @@ class GameReviewAndTrapV238Test {
         // Mixed club play with e4 blunder should NOT inflate to 96-100%
         assertTrue("Expected realistic White accuracy < 92%, got ${summary.whiteAccuracyPct}%", summary.whiteAccuracyPct < 92)
         assertTrue("Expected realistic White Est ELO <= 2000, got ${summary.whiteEstElo}", summary.whiteEstElo <= 2000)
+        assertTrue("Expected coachSummary populated", summary.coachSummary.isNotBlank())
+    }
+
+    @Test
+    fun lumichessMultiPvForcedMoveAndMaterialPhaseWorkAccurately() {
+        // Verify MultiPV returns Top-3 PV lines & mate score
+        val mateBoard = ChessBoard.fromFen("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")
+        val multi = com.maiavision.chess.LocalTacticalEvaluator.evaluatePositionMultiPv(mateBoard, depth = 2, multiPv = 3)
+        assertTrue("Expected at least 2 PV lines, got ${multi.lines.size}", multi.lines.size >= 2)
+        assertEquals("h5f7", multi.lines.first().pvUci.firstOrNull())
+
+        // Verify FORCED move exclusion and Mean*0.6 + Harmonic*0.4 rounded %.1f accuracy
+        val tracker = GameReviewTracker()
+        tracker.recordMove("e2e4")
+        val clsForced = tracker.classifyAndRecordMove(
+            newEvalWhiteCp = 15,
+            movedBy = com.maiavision.chess.Color.WHITE,
+            playedUci = "e2e4",
+            bestUci = "e2e4",
+            legalMoveCount = 1,
+            plyIndexOverride = 0
+        )
+        assertEquals(com.maiavision.chess.MoveClassification.FORCED, clsForced)
+        assertEquals("FORCED moves must be excluded from reviewed accuracy count", 0, tracker.ownReviewedMovesCount(true))
+        assertEquals(100f, tracker.whiteAccuracyFOrDefault(), 0.01f)
+
+        // Material-based Endgame detection (no queens & low non-pawn material)
+        val endgameBoard = ChessBoard.fromFen("4k3/8/8/4P3/8/8/4R3/4K3 w - - 0 40")
+        assertEquals(
+            com.maiavision.chess.GamePhase.ENDGAME,
+            tracker.detectGamePhase(endgameBoard, ply1Indexed = 20, isBook = false)
+        )
+        // High material + no book + <=18 ply -> OPENING
+        val openingBoard = ChessBoard.startingPosition()
+        assertEquals(
+            com.maiavision.chess.GamePhase.OPENING,
+            tracker.detectGamePhase(openingBoard, ply1Indexed = 4, isBook = false)
+        )
+    }
+
+    private fun GameReviewTracker.whiteAccuracyFOrDefault(): Float = summary().whiteAccuracyF
+
+    @Test
+    fun v265StringsAreLocalizedAndGroundedExplainPromptContainsFen() {
+        assertTrue(AppStrings.t(true, "Game Report") != "Game Report")
+        assertTrue(AppStrings.t(true, "Brilliancy") != "Brilliancy")
+        val board = ChessBoard.startingPosition()
+        val mv = com.maiavision.chess.ReviewedMove(
+            plyIndex = 0,
+            moveNumber = 1,
+            movedByWhite = true,
+            playedUci = "e2e4",
+            bestUci = "e2e4",
+            classification = com.maiavision.chess.MoveClassification.BOOK,
+            evalBeforeCp = 15,
+            evalAfterCp = 15,
+            accuracyPct = 100,
+            san = "e4",
+            phase = com.maiavision.chess.GamePhase.OPENING,
+            bestMoveSan = "e4",
+            bestLineUci = listOf("e2e4", "e7e5")
+        )
+        val prompt = com.maiavision.chess.ReviewCoachExplainer.buildGroundedExplainPrompt(board, mv, null)
+        assertTrue("Prompt should include FEN before move", prompt.contains("rnbqkbnr/pppppppp"))
+        assertTrue("Prompt should include grounded move SAN", prompt.contains("1 (White): e4"))
     }
 }
+
