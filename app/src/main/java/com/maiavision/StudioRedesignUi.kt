@@ -364,18 +364,15 @@ internal fun ProSettingsDrawer(
     }
 
     BoxWithConstraints {
-        val isWideTabletSheet = !isCompactSheet && !isDockedPanel && maxWidth >= 620.dp
-        val dockedWidth = if (maxWidth < 760.dp) 304.dp else 348.dp
+        val isWideTabletSheet = false
+        val sidePanelWidth = if (maxWidth >= 760.dp) 336.dp else 312.dp
         val drawerBaseMod = when {
             isCompactSheet -> Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.76f)
-            isDockedPanel -> Modifier
-                .width(dockedWidth)
-                .fillMaxHeight()
             else -> Modifier
-                .widthIn(min = 304.dp, max = if (isWideTabletSheet) 640.dp else 368.dp)
-                .heightIn(max = (maxHeight * 0.86f).coerceAtLeast(360.dp))
+                .width(sidePanelWidth)
+                .fillMaxHeight()
         }
 
         val hudAlpha = state.prefs.hudGlassOpacity.coerceIn(0.60f, 1.0f)
@@ -401,9 +398,17 @@ internal fun ProSettingsDrawer(
                     ),
                     drawerShape
                 )
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null
+                ) {}
                 .isolateOverlayTouches()
         ) {
-            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+            Column(
+                modifier = (if (isCompactSheet) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().fillMaxHeight())
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
                 run {
                     val bn = LocalAppBn.current
                     Row(
@@ -591,6 +596,7 @@ internal fun ProSettingsDrawer(
                 val scrollState = rememberScrollState()
                 AnimatedContent(
                     targetState = activeSubScreen,
+                    modifier = if (isCompactSheet) Modifier else Modifier.weight(1f, fill = true),
                     transitionSpec = {
                         if (targetState != ProSubScreen.MAIN) {
                             (slideInHorizontally(tween(180)) { it / 3 } + fadeIn(tween(160)))
@@ -2955,6 +2961,16 @@ private fun ProDisplayTab(
             valueSuffix = "%",
             accent = MvColors.SecondaryPurple,
             onValueChange = { pct -> onTogglePref { it.copy(hudGlassOpacity = pct / 100f) } },
+            onFinished = {}
+        )
+        ProCompactSlider(
+            label = if (bn) "আই বাটন স্বচ্ছতা" else "Eye Button Transparency",
+            value = (state.prefs.stealthFabOpacity * 100f).roundToInt().coerceIn(10, 100),
+            minValue = 10,
+            maxValue = 100,
+            step = 5,
+            valueSuffix = "%",
+            onValueChange = { pct -> onTogglePref { it.copy(stealthFabOpacity = pct / 100f) } },
             onFinished = {}
         )
         ProCompactSlider(

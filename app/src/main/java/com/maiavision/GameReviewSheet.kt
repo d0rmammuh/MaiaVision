@@ -181,12 +181,7 @@ internal fun GameReviewModal(
     val config = LocalConfiguration.current
     val isTablet = config.screenWidthDp >= 600
     var selectedGraphIndex by remember(summary.moveCount, summary.fullGameAnalyzed) {
-        mutableStateOf(
-            if (summary.reviewedMoves.isNotEmpty()) {
-                val turning = summary.reviewedMoves.maxByOrNull { abs(it.winLossPct) }
-                turning?.plyIndex ?: summary.reviewedMoves.lastIndex
-            } else null
-        )
+        mutableStateOf<Int?>(null)
     }
     var expandedCategory by remember { mutableStateOf<MoveClassification?>(null) }
     var showDetailedExplain by remember { mutableStateOf(false) }
@@ -361,8 +356,8 @@ internal fun GameReviewModal(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AdvantageGraphCard(
                         summary = summary,
@@ -386,7 +381,7 @@ internal fun GameReviewModal(
 
                     val activeMove = selectedGraphIndex?.let { idx ->
                         summary.reviewedMoves.firstOrNull { it.plyIndex == idx }
-                    } ?: summary.reviewedMoves.lastOrNull()
+                    }
 
                     if (activeMove != null) {
                         SelectedMoveReportCard(
@@ -404,6 +399,10 @@ internal fun GameReviewModal(
                             onNextMove = {
                                 val nextIdx = (activeMove.plyIndex + 1).coerceAtMost(summary.reviewedMoves.lastIndex.coerceAtLeast(0))
                                 selectedGraphIndex = nextIdx
+                                showDetailedExplain = false
+                            },
+                            onDismiss = {
+                                selectedGraphIndex = null
                                 showDetailedExplain = false
                             },
                             onShowBoardArrows = onShowBoardArrows,
@@ -444,17 +443,20 @@ internal fun GameReviewModal(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val canRunReview = !isAnalyzingFullGame && summary.moveCount > 0
                     val primaryLabel = when {
                         isAnalyzingFullGame -> tr("Analyzing… $fullReviewProgressPct%", "বিশ্লেষণ হচ্ছে… $fullReviewProgressPct%", uiLanguageBn)
-                        summary.fullGameAnalyzed -> tr("Re-Analyze (D$selectedDepth)", "পুনরায় বিশ্লেষণ (D$selectedDepth)", uiLanguageBn)
-                        else -> tr("Start Review (D$selectedDepth)", "রিভিউ শুরু করুন (D$selectedDepth)", uiLanguageBn)
+                        summary.fullGameAnalyzed -> tr("Re-Analyze", "পুনরায় বিশ্লেষণ", uiLanguageBn)
+                        else -> tr("Start Review", "রিভিউ শুরু করুন", uiLanguageBn)
                     }
+                    val goldBg = Color(0xFFE7C568)
+                    val goldInk = Color(0xFF111827)
                     Surface(
-                        onClick = { if (!isAnalyzingFullGame && summary.moveCount > 0) onReanalyzeFullGame() },
-                        enabled = !isAnalyzingFullGame && summary.moveCount > 0,
+                        onClick = { if (canRunReview) onReanalyzeFullGame() },
+                        enabled = canRunReview,
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (!isAnalyzingFullGame && summary.moveCount > 0) pal.primary else pal.cardSurface
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (canRunReview) goldBg else pal.cardSurface
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 11.dp, horizontal = 12.dp),
@@ -464,15 +466,15 @@ internal fun GameReviewModal(
                             Icon(
                                 imageVector = if (summary.fullGameAnalyzed) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                tint = if (!isAnalyzingFullGame && summary.moveCount > 0) Color.White else pal.textMuted,
+                                tint = if (canRunReview) goldInk else pal.textMuted,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = primaryLabel,
-                                color = if (!isAnalyzingFullGame && summary.moveCount > 0) Color.White else pal.textMuted,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                                color = if (canRunReview) goldInk else pal.textMuted,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
                     }
@@ -534,167 +536,148 @@ private fun AdvantageGraphCard(
         border = BorderStroke(1.dp, pal.subtleBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
-                        contentDescription = null,
-                        tint = pal.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = tr("Evaluation Graph", "ইভ্যালুয়েশন গ্রাফ", uiLanguageBn),
-                        color = pal.textSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (history.size < 2) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(pal.elevatedSurface.copy(alpha = 0.65f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tr(
+                                "Play or run Start Review to plot evaluation & dots",
+                                "গ্রাফ দেখতে গেম খেলুন অথবা Start Review চাপুন",
+                                uiLanguageBn
+                            ),
+                            color = pal.textMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                } else {
+                    val primaryColor = pal.primary
+                    val blackShade = Color(0xFF1E2229)
+                    val whiteShade = Color(0xFFE7EBF2)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(78.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(blackShade)
+                            .pointerInput(history.size) {
+                                detectTapGestures { offset ->
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val idx = ((offset.x / w) * (history.size - 1)).roundToInt().coerceIn(0, history.lastIndex)
+                                    onSelectPly(idx)
+                                }
+                            }
+                            .pointerInput(history.size) {
+                                detectHorizontalDragGestures { change, _ ->
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val idx = ((change.position.x / w) * (history.size - 1)).roundToInt().coerceIn(0, history.lastIndex)
+                                    onSelectPly(idx)
+                                }
+                            }
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        val midY = h * 0.5f
+
+                        fun cpToY(cp: Int): Float {
+                            val clamped = cp.coerceIn(-900, 900) / 900f
+                            return (midY - clamped * (h * 0.44f)).coerceIn(4.dp.toPx(), h - 4.dp.toPx())
+                        }
+
+                        val whiteFillPath = Path().apply {
+                            moveTo(0f, midY)
+                            history.forEachIndexed { idx, cp ->
+                                val x = (idx.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
+                                lineTo(x, cpToY(cp))
+                            }
+                            lineTo(w, midY)
+                            close()
+                        }
+                        drawPath(
+                            path = whiteFillPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(whiteShade.copy(alpha = 0.82f), whiteShade.copy(alpha = 0.48f))
+                            )
+                        )
+
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.25f),
+                            start = Offset(0f, midY),
+                            end = Offset(w, midY),
+                            strokeWidth = 1.dp.toPx()
+                        )
+
+                        val linePath = Path()
+                        history.forEachIndexed { idx, cp ->
+                            val x = (idx.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
+                            val y = cpToY(cp)
+                            if (idx == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
+                        }
+                        drawPath(
+                            path = linePath,
+                            color = Color(0xFFF8FAFC),
+                            style = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+
+                        history.forEachIndexed { idx, cp ->
+                            val rm = reviewedByPly[idx] ?: return@forEachIndexed
+                            val cls = rm.classification
+                            if (cls == MoveClassification.GOOD || cls == MoveClassification.BOOK || cls == MoveClassification.FORCED) {
+                                return@forEachIndexed
+                            }
+                            val x = (idx.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
+                            val y = cpToY(cp)
+                            val dotColor = Color(AndroidColor.parseColor(cls.colorHex))
+                            val isNotable = cls == MoveClassification.BRILLIANT || cls == MoveClassification.GREAT ||
+                                cls == MoveClassification.MISTAKE || cls == MoveClassification.MISS || cls == MoveClassification.BLUNDER
+                            val radius = if (selectedPly == idx) 4.5.dp.toPx() else if (isNotable) 3.2.dp.toPx() else 2.2.dp.toPx()
+                            drawCircle(color = dotColor, radius = radius, center = Offset(x, y))
+                            if (isNotable || selectedPly == idx) {
+                                drawCircle(
+                                    color = Color.White,
+                                    radius = radius,
+                                    center = Offset(x, y),
+                                    style = Stroke(width = 1.dp.toPx())
+                                )
+                            }
+                        }
+
+                        if (selectedPly != null && selectedPly in history.indices) {
+                            val sx = (selectedPly.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
+                            val sy = cpToY(history[selectedPly])
+                            drawLine(
+                                color = primaryColor,
+                                start = Offset(sx, 0f),
+                                end = Offset(sx, h),
+                                strokeWidth = 1.5.dp.toPx()
+                            )
+                            drawCircle(color = primaryColor, radius = 4.dp.toPx(), center = Offset(sx, sy))
+                        }
+                    }
                 }
+
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(pal.elevatedSurface)
-                        .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(pal.elevatedSurface.copy(alpha = 0.88f))
+                        .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(7.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = selectedEvalStr,
                         color = pal.textPrimary,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            if (history.size < 2) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(88.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(pal.elevatedSurface.copy(alpha = 0.65f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = tr(
-                            "Play or run Start Review to plot evaluation & dots",
-                            "গ্রাফ দেখতে গেম খেলুন অথবা Start Review চাপুন",
-                            uiLanguageBn
-                        ),
-                        color = pal.textMuted,
-                        fontSize = 11.sp
-                    )
-                }
-            } else {
-                val primaryColor = pal.primary
-                val blackShade = Color(0xFF1E2229)
-                val whiteShade = Color(0xFFE7EBF2)
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(104.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(blackShade)
-                        .pointerInput(history.size) {
-                            detectTapGestures { offset ->
-                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                val idx = ((offset.x / w) * (history.size - 1)).roundToInt().coerceIn(0, history.lastIndex)
-                                onSelectPly(idx)
-                            }
-                        }
-                        .pointerInput(history.size) {
-                            detectHorizontalDragGestures { change, _ ->
-                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                val idx = ((change.position.x / w) * (history.size - 1)).roundToInt().coerceIn(0, history.lastIndex)
-                                onSelectPly(idx)
-                            }
-                        }
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    val midY = h * 0.5f
-
-                    fun cpToY(cp: Int): Float {
-                        val clamped = cp.coerceIn(-900, 900) / 900f
-                        return (midY - clamped * (h * 0.44f)).coerceIn(4.dp.toPx(), h - 4.dp.toPx())
-                    }
-
-                    val whiteFillPath = Path().apply {
-                        moveTo(0f, midY)
-                        history.forEachIndexed { idx, cp ->
-                            val x = (idx.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
-                            lineTo(x, cpToY(cp))
-                        }
-                        lineTo(w, midY)
-                        close()
-                    }
-                    drawPath(
-                        path = whiteFillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(whiteShade.copy(alpha = 0.82f), whiteShade.copy(alpha = 0.48f))
-                        )
-                    )
-
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.25f),
-                        start = Offset(0f, midY),
-                        end = Offset(w, midY),
-                        strokeWidth = 1.dp.toPx()
-                    )
-
-                    val linePath = Path()
-                    history.forEachIndexed { idx, cp ->
-                        val x = (idx.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
-                        val y = cpToY(cp)
-                        if (idx == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
-                    }
-                    drawPath(
-                        path = linePath,
-                        color = Color(0xFFF8FAFC),
-                        style = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-
-                    history.forEachIndexed { idx, cp ->
-                        val rm = reviewedByPly[idx] ?: return@forEachIndexed
-                        val cls = rm.classification
-                        if (cls == MoveClassification.GOOD || cls == MoveClassification.BOOK || cls == MoveClassification.FORCED) {
-                            return@forEachIndexed
-                        }
-                        val x = (idx.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
-                        val y = cpToY(cp)
-                        val dotColor = Color(AndroidColor.parseColor(cls.colorHex))
-                        val isNotable = cls == MoveClassification.BRILLIANT || cls == MoveClassification.GREAT ||
-                            cls == MoveClassification.MISTAKE || cls == MoveClassification.MISS || cls == MoveClassification.BLUNDER
-                        val radius = if (selectedPly == idx) 4.5.dp.toPx() else if (isNotable) 3.2.dp.toPx() else 2.2.dp.toPx()
-                        drawCircle(color = dotColor, radius = radius, center = Offset(x, y))
-                        if (isNotable || selectedPly == idx) {
-                            drawCircle(
-                                color = Color.White,
-                                radius = radius,
-                                center = Offset(x, y),
-                                style = Stroke(width = 1.dp.toPx())
-                            )
-                        }
-                    }
-
-                    if (selectedPly != null && selectedPly in history.indices) {
-                        val sx = (selectedPly.toFloat() / (history.size - 1).coerceAtLeast(1)) * w
-                        val sy = cpToY(history[selectedPly])
-                        drawLine(
-                            color = primaryColor,
-                            start = Offset(sx, 0f),
-                            end = Offset(sx, h),
-                            strokeWidth = 1.5.dp.toPx()
-                        )
-                        drawCircle(color = primaryColor, radius = 4.dp.toPx(), center = Offset(sx, sy))
-                    }
                 }
             }
         }
@@ -718,43 +701,45 @@ private fun CoachTakeawayCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
                             listOf(pal.primary.copy(alpha = 0.26f), pal.secondary.copy(alpha = 0.24f))
                         )
                     )
-                    .border(1.5.dp, pal.primary.copy(alpha = 0.55f), CircleShape),
+                    .border(1.25.dp, pal.primary.copy(alpha = 0.55f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Psychology,
-                    contentDescription = null,
+                    contentDescription = tr("Coach Assessment", "কোচের মূল্যায়ন", uiLanguageBn),
                     tint = pal.primary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = tr("Coach Assessment", "কোচের মূল্যায়ন", uiLanguageBn),
-                    color = pal.primary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(pal.elevatedSurface.copy(alpha = 0.85f))
+                    .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
                 Text(
                     text = coachText,
                     color = pal.textPrimary,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -776,7 +761,7 @@ private fun LumichessAccuracyRingsCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -790,9 +775,9 @@ private fun LumichessAccuracyRingsCard(
             )
 
             Column(
-                modifier = Modifier.padding(horizontal = 8.dp),
+                modifier = Modifier.padding(horizontal = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = tr("Accuracy", "সঠিকতা", uiLanguageBn),
@@ -809,7 +794,7 @@ private fun LumichessAccuracyRingsCard(
                 Text(
                     text = tr("Game rating", "গেম রেটিং", uiLanguageBn),
                     color = pal.textMuted,
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -850,29 +835,10 @@ private fun SideRingColumn(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(11.dp)
-                    .clip(CircleShape)
-                    .background(if (isWhiteSide) Color(0xFFF8FAFC) else Color(0xFF1F242D))
-                    .border(1.dp, pal.textMuted.copy(alpha = 0.7f), CircleShape)
-            )
-            Text(
-                text = label,
-                color = pal.textPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
         Box(
-            modifier = Modifier.size(64.dp),
+            modifier = Modifier.size(56.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
@@ -881,21 +847,40 @@ private fun SideRingColumn(
                     startAngle = -90f,
                     sweepAngle = 360f,
                     useCenter = false,
-                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
                 )
                 drawArc(
                     color = ringColor,
                     startAngle = -90f,
                     sweepAngle = 360f * animatedAcc,
                     useCenter = false,
-                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
             Text(
                 text = String.format(Locale.US, "%.1f", accuracyF),
                 color = pal.textPrimary,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.ExtraBold
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(if (isWhiteSide) Color(0xFFF8FAFC) else Color(0xFF1F242D))
+                    .border(1.dp, pal.textMuted.copy(alpha = 0.7f), CircleShape)
+            )
+            Text(
+                text = label,
+                color = pal.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
             )
         }
 
@@ -908,7 +893,7 @@ private fun SideRingColumn(
                     .clip(RoundedCornerShape(7.dp))
                     .background(pal.elevatedSurface)
                     .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(7.dp))
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp)
             ) {
                 Text(
                     text = "$estElo",
@@ -937,6 +922,7 @@ private fun SelectedMoveReportCard(
     onToggleExplain: () -> Unit,
     onPrevMove: () -> Unit,
     onNextMove: () -> Unit,
+    onDismiss: () -> Unit,
     onShowBoardArrows: ((bestUci: String?, refutationUci: String?) -> Unit)?,
     onJumpToPly: (Int) -> Unit,
     onCopyExplainPrompt: ((String) -> Unit)?
@@ -1009,6 +995,14 @@ private fun SelectedMoveReportCard(
                         contentDescription = "Next",
                         tint = if (move.plyIndex < totalPlies - 1) pal.textPrimary else pal.textMuted,
                         modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = tr("Close details", "বিস্তারিত বন্ধ করুন", uiLanguageBn),
+                        tint = pal.textMuted,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -1136,7 +1130,7 @@ private fun LumichessTallyTableCard(
         border = BorderStroke(1.dp, pal.subtleBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             LUMICHESS_TALLY_ORDER.forEach { cls ->
                 val wCount = tallyCountForClass(summary.whiteCounts, cls)
                 val bCount = tallyCountForClass(summary.blackCounts, cls)
@@ -1148,46 +1142,53 @@ private fun LumichessTallyTableCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (isExpanded) clsColor.copy(alpha = 0.14f) else Color.Transparent)
                             .clickable(enabled = hasMoves) { onToggleCategory(cls) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 3.5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = wCount.toString(),
-                            color = if (wCount > 0) pal.textPrimary else pal.textMuted,
+                            color = if (wCount > 0) clsColor else pal.textMuted,
                             fontSize = 13.sp,
                             fontWeight = if (wCount > 0) FontWeight.ExtraBold else FontWeight.Medium,
-                            modifier = Modifier.width(34.dp),
+                            modifier = Modifier.width(36.dp),
                             textAlign = TextAlign.Center
                         )
 
-                        Row(
+                        Box(
                             modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                            contentAlignment = Alignment.Center
                         ) {
-                            Image(
-                                painter = painterResource(reviewBadgeDrawable(cls)),
-                                contentDescription = cls.label,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = cls.label,
-                                color = if (hasMoves) pal.textPrimary else pal.textMuted,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (hasMoves) FontWeight.SemiBold else FontWeight.Normal
-                            )
+                            Row(
+                                modifier = Modifier.width(136.dp),
+                                horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    painter = painterResource(reviewBadgeDrawable(cls)),
+                                    contentDescription = cls.label,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(9.dp))
+                                Text(
+                                    text = cls.label,
+                                    color = if (hasMoves) pal.textPrimary else pal.textMuted,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (hasMoves) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Text(
                             text = bCount.toString(),
-                            color = if (bCount > 0) pal.textPrimary else pal.textMuted,
+                            color = if (bCount > 0) clsColor else pal.textMuted,
                             fontSize = 13.sp,
                             fontWeight = if (bCount > 0) FontWeight.ExtraBold else FontWeight.Medium,
-                            modifier = Modifier.width(34.dp),
+                            modifier = Modifier.width(36.dp),
                             textAlign = TextAlign.Center
                         )
                     }
@@ -1275,13 +1276,13 @@ private fun LumichessPhaseAccuracyCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = tr("Accuracy by Phase", "পর্ব অনুযায়ী সঠিকতা", uiLanguageBn),
                 color = pal.textPrimary,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
 
@@ -1311,22 +1312,35 @@ private fun PhaseTableRow(
     blackVal: Float?
 ) {
     val pal = LocalMvPalette.current
+    fun phaseColor(v: Float?): Color = when {
+        v == null -> pal.textMuted
+        v >= 85f -> Color(0xFF81B64C)
+        v >= 68f -> Color(0xFFF7C045)
+        else -> Color(0xFFEF4444)
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(pal.elevatedSurface.copy(alpha = 0.65f))
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = formatPhasePct(whiteVal),
-            color = if (whiteVal != null) pal.textPrimary else pal.textMuted,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.width(48.dp),
-            textAlign = TextAlign.Start
-        )
+        Box(
+            modifier = Modifier
+                .width(46.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(pal.elevatedSurface)
+                .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(8.dp))
+                .padding(vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = formatPhasePct(whiteVal),
+                color = phaseColor(whiteVal),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
         Text(
             text = phaseName,
             color = pal.textSecondary,
@@ -1335,13 +1349,21 @@ private fun PhaseTableRow(
             modifier = Modifier.weight(1f),
             textAlign = TextAlign.Center
         )
-        Text(
-            text = formatPhasePct(blackVal),
-            color = if (blackVal != null) pal.textPrimary else pal.textMuted,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.width(48.dp),
-            textAlign = TextAlign.End
-        )
+        Box(
+            modifier = Modifier
+                .width(46.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(pal.elevatedSurface)
+                .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(8.dp))
+                .padding(vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = formatPhasePct(blackVal),
+                color = phaseColor(blackVal),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
     }
 }

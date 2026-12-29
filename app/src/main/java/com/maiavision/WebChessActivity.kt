@@ -1993,6 +1993,7 @@ class WebChessActivity : ComponentActivity() {
                 showEdgeWdlBar = snapshot.showEdgeWdlBar,
                 showMateRadar = snapshot.showMateRadar,
                 hudGlassOpacity = snapshot.hudGlassOpacity,
+                stealthFabOpacity = snapshot.stealthFabOpacity,
                 lastMoveHighlightStyle = snapshot.lastMoveHighlightStyle
             )
         }
@@ -4098,6 +4099,7 @@ class WebChessActivity : ComponentActivity() {
             showEdgeWdlBar = d.showEdgeWdlBar,
             showMateRadar = d.showMateRadar,
             hudGlassOpacity = d.hudGlassOpacity,
+            stealthFabOpacity = d.stealthFabOpacity,
             lastMoveHighlightStyle = d.lastMoveHighlightStyle
         )
         currentPrefs = reset
@@ -4147,6 +4149,7 @@ class WebChessActivity : ComponentActivity() {
             put("showMateRadar", p.showMateRadar)
             put("focusTouchDimming", p.focusTouchDimming)
             put("hudGlassOpacity", p.hudGlassOpacity.toDouble())
+            put("stealthFabOpacity", p.stealthFabOpacity.toDouble())
             put("lastMoveHighlightStyle", p.lastMoveHighlightStyle)
             put("squareGlowStyle", p.squareGlowStyle)
             put("showMultiPv", hudState.showMultiPv)
@@ -4184,6 +4187,7 @@ class WebChessActivity : ComponentActivity() {
                     showMateRadar = j.optBoolean("showMateRadar", currentPrefs.showMateRadar),
                     focusTouchDimming = j.optBoolean("focusTouchDimming", currentPrefs.focusTouchDimming),
                     hudGlassOpacity = j.optDouble("hudGlassOpacity", currentPrefs.hudGlassOpacity.toDouble()).toFloat().coerceIn(0.60f, 1.0f),
+                    stealthFabOpacity = j.optDouble("stealthFabOpacity", currentPrefs.stealthFabOpacity.toDouble()).toFloat().coerceIn(0.10f, 1.0f),
                     lastMoveHighlightStyle = j.optString("lastMoveHighlightStyle", currentPrefs.lastMoveHighlightStyle),
                     squareGlowStyle = j.optString("squareGlowStyle", currentPrefs.squareGlowStyle)
                 )
@@ -5362,13 +5366,16 @@ private class TouchGuardedRootLayout(
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val action = ev.actionMasked
+        val modalBlocking = isModalBlockingAll()
         if (action == MotionEvent.ACTION_DOWN) {
-            gestureLockedToOverlay = isModalBlockingAll() || hitOverlayRect(ev.x, ev.y)
+            gestureLockedToOverlay = modalBlocking || hitOverlayRect(ev.x, ev.y)
+        } else if (modalBlocking) {
+            gestureLockedToOverlay = true
         }
         val pointerHit = action == MotionEvent.ACTION_POINTER_DOWN &&
             ev.actionIndex in 0 until ev.pointerCount &&
             hitOverlayRect(ev.getX(ev.actionIndex), ev.getY(ev.actionIndex))
-        if (gestureLockedToOverlay || pointerHit) {
+        if (gestureLockedToOverlay || modalBlocking || pointerHit) {
             composeTargetProvider().dispatchTouchEvent(ev)
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 gestureLockedToOverlay = false
@@ -5381,8 +5388,12 @@ private class TouchGuardedRootLayout(
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        return isModalBlockingAll() || gestureLockedToOverlay || super.onInterceptTouchEvent(ev)
+    }
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (isModalBlockingAll() || hitOverlayRect(event.x, event.y)) {
+        if (isModalBlockingAll() || gestureLockedToOverlay || hitOverlayRect(event.x, event.y)) {
             composeTargetProvider().dispatchGenericMotionEvent(event)
             return true
         }

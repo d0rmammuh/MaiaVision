@@ -521,7 +521,11 @@ internal object AppStrings {
         "Coach Assessment" to "কোচের মূল্যায়ন",
         "Evaluation Graph" to "ইভ্যালুয়েশন গ্রাফ",
         "Hide Everything" to "সব লুকান",
-        "Show HUD & Arrows" to "HUD ও তীর দেখান"
+        "Show HUD & Arrows" to "HUD ও তীর দেখান",
+        "Eye Button Transparency" to "আই বাটন স্বচ্ছতা",
+        "Opacity of the floating Eye hide/show button" to "ভাসমান আই বাটনের স্বচ্ছতা (১০%-১০০%)",
+        "Tap a move or graph dot to inspect details" to "বিস্তারিত দেখতে গ্রাফের ডট বা চালে ট্যাপ করুন",
+        "Close details" to "বিস্তারিত বন্ধ করুন"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */

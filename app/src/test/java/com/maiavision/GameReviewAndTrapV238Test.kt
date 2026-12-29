@@ -271,5 +271,15 @@ class GameReviewAndTrapV238Test {
         assertTrue("Prompt should include FEN before move", prompt.contains("rnbqkbnr/pppppppp"))
         assertTrue("Prompt should include grounded move SAN", prompt.contains("1 (White): e4"))
     }
+
+    @Test
+    fun v266EyeButtonTransparencyAndLocalizationAreWired() {
+        val prefs = com.maiavision.data.OverlayPreferences()
+        assertEquals(0.90f, prefs.stealthFabOpacity, 0.001f)
+        val dimPrefs = prefs.copy(stealthFabOpacity = 0.10f)
+        assertEquals(0.10f, dimPrefs.stealthFabOpacity, 0.001f)
+        assertTrue(AppStrings.t(true, "Eye Button Transparency") != "Eye Button Transparency")
+        assertTrue(AppStrings.t(true, "Close details") != "Close details")
+    }
 }
 

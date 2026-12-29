@@ -363,17 +363,10 @@ internal fun WebStudioHudOverlay(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(mvPalette.scrim.copy(alpha = if (isTabletWidth) 0.24f else 0.44f))
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val ev = awaitPointerEvent()
-                                    if (ev.changes.any { !it.pressed && it.previousPressed }) {
-                                        onTogglePanel()
-                                    }
-                                    ev.changes.forEach { it.consume() }
-                                }
-                            }
-                        }
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null
+                        ) { onTogglePanel() }
                         .isolateOverlayTouches()
                 )
             }
@@ -773,6 +766,7 @@ internal fun WebStudioHudOverlay(
                 if (!state.isReviewOpen && !state.isChangelogOpen) {
                     StealthMasterToggleFab(
                         isHidden = state.isMasterHudHidden,
+                        fabOpacity = state.prefs.stealthFabOpacity,
                         savedOffsetX = state.savedMasterFabX,
                         savedOffsetY = state.savedMasterFabY,
                         overlaySize = overlaySize,
@@ -827,6 +821,7 @@ internal fun WebStudioHudOverlay(
 @Composable
 private fun StealthMasterToggleFab(
     isHidden: Boolean,
+    fabOpacity: Float,
     savedOffsetX: Float,
     savedOffsetY: Float,
     overlaySize: IntSize,
@@ -860,6 +855,7 @@ private fun StealthMasterToggleFab(
         onDispose { onBoundsChanged(null) }
     }
 
+    val safeOpacity = fabOpacity.coerceIn(0.10f, 1.0f)
     val ringColor = if (isHidden) pal.primary else pal.subtleBorder
     val bgColor = if (isHidden) pal.pillSurface.copy(alpha = 0.88f) else pal.pillSurface.copy(alpha = 0.94f)
 
@@ -868,7 +864,7 @@ private fun StealthMasterToggleFab(
         shape = CircleShape,
         color = bgColor,
         border = BorderStroke(1.25.dp, ringColor),
-        shadowElevation = 10.dp,
+        shadowElevation = (10f * safeOpacity).dp,
         modifier = modifier
             .size(40.dp)
             .onSizeChanged { fabSize = it }
@@ -877,6 +873,7 @@ private fun StealthMasterToggleFab(
                 val b = coords.boundsInRoot()
                 onBoundsChanged(RectF(b.left, b.top, b.right, b.bottom))
             }
+            .alpha(safeOpacity)
             .pointerInput(overlaySize, fabSize) {
                 detectDragGestures(
                     onDragEnd = { onSaveOffset(fabOffsetX, fabOffsetY) },

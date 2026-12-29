@@ -154,6 +154,7 @@ data class OverlayPreferences(
     val showEdgeWdlBar: Boolean = true,
     val showMateRadar: Boolean = true,
     val hudGlassOpacity: Float = 0.94f,
+    val stealthFabOpacity: Float = 0.90f,
     val lastMoveHighlightStyle: String = "SUBTLE",
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
@@ -238,6 +239,7 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_EDGE_WDL_BAR = booleanPreferencesKey("show_edge_wdl_bar")
         val SHOW_MATE_RADAR = booleanPreferencesKey("show_mate_radar")
         val HUD_GLASS_OPACITY = floatPreferencesKey("hud_glass_opacity")
+        val STEALTH_FAB_OPACITY = floatPreferencesKey("stealth_fab_opacity")
         val LAST_MOVE_HIGHLIGHT_STYLE = stringPreferencesKey("last_move_highlight_style")
     }
 
@@ -320,6 +322,7 @@ class PreferencesRepository(private val context: Context) {
             showEdgeWdlBar = prefs[Keys.SHOW_EDGE_WDL_BAR] ?: true,
             showMateRadar = prefs[Keys.SHOW_MATE_RADAR] ?: true,
             hudGlassOpacity = (prefs[Keys.HUD_GLASS_OPACITY] ?: 0.94f).coerceIn(0.60f, 1.0f),
+            stealthFabOpacity = (prefs[Keys.STEALTH_FAB_OPACITY] ?: 0.90f).coerceIn(0.10f, 1.0f),
             lastMoveHighlightStyle = prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] ?: "SUBTLE"
         )
     }
@@ -399,6 +402,7 @@ class PreferencesRepository(private val context: Context) {
         showEdgeWdlBar: Boolean? = null,
         showMateRadar: Boolean? = null,
         hudGlassOpacity: Float? = null,
+        stealthFabOpacity: Float? = null,
         lastMoveHighlightStyle: String? = null
     ) {
         context.dataStore.edit { prefs ->
@@ -437,6 +441,7 @@ class PreferencesRepository(private val context: Context) {
             showEdgeWdlBar?.let { prefs[Keys.SHOW_EDGE_WDL_BAR] = it }
             showMateRadar?.let { prefs[Keys.SHOW_MATE_RADAR] = it }
             hudGlassOpacity?.let { prefs[Keys.HUD_GLASS_OPACITY] = it.coerceIn(0.60f, 1.0f) }
+            stealthFabOpacity?.let { prefs[Keys.STEALTH_FAB_OPACITY] = it.coerceIn(0.10f, 1.0f) }
             lastMoveHighlightStyle?.let { prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] = it }
         }
     }
