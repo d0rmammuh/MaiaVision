@@ -176,6 +176,10 @@ class WebChessActivity : ComponentActivity() {
     private var playNowJob: Job? = null
     private var cooldownRetryJob: Job? = null
     private var engineReanalyzeDebounceJob: Job? = null
+    private var liveTuningDebounceJob: Job? = null
+    private var liveConfigEpoch: Long = 0L
+    private var botActiveTurnFenKey: String? = null
+    private var botActiveTurnStartedAtMs: Long = 0L
     private val openingVarietyMemory = OpeningVarietyMemory()
     private val appSessionStartUptimeMs = SystemClock.uptimeMillis()
     private var unconfirmedRecoveryFen: String? = null
@@ -587,13 +591,35 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onElo1Change = { elo ->
                             currentPrefs = currentPrefs.copy(maiaElo1 = elo)
-                            hudState = hudState.copy(prefs = currentPrefs)
+                            hudState = hudState.copy(prefs = currentPrefs, activeBotPresetId = "")
+                            updateHudFromAnalysis(lastAnalysis)
+                            markLiveAdapted(botUiText("Master ELO $elo", "মাস্টার ELO $elo"))
+                            scheduleLiveTuningAdaptation(
+                                reanalyze = true,
+                                forceRefreshEngine = false,
+                                persistElos = true,
+                                debounceMs = 150L
+                            )
                         },
                         onElo2Change = { elo ->
                             currentPrefs = currentPrefs.copy(maiaElo2 = elo)
                             hudState = hudState.copy(prefs = currentPrefs)
+                            markLiveAdapted(botUiText("Secondary ELO $elo", "সেকেন্ডারি ELO $elo"))
+                            scheduleLiveTuningAdaptation(
+                                reanalyze = currentPrefs.dualEloConsensusEnabled,
+                                forceRefreshEngine = false,
+                                persistElos = true,
+                                debounceMs = 150L
+                            )
                         },
-                        onEloCommit = { saveElosAndReanalyze() },
+                        onEloCommit = {
+                            scheduleLiveTuningAdaptation(
+                                reanalyze = true,
+                                forceRefreshEngine = false,
+                                persistElos = true,
+                                debounceMs = 0L
+                            )
+                        },
                         onOpacityChange = { op ->
                             currentPrefs = currentPrefs.copy(arrowOpacity = op)
                             hudState = hudState.copy(prefs = currentPrefs)
@@ -632,13 +658,22 @@ class WebChessActivity : ComponentActivity() {
                                 before.maiaLookaheadCandidates != updated.maiaLookaheadCandidates ||
                                 before.maiaLookaheadPolicyPct != updated.maiaLookaheadPolicyPct ||
                                 before.maiaValueScoring != updated.maiaValueScoring ||
-                                before.blunderShieldEnabled != updated.blunderShieldEnabled
+                                before.blunderShieldEnabled != updated.blunderShieldEnabled ||
+                                before.dualEloConsensusEnabled != updated.dualEloConsensusEnabled
                             if (engineChanged) {
-                                engineReanalyzeDebounceJob?.cancel()
-                                engineReanalyzeDebounceJob = lifecycleScope.launch {
-                                    kotlinx.coroutines.delay(260L)
-                                    if (!isDestroyed) restartBotTurnWithCurrentSettings(reanalyze = true)
-                                }
+                                val sliderChanged = before.maiaLookaheadCandidates != updated.maiaLookaheadCandidates ||
+                                    before.maiaLookaheadPolicyPct != updated.maiaLookaheadPolicyPct
+                                markLiveAdapted(
+                                    botUiText(
+                                        "Engine tuning (${updated.maiaLookaheadCandidates}c · ${updated.maiaLookaheadPolicyPct}% Pol)",
+                                        "ইঞ্জিন টিউন (${updated.maiaLookaheadCandidates}c · ${updated.maiaLookaheadPolicyPct}% Pol)"
+                                    )
+                                )
+                                scheduleLiveTuningAdaptation(
+                                    reanalyze = true,
+                                    forceRefreshEngine = true,
+                                    debounceMs = if (sliderChanged) 150L else 0L
+                                )
                             }
                         },
                         onToggleMultiPv = {
@@ -711,26 +746,33 @@ class WebChessActivity : ComponentActivity() {
                         onOpenBotSettings = { openBotSettings() },
                         onSelectBotPlayMode = { mode ->
                             updateBotPrefs { it.copy(botPlayMode = mode) }
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            markLiveAdapted(botUiText("Play Side: ${mode.name}", "খেলার দিক: ${mode.name}"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
                         },
                         onSelectBotEngineStyle = { style ->
                             updateBotPrefs { it.copy(botEngineStyle = style) }
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            markLiveAdapted(botUiText("Style: ${style.name.replace("MAIA_", "")}", "স্টাইল: ${style.name.replace("MAIA_", "")}"))
+                            scheduleLiveTuningAdaptation(reanalyze = true, forceRefreshEngine = true, debounceMs = 0L)
                         },
                         onBotDelayChange = { delayMs ->
                             updateBotPrefs(persist = false) { it.copy(botMoveDelayMs = delayMs) }
+                            markLiveAdapted(botUiText("Base Delay ${delayMs}ms", "বেস ডিলে ${delayMs}ms"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, persistBot = true, debounceMs = 150L)
                         },
                         onBotDelayCommit = {
-                            persistBotPrefs()
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            scheduleLiveTuningAdaptation(reanalyze = false, persistBot = true, debounceMs = 0L)
                         },
                         onToggleBotBlunderGuard = {
-                            updateBotPrefs { it.copy(botBlunderGuard = !it.botBlunderGuard) }
-                            restartBotTurnWithCurrentSettings(reanalyze = true)
+                            val next = !currentPrefs.botBlunderGuard
+                            updateBotPrefs { it.copy(botBlunderGuard = next) }
+                            markLiveAdapted(botUiText("Blunder Guard ${if (next) "ON" else "OFF"}", "ব্লান্ডার গার্ড ${if (next) "চালু" else "বন্ধ"}"))
+                            scheduleLiveTuningAdaptation(reanalyze = true, forceRefreshEngine = true, debounceMs = 0L)
                         },
                         onToggleBotHumanVariation = {
-                            updateBotPrefs { it.copy(botHumanVariation = !it.botHumanVariation) }
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            val next = !currentPrefs.botHumanVariation
+                            updateBotPrefs { it.copy(botHumanVariation = next) }
+                            markLiveAdapted(botUiText("Human Variation ${if (next) "ON" else "OFF"}", "হিউম্যান ভ্যারিয়েশন ${if (next) "চালু" else "বন্ধ"}"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
                         },
                         onToggleBotAutoStartNewGame = {
                             updateBotPrefs { it.copy(botAutoStartNewGame = !it.botAutoStartNewGame) }
@@ -738,27 +780,37 @@ class WebChessActivity : ComponentActivity() {
                         onPlayBestMoveNow = { playBestMoveNow() },
                         onToggleBulletTurbo = { toggleBulletTurbo() },
                         onToggleBotHumanEnhance = {
-                            updateBotPrefs { it.copy(botHumanEnhance = !it.botHumanEnhance) }
-                            restartBotTurnWithCurrentSettings(reanalyze = true)
+                            val next = !currentPrefs.botHumanEnhance
+                            updateBotPrefs { it.copy(botHumanEnhance = next) }
+                            markLiveAdapted(botUiText("Lookahead Blend ${if (next) "ON" else "OFF"}", "লুকঅ্যাহেড ব্লেন্ড ${if (next) "চালু" else "বন্ধ"}"))
+                            scheduleLiveTuningAdaptation(reanalyze = true, forceRefreshEngine = true, debounceMs = 0L)
                         },
                         onToggleBotInstantAnim = {
-                            updateBotPrefs { it.copy(botInstantMoveAnim = !it.botInstantMoveAnim) }
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            val next = !currentPrefs.botInstantMoveAnim
+                            updateBotPrefs { it.copy(botInstantMoveAnim = next) }
+                            markLiveAdapted(botUiText("Instant Anim ${if (next) "ON" else "OFF"}", "ইনস্ট্যান্ট অ্যানিমেশন ${if (next) "চালু" else "বন্ধ"}"))
                         },
                         onToggleBotOpeningBook = {
-                            updateBotPrefs { it.copy(botOpeningBookEnabled = !it.botOpeningBookEnabled) }
+                            val next = !currentPrefs.botOpeningBookEnabled
+                            val nextMode = if (next) (if (currentPrefs.eloScaledBookDepth) "ELO_SCALED" else "STANDARD") else "OFF"
+                            updateBotPrefs { it.copy(botOpeningBookEnabled = next, openingBookMode = nextMode) }
                             updateHudFromAnalysis(lastAnalysis)
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            markLiveAdapted(botUiText("Opening Book ${if (next) "ON" else "OFF"}", "ওপেনিং বুক ${if (next) "চালু" else "বন্ধ"}"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
                         },
                         onToggleBotOpeningVariety = {
-                            updateBotPrefs { it.copy(botOpeningVariety = !it.botOpeningVariety) }
+                            val next = !currentPrefs.botOpeningVariety
+                            updateBotPrefs { it.copy(botOpeningVariety = next) }
                             updateHudFromAnalysis(lastAnalysis)
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            markLiveAdapted(botUiText("Book Variety ${if (next) "ON" else "OFF"}", "বুক ভ্যারিয়েশন ${if (next) "চালু" else "বন্ধ"}"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
                         },
                         onToggleBotHumanTimeManagement = {
-                            updateBotPrefs { it.copy(botHumanTimeManagement = !it.botHumanTimeManagement) }
+                            val next = !currentPrefs.botHumanTimeManagement
+                            updateBotPrefs { it.copy(botHumanTimeManagement = next) }
                             updateHudFromAnalysis(lastAnalysis)
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            markLiveAdapted(botUiText("Smart Timing ${if (next) "ON" else "OFF"}", "স্মার্ট টাইমিং ${if (next) "চালু" else "বন্ধ"}"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
                         },
                         onApplyBotPreset = { presetId -> applyBotPreset(presetId) },
                         onSaveCustomBotPreset = { name -> saveCustomBotPreset(name) },
@@ -776,6 +828,8 @@ class WebChessActivity : ComponentActivity() {
                                 recomputeTrapGuidance(lastBoard, lastAnalysis)
                             }
                             pushCanvasState()
+                            markLiveAdapted(botUiText("Trap Tendency $v%", "ট্র্যাপ টেন্ডেন্সি $v%"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 150L)
                         },
                         onToggleCandidatesPill = {
                             val next = !hudState.candidatesPill
@@ -793,32 +847,64 @@ class WebChessActivity : ComponentActivity() {
                         onCopyFen = { copyFenToClipboard() },
                         onShowBestDefense = { flashBestDefenseMove() },
                         onToggleHumanTouchPhysics = {
-                            updateBotPrefs { it.copy(humanTouchPhysics = !it.humanTouchPhysics) }
+                            val next = !currentPrefs.humanTouchPhysics
+                            updateBotPrefs { it.copy(humanTouchPhysics = next) }
                             updateHudFromAnalysis(lastAnalysis)
+                            markLiveAdapted(botUiText("Touch Physics ${if (next) "CURVED" else "DIRECT"}", "টাচ ফিজিক্স ${if (next) "কার্ভড" else "ডাইরেক্ট"}"))
                         },
                         onToggleHumanAccuracyGovernor = {
-                            updateBotPrefs { it.copy(humanAccuracyGovernor = !it.humanAccuracyGovernor) }
+                            val next = !currentPrefs.humanAccuracyGovernor
+                            updateBotPrefs { it.copy(humanAccuracyGovernor = next) }
                             updateHudFromAnalysis(lastAnalysis)
-                            restartBotTurnWithCurrentSettings(reanalyze = true)
+                            markLiveAdapted(botUiText("Accuracy Governor ${if (next) "ON" else "OFF"}", "অ্যাকুরেসি গভর্নর ${if (next) "চালু" else "বন্ধ"}"))
+                            scheduleLiveTuningAdaptation(reanalyze = true, forceRefreshEngine = true, debounceMs = 0L)
                         },
                         onToggleEloScaledBookDepth = {
-                            updateBotPrefs { it.copy(eloScaledBookDepth = !it.eloScaledBookDepth) }
+                            val next = !currentPrefs.eloScaledBookDepth
+                            val nextMode = if (!currentPrefs.botOpeningBookEnabled) "OFF" else if (next) "ELO_SCALED" else "STANDARD"
+                            updateBotPrefs { it.copy(eloScaledBookDepth = next, openingBookMode = nextMode) }
                             updateHudFromAnalysis(lastAnalysis)
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            markLiveAdapted(botUiText("Book Depth: ${if (next) "ELO-Scaled" else "12p Full"}", "বুক ডেপথ: ${if (next) "ELO-ভিত্তিক" else "১২p সম্পূর্ণ"}"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
                         },
                         onToggleSystemHealthModule = { key -> toggleSystemHealthModule(key) },
                         onAdjustMaiaElo1 = { delta -> adjustMaiaElo1By(delta) },
                         onSetHumanAccuracyBias = { bias ->
-                            updateBotPrefs { it.copy(humanAccuracyBiasPct = bias.coerceIn(-12, 12)) }
+                            val b = bias.coerceIn(-12, 12)
+                            updateBotPrefs(persist = false) { it.copy(humanAccuracyBiasPct = b) }
                             updateHudFromAnalysis(lastAnalysis)
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            val signed = if (b > 0) "+$b%" else "$b%"
+                            markLiveAdapted(botUiText("Accuracy Offset $signed", "অ্যাকুরেসি অফসেট $signed"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, persistBot = true, debounceMs = 150L)
                         },
                         onSetHumanRealismIntensity = { intensity ->
-                            updateBotPrefs { it.copy(humanRealismIntensityPct = intensity.coerceIn(50, 150)) }
+                            val v = intensity.coerceIn(50, 150)
+                            updateBotPrefs(persist = false) { it.copy(humanRealismIntensityPct = v) }
                             updateHudFromAnalysis(lastAnalysis)
-                            restartBotTurnWithCurrentSettings(reanalyze = false)
+                            markLiveAdapted(botUiText("Realism $v%", "রিয়েলিজম $v%"))
+                            scheduleLiveTuningAdaptation(reanalyze = false, persistBot = true, debounceMs = 150L)
                         },
-                        onApplyRealismPreset = { mode -> applyQuickRealismMode(mode) }
+                        onApplyRealismPreset = { mode -> applyQuickRealismMode(mode) },
+                        onSetOpeningBookMode = { mode ->
+                            val clean = mode.uppercase()
+                            val bookEnabled = clean != "OFF"
+                            val scaled = clean == "ELO_SCALED"
+                            updateBotPrefs {
+                                it.copy(
+                                    botOpeningBookEnabled = bookEnabled,
+                                    eloScaledBookDepth = scaled,
+                                    openingBookMode = clean
+                                )
+                            }
+                            updateHudFromAnalysis(lastAnalysis)
+                            val label = when (clean) {
+                                "OFF" -> botUiText("Opening Book OFF", "ওপেনিং বুক বন্ধ")
+                                "SHORT" -> botUiText("Opening Book Short (4p)", "ওপেনিং বুক ছোট (৪p)")
+                                else -> botUiText("Opening Book ELO-Scaled", "ওপেনিং বুক ELO-ভিত্তিক")
+                            }
+                            markLiveAdapted(label)
+                            scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
+                        }
                     )
                 }
             }
@@ -1250,7 +1336,8 @@ class WebChessActivity : ComponentActivity() {
             enabled = currentPrefs.humanAccuracyGovernor,
             eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
             accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+            openingBookMode = currentPrefs.openingBookMode
         )
         val realismSnap = HumanRealismEngine.buildTelemetrySnapshot(
             targetElo = currentPrefs.maiaElo1,
@@ -1739,7 +1826,8 @@ class WebChessActivity : ComponentActivity() {
                 alertIntensity = snapshot.alertIntensity,
                 showLiveSparkline = snapshot.showLiveSparkline,
                 squareHighlightOpacity = snapshot.squareHighlightOpacity,
-                squareGlowStyle = snapshot.squareGlowStyle
+                squareGlowStyle = snapshot.squareGlowStyle,
+                dualEloConsensusEnabled = snapshot.dualEloConsensusEnabled
             )
         }
     }
@@ -1855,42 +1943,62 @@ class WebChessActivity : ComponentActivity() {
         val nextElo = (currentPrefs.maiaElo1 + delta).coerceIn(600, 2600)
         if (nextElo == currentPrefs.maiaElo1) return
         currentPrefs = currentPrefs.copy(maiaElo1 = nextElo)
-        hudState = hudState.copy(prefs = currentPrefs)
+        hudState = hudState.copy(prefs = currentPrefs, activeBotPresetId = "")
         updateHudFromAnalysis(lastAnalysis)
-        saveElosAndReanalyze()
-        restartBotTurnWithCurrentSettings(reanalyze = false)
+        markLiveAdapted(botUiText("Master ELO $nextElo", "মাস্টার ELO $nextElo"))
+        scheduleLiveTuningAdaptation(
+            reanalyze = true,
+            forceRefreshEngine = false,
+            persistElos = true,
+            debounceMs = 0L
+        )
     }
 
     private fun applyQuickRealismMode(mode: String) {
         val updated = when (mode) {
             "ultra_human" -> currentPrefs.copy(
                 botEngineStyle = BotEngineStyle.MAIA_HUMAN,
+                maiaHumanLookahead = true,
+                maiaLookaheadCandidates = 5,
+                maiaLookaheadPolicyPct = 80,
                 humanAccuracyGovernor = true,
                 botHumanTimeManagement = true,
                 botHumanVariation = true,
                 humanTouchPhysics = true,
                 eloScaledBookDepth = true,
+                botOpeningBookEnabled = true,
+                openingBookMode = "ELO_SCALED",
                 botOpeningVariety = true,
                 humanRealismIntensityPct = 135,
                 humanAccuracyBiasPct = -4
             )
             "sharp" -> currentPrefs.copy(
                 botEngineStyle = BotEngineStyle.MAIA_VALUE,
+                maiaHumanLookahead = true,
+                maiaLookaheadCandidates = 4,
+                maiaLookaheadPolicyPct = 55,
                 humanAccuracyGovernor = true,
                 botHumanTimeManagement = true,
                 botHumanVariation = true,
                 humanTouchPhysics = true,
                 eloScaledBookDepth = true,
+                botOpeningBookEnabled = true,
+                openingBookMode = "ELO_SCALED",
                 humanRealismIntensityPct = 70,
                 humanAccuracyBiasPct = 6
             )
             else -> currentPrefs.copy(
                 botEngineStyle = BotEngineStyle.MAIA_BALANCED,
+                maiaHumanLookahead = true,
+                maiaLookaheadCandidates = 4,
+                maiaLookaheadPolicyPct = 70,
                 humanAccuracyGovernor = true,
                 botHumanTimeManagement = true,
                 botHumanVariation = true,
                 humanTouchPhysics = true,
                 eloScaledBookDepth = true,
+                botOpeningBookEnabled = true,
+                openingBookMode = "ELO_SCALED",
                 botOpeningVariety = true,
                 humanRealismIntensityPct = 100,
                 humanAccuracyBiasPct = 0
@@ -1899,13 +2007,15 @@ class WebChessActivity : ComponentActivity() {
         currentPrefs = updated
         hudState = hudState.copy(prefs = updated, activeBotPresetId = "")
         persistBotPrefs()
+        persistVisibilityAndRedraw()
         updateHudFromAnalysis(lastAnalysis)
-        restartBotTurnWithCurrentSettings(reanalyze = true)
         val label = when (mode) {
-            "ultra_human" -> botUiText("Ultra Human mode active", "আল্ট্রা হিউম্যান মোড চালু")
-            "sharp" -> botUiText("Sharp Precision mode active", "শার্প প্রিসিশন মোড চালু")
-            else -> botUiText("Balanced Human mode active", "ব্যালেন্সড হিউম্যান মোড চালু")
+            "ultra_human" -> botUiText("Ultra Human Persona", "আল্ট্রা হিউম্যান পারসোনা")
+            "sharp" -> botUiText("Sharp Precision Persona", "শার্প প্রিসিশন পারসোনা")
+            else -> botUiText("Balanced Human Persona", "ব্যালেন্সড হিউম্যান পারসোনা")
         }
+        markLiveAdapted(label)
+        scheduleLiveTuningAdaptation(reanalyze = true, forceRefreshEngine = true, debounceMs = 0L)
         Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
     }
 
@@ -2218,33 +2328,95 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
+    private fun markLiveAdapted(note: String) {
+        liveConfigEpoch++
+        hudState = hudState.copy(
+            liveConfigEpoch = liveConfigEpoch,
+            liveAdaptedNote = note
+        )
+    }
+
+    private fun scheduleLiveTuningAdaptation(
+        reanalyze: Boolean,
+        forceRefreshEngine: Boolean = false,
+        persistBot: Boolean = false,
+        persistElos: Boolean = false,
+        debounceMs: Long = 150L
+    ) {
+        liveTuningDebounceJob?.cancel()
+        val applyNow: () -> Unit = {
+            if (!isDestroyed) {
+                if (persistBot) persistBotPrefs()
+                if (persistElos) {
+                    val e1 = currentPrefs.maiaElo1
+                    val e2 = currentPrefs.maiaElo2
+                    lifecycleScope.launch { prefsRepo.setMaiaElos(e1, e2) }
+                }
+                restartBotTurnWithCurrentSettings(
+                    reanalyze = reanalyze,
+                    forceRefreshEngine = forceRefreshEngine
+                )
+            }
+        }
+        if (debounceMs <= 0L) {
+            applyNow()
+        } else {
+            liveTuningDebounceJob = lifecycleScope.launch {
+                delay(debounceMs)
+                applyNow()
+            }
+        }
+    }
+
     /**
-     * Applies Human/Bot setting changes to the live turn immediately instead of leaving an already
-     * running delay coroutine or stale cached analysis in control.
+     * Applies Human/Bot setting changes to the live turn immediately:
+     * invalidates/re-prepares any armed Smart Premove on the opponent's turn and
+     * hot-reselects our bot move mid-turn while preserving elapsed wait time on the same FEN.
      */
-    private fun restartBotTurnWithCurrentSettings(reanalyze: Boolean) {
-        if (reanalyze && (premoveSession.currentPhase() == PremovePhase.PREPARING || premoveSession.currentPhase() == PremovePhase.ARMED_SMART)) {
+    private fun restartBotTurnWithCurrentSettings(
+        reanalyze: Boolean,
+        forceRefreshEngine: Boolean = false
+    ) {
+        val hadActiveSmartPremove = premoveSession.currentPhase() == PremovePhase.PREPARING ||
+            premoveSession.currentPhase() == PremovePhase.ARMED_SMART
+        if (hadActiveSmartPremove || currentPrefs.premoveMode == PremoveMode.SMART) {
             smartPremoveJob?.cancel()
             premoveSession.forceReset()
             lastSmartPreparedPositionKey = null
             lastPremovePlanSummary = ""
             syncPremoveUi(force = true)
         }
+
+        val currentPhase = botSession.snapshot().phase
+        if (currentPhase == BotPhase.DISPATCHING || currentPhase == BotPhase.CONFIRMING) {
+            // Let the in-flight touch gesture complete cleanly; next move uses the new settings.
+            if (reanalyze) reanalyzeCurrentPosition(forceRefresh = forceRefreshEngine)
+            return
+        }
+
         val shouldContinue = hudState.botEnabled && !hudState.botPaused
         playNowJob?.cancel()
         playNowJob = null
         cancelBotTimerOnly()
+
         if (reanalyze) {
             lastAnalysis = lastAnalysis.copy(isAnalyzing = true)
-            reanalyzeCurrentPosition()
+            reanalyzeCurrentPosition(forceRefresh = forceRefreshEngine)
         }
+
         if (shouldContinue) {
             botSession.startTurn(SystemClock.uptimeMillis(), analyzing = true)
             hudState = hudState.copy(
                 botStatus = "ANALYZING",
-                botStatusDetail = botUiText("Settings applied — updating turn...", "সেটিংস প্রয়োগ হয়েছে — চাল হালনাগাদ হচ্ছে...")
+                botStatusDetail = botUiText("Settings adapted — updating turn...", "সেটিংস সাথে সাথে প্রয়োগ হয়েছে...")
             )
-            if (!reanalyze) maybeAutoPlay(lastAnalysis)
+            if (!reanalyze) {
+                maybeAutoPlay(lastAnalysis)
+            }
+            val board = lastBoard
+            if (currentPrefs.premoveMode == PremoveMode.SMART && board != null && canArmPremoveNow(board)) {
+                startSmartPremoveInternal(userInitiated = false)
+            }
         }
     }
 
@@ -2407,7 +2579,8 @@ class WebChessActivity : ComponentActivity() {
                 enabled = currentPrefs.humanAccuracyGovernor,
                 eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
                 accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-                realismIntensityPct = currentPrefs.humanRealismIntensityPct
+                realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+                openingBookMode = currentPrefs.openingBookMode
             )
             val decision = BotMoveSelector.selectMoveDetailed(
                 board = current,
@@ -2517,6 +2690,15 @@ class WebChessActivity : ComponentActivity() {
         val sessionUcis = gameReview.getUciMoves()
         if (currentPrefs.botOpeningVariety) openingVarietyMemory.onPosition(sessionUcis)
 
+        val nowUptime = SystemClock.uptimeMillis()
+        val elapsedOnTurnMs = if (botActiveTurnFenKey == positionKey && botActiveTurnStartedAtMs > 0L) {
+            (nowUptime - botActiveTurnStartedAtMs).coerceIn(0L, 60_000L)
+        } else {
+            botActiveTurnFenKey = positionKey
+            botActiveTurnStartedAtMs = nowUptime
+            0L
+        }
+
         val compScore = HumanRealismEngine.computeComplexityScore(board)
         lastSelectedComplexityScore = compScore
         val isOurWhite = board.sideToMove == com.maiavision.chess.Color.WHITE
@@ -2532,11 +2714,12 @@ class WebChessActivity : ComponentActivity() {
             enabled = currentPrefs.humanAccuracyGovernor,
             eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
             accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+            openingBookMode = currentPrefs.openingBookMode
         )
 
-        // Preloaded ECO Opening Book fast path with ELO-scaled depth.
-        val bookChoice = if (currentPrefs.botOpeningBookEnabled) {
+        // Preloaded ECO Opening Book fast path with ELO-scaled / Short / Off mode.
+        val bookChoice = if (currentPrefs.botOpeningBookEnabled && gov.openingBookMaxPlies > 0) {
             OpeningBook.selectBookMove(
                 uciMoves = sessionUcis,
                 board = board,
@@ -2569,12 +2752,15 @@ class WebChessActivity : ComponentActivity() {
                 complexityScore = compScore,
                 realismIntensityPct = currentPrefs.humanRealismIntensityPct
             )
+            val remainingDelayMs = if (elapsedOnTurnMs > 0L) {
+                (timing.delayMs - elapsedOnTurnMs).coerceIn(75L, timing.delayMs)
+            } else timing.delayMs
             val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
             startBotMoveJob(
                 board = board,
                 positionKey = positionKey,
                 move = bookChoice.move,
-                delayMs = timing.delayMs,
+                delayMs = remainingDelayMs,
                 sourceLabel = botUiText("Book", "ওপেনিং বুক"),
                 extraDetail = bookChoice.displayName,
                 analysisForLabel = res,
@@ -2654,12 +2840,15 @@ class WebChessActivity : ComponentActivity() {
             complexityScore = compScore,
             realismIntensityPct = currentPrefs.humanRealismIntensityPct
         )
+        val remainingDelayMs = if (elapsedOnTurnMs > 0L) {
+            (timing.delayMs - elapsedOnTurnMs).coerceIn(75L, timing.delayMs)
+        } else timing.delayMs
         val formulaNote = "${timing.delayMs}ms · ${timing.label} (${timing.breakdown})"
         startBotMoveJob(
             board = board,
             positionKey = positionKey,
             move = move,
-            delayMs = timing.delayMs,
+            delayMs = remainingDelayMs,
             sourceLabel = styleName,
             extraDetail = timing.label,
             analysisForLabel = res,
@@ -3082,7 +3271,8 @@ class WebChessActivity : ComponentActivity() {
                     minConfidencePct = currentPrefs.premoveMinConfidencePct,
                     liveAccuracyPct = liveAcc,
                     ownReviewedMoves = ownRev,
-                    ownClockMs = myClockMs
+                    ownClockMs = myClockMs,
+                    trapTendency = trapTendency
                 )
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
@@ -3306,9 +3496,16 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
-    private fun reanalyzeCurrentPosition() {
+    private fun reanalyzeCurrentPosition(forceRefresh: Boolean = false) {
         val board = lastBoard ?: return
-        engineCoordinator.analyzePosition(board, historyBuffer.toList(), analysisPrefsForCurrentMode(), opponentRating = hudState.opponentRating, isTimeScramble = isTimeScrambleMode)
+        engineCoordinator.analyzePosition(
+            board,
+            historyBuffer.toList(),
+            analysisPrefsForCurrentMode(),
+            opponentRating = hudState.opponentRating,
+            isTimeScramble = isTimeScrambleMode,
+            forceRefresh = forceRefresh
+        )
     }
 
     private fun injectDomObserverJs() {
@@ -3556,6 +3753,8 @@ class WebChessActivity : ComponentActivity() {
             eloScaledBookDepth = d.eloScaledBookDepth,
             humanAccuracyBiasPct = d.humanAccuracyBiasPct,
             humanRealismIntensityPct = d.humanRealismIntensityPct,
+            dualEloConsensusEnabled = d.dualEloConsensusEnabled,
+            openingBookMode = d.openingBookMode,
             speedPreset = SpeedPreset.AUTO
         )
         currentPrefs = reset
@@ -3581,11 +3780,13 @@ class WebChessActivity : ComponentActivity() {
                 maiaHumanLookahead = reset.maiaHumanLookahead,
                 maiaLookaheadCandidates = reset.maiaLookaheadCandidates,
                 maiaLookaheadPolicyPct = reset.maiaLookaheadPolicyPct,
-                maiaValueScoring = reset.maiaValueScoring
+                maiaValueScoring = reset.maiaValueScoring,
+                dualEloConsensusEnabled = reset.dualEloConsensusEnabled
             )
             prefsRepo.setSpeedPreset(SpeedPreset.AUTO)
         }
-        restartBotTurnWithCurrentSettings(reanalyze = true)
+        markLiveAdapted(botUiText("Bot defaults restored", "বট ডিফল্ট ফিরেছে"))
+        restartBotTurnWithCurrentSettings(reanalyze = true, forceRefreshEngine = true)
         Toast.makeText(this, botUiText("Bot defaults restored", "বট সেটিংস ডিফল্টে ফিরেছে"), Toast.LENGTH_SHORT).show()
     }
 

@@ -2,9 +2,15 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered exclusively by **Maia-3 ONNX** inside a Liquid Glass interface.
 
-> **Latest Release:** `v23.9.0` • **Author:** `@Dormammuh`
+> **Latest Release:** `v24.5` • **Author:** `@Dormammuh`
 
 ## Key Features
+
+- **v24.5 Unified Human & Bot Studio, Instant Live Adaptation & IBM Plex Sans**
+  - **One Unified Home for Human Play:** Consolidated all human accuracy, realism, lookahead, policy intuition, traps, opening book mode, and timing controls into the Bot (`Human & Bot`) tab with a single unified Persona (`Ultra Human` / `Balanced` / `Sharp` / `Custom`) and single Master Target ELO.
+  - **Clean Play Cockpit & Streamlined Engine Tab:** `Play` now focuses purely on `Live Match` (Hero scoreboard, Live Calibration telemetry, Quick Persona + ELO bar, Quick Tools) and `Setup`; `Engine` focuses on Maia ONNX slots (`5M`/`23M`/`79M`), Root Turbo, Board Blunder Shield, and optional Dual-ELO Consensus.
+  - **Instant Mid-Game Adaptation:** Slider and toggle changes adapt live via a 160ms atomic debounce, invalidate/re-prepare armed Smart Premoves, invalidate stale Engine/Ponder cache keys, and hot-reselect bot moves mid-turn without waiting on old state.
+  - **Compact Typography:** Switched English UI font to bundled `IBM Plex Sans` paired with `Manrope` headings and `Hind Siliguri` Bengali support with compact card spacing.
 
 - **v23.9.0 Polish, Collapsible Candidates Pill & Human Rhythm**
   - **Collapsible Candidates Pill:** Defaults to the expanded 3-row card and collapses into a 1-line `CircleShape` compact pill matching the Command Pill via Hide (or Low-Clock Auto-Compact `<15s`), with single-tap board preview and double-tap move play.

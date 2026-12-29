@@ -167,9 +167,11 @@ internal data class HumanRealismSnapshot(
     val complexAccuracyPct: Int? = null,
     val lastTimingFormula: String = "Waiting for next bot move",
     val lastTouchTransport: String = "Human Touch",
-    val accuracyStatus: String = "Calibrating",
+    val accuracyStatus: String = "Early Active",
     val cadenceStatus: String = "Collecting",
-    val bookMaxPlies: Int = 9
+    val bookMaxPlies: Int = 9,
+    val temperatureScale: Float = 1.0f,
+    val softInaccuracyDropAllowance: Float = 0.0f
 )
 
 internal data class WebHudUiState(
@@ -182,6 +184,8 @@ internal data class WebHudUiState(
     val botLastResponseMs: Long = -1L,
     val botRecentMoves: List<String> = emptyList(),
     val botSettingsRequestTick: Int = 0,
+    val liveConfigEpoch: Long = 0L,
+    val liveAdaptedNote: String = "",
     val premoveStatus: String = "Premove idle",
     val premovePlanSummary: String = "",
     val premoveArmed: Boolean = false,

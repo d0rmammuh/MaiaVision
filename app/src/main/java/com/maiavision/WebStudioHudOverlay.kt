@@ -183,7 +183,8 @@ internal fun WebStudioHudOverlay(
     onAdjustMaiaElo1: (Int) -> Unit = {},
     onSetHumanAccuracyBias: (Int) -> Unit = {},
     onSetHumanRealismIntensity: (Int) -> Unit = {},
-    onApplyRealismPreset: (String) -> Unit = {}
+    onApplyRealismPreset: (String) -> Unit = {},
+    onSetOpeningBookMode: (String) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -631,7 +632,8 @@ internal fun WebStudioHudOverlay(
                         onAdjustMaiaElo1 = onAdjustMaiaElo1,
                         onSetHumanAccuracyBias = onSetHumanAccuracyBias,
                         onSetHumanRealismIntensity = onSetHumanRealismIntensity,
-                        onApplyRealismPreset = onApplyRealismPreset
+                        onApplyRealismPreset = onApplyRealismPreset,
+                        onSetOpeningBookMode = onSetOpeningBookMode
                     )
                 }
 

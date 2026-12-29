@@ -159,13 +159,16 @@ class EngineCoordinator(
             val historyKey = if (isProSlot) {
                 history.takeLast(8).joinToString(",") { it.toFen().substringBefore(' ') }.hashCode()
             } else 0
-            return "$boardPart|$slotKey|${prefs.maiaElo1}|${prefs.maiaElo2}|" +
+            val effectiveElo2 = if (prefs.dualEloConsensusEnabled) prefs.maiaElo2 else prefs.maiaElo1
+            return "$boardPart|$slotKey|${prefs.maiaElo1}|$effectiveElo2|" +
                 "$oppBucket|$isTimeScramble|$historyKey|" +
                 "${prefs.bulletBotFastPath}|${prefs.bulletTurboMode}|${prefs.speedPreset.name}|" +
                 "${prefs.blunderShieldEnabled}|${prefs.botBlunderGuard}|${prefs.botActiveForEngine}|" +
                 "${prefs.maiaHumanLookahead}|${prefs.maiaLookaheadCandidates}|" +
                 "${prefs.maiaLookaheadPolicyPct}|${prefs.maiaValueScoring}|${prefs.botHumanEnhance}|" +
-                "${prefs.humanAccuracyGovernor}|${prefs.botEngineStyle.name}"
+                "${prefs.humanAccuracyGovernor}|${prefs.botEngineStyle.name}|" +
+                "${prefs.humanAccuracyBiasPct}|${prefs.humanRealismIntensityPct}|" +
+                "${prefs.dualEloConsensusEnabled}|${prefs.openingBookMode}|${prefs.eloScaledBookDepth}"
         }
     }
 
@@ -174,14 +177,15 @@ class EngineCoordinator(
         history: List<ChessBoard>,
         prefs: OverlayPreferences,
         opponentRating: Int? = null,
-        isTimeScramble: Boolean = false
+        isTimeScramble: Boolean = false,
+        forceRefresh: Boolean = false
     ) {
         val fen = board.toFen()
         val key = buildCacheKey(fen, prefs, opponentRating, isTimeScramble, history)
         activeJob?.cancel()
         ponderJob?.cancel()
 
-        val cached = ponderCache.get(key)
+        val cached = if (!forceRefresh) ponderCache.get(key) else null
         if (cached != null) {
             _analysisResult.value = cached.copy(
                 fen = fen,
@@ -234,27 +238,32 @@ class EngineCoordinator(
 
         // Opponent Maia conditioning always uses the real opponent rating (fallback 1600 when unknown).
         val effectiveOppoElo = (opponentRating ?: 1600).coerceIn(600, 2600)
+        val effectiveElo2 = if (prefs.dualEloConsensusEnabled) prefs.maiaElo2 else prefs.maiaElo1
 
         // Always run Maia for analysis/bot even when the player hides arrows on the board.
         val maiaRes = maiaEngine.analyzeDualEloWithTopMoves(
             board = board,
             history = history,
             elo1 = prefs.maiaElo1,
-            elo2 = prefs.maiaElo2,
+            elo2 = effectiveElo2,
             oppoElo = effectiveOppoElo
         )
         currentCoroutineContext().ensureActive()
 
-        val (mergedTop, dualAgreed) = mergeDualEloTop3(
+        val (mergedTop, rawDualAgreed) = mergeDualEloTop3(
             elo1Moves = maiaRes.maia1Top3,
             elo2Moves = maiaRes.maia2Top3,
             elo1 = prefs.maiaElo1,
-            elo2 = prefs.maiaElo2,
+            elo2 = effectiveElo2,
             preservePrimaryAccuracy = prefs.humanAccuracyGovernor
         )
+        val dualAgreed = prefs.dualEloConsensusEnabled && rawDualAgreed
 
-        val lookaheadPool = (maiaRes.maia1Top3 + maiaRes.maia2Top3 + mergedTop)
-            .distinctBy { it.move }
+        val lookaheadPool = if (prefs.dualEloConsensusEnabled) {
+            (maiaRes.maia1Top3 + maiaRes.maia2Top3 + mergedTop).distinctBy { it.move }
+        } else {
+            (maiaRes.maia1Top3 + mergedTop).distinctBy { it.move }
+        }
         var refinedTop = mergedTop
         var lookaheadOutcome: MaiaLookaheadOutcome? = null
 
@@ -592,13 +601,14 @@ class EngineCoordinator(
         minConfidencePct: Int,
         liveAccuracyPct: Int = 0,
         ownReviewedMoves: Int = 0,
-        ownClockMs: Long = 60_000L
+        ownClockMs: Long = 60_000L,
+        trapTendency: Int = 50
     ): List<SmartPremoveOption> = withContext(Dispatchers.Default) {
         val ourColor = if (ourSideIsWhite) Color.WHITE else Color.BLACK
         if (!maiaEngine.isLoaded || board.sideToMove == ourColor) return@withContext emptyList()
 
         val ourElo = prefs.maiaElo1.coerceIn(600, 2600)
-        val opponentElo = (opponentRating ?: prefs.maiaElo2).coerceIn(600, 2600)
+        val opponentElo = (opponentRating ?: 1600).coerceIn(600, 2600)
         val bulletLike = prefs.bulletTurboMode || prefs.bulletBotFastPath || prefs.speedPreset.name == "BULLET"
         val limit = (if (bulletLike) minOf(maxPredictions, 2) else maxPredictions).coerceIn(1, 3)
         val predicted = maiaEngine.predictTopMovesForBoard(
@@ -617,8 +627,12 @@ class EngineCoordinator(
         val premovePrefs = prefs.copy(
             botActiveForEngine = true,
             bulletBotFastPath = false,
-            maiaValueScoring = true,
-            maiaLookaheadCandidates = if (bulletLike) 2 else 3
+            maiaValueScoring = prefs.maiaValueScoring,
+            maiaLookaheadCandidates = if (bulletLike) {
+                prefs.maiaLookaheadCandidates.coerceIn(2, 3)
+            } else {
+                prefs.maiaLookaheadCandidates.coerceIn(2, 5)
+            }
         )
         selectedTriggers.mapNotNull { oppRec ->
             val afterOpp = runCatching { board.applyMove(oppRec.move) }.getOrNull() ?: return@mapNotNull null
@@ -643,20 +657,22 @@ class EngineCoordinator(
                 enabled = prefs.humanAccuracyGovernor,
                 eloScaledBookDepth = prefs.eloScaledBookDepth,
                 accuracyBiasPct = prefs.humanAccuracyBiasPct,
-                realismIntensityPct = prefs.humanRealismIntensityPct
+                realismIntensityPct = prefs.humanRealismIntensityPct,
+                openingBookMode = prefs.openingBookMode
             )
-            val response = BotMoveSelector.selectMove(
+            val response = BotMoveSelector.selectMoveDetailed(
                 board = afterOpp,
                 analysis = childAnalysis,
                 style = prefs.botEngineStyle,
                 blunderGuard = prefs.botBlunderGuard,
                 humanVariation = prefs.botHumanVariation,
-                random = Random(oppRec.move.toUci().hashCode() * 31 + prefs.maiaElo1),
+                random = Random(oppRec.move.toUci().hashCode() * 31 + prefs.maiaElo1 + prefs.humanRealismIntensityPct + prefs.humanAccuracyBiasPct),
                 humanEnhance = prefs.botHumanEnhance,
+                trapTendency = trapTendency,
                 moveCountPlies = history.size + 1,
                 temperatureScale = gov.temperatureScale,
                 softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance
-            ) ?: return@mapNotNull null
+            )?.move ?: return@mapNotNull null
             val afterResponse = runCatching { afterOpp.applyMove(response) }.getOrNull() ?: return@mapNotNull null
             SmartPremoveOption(
                 opponentUci = oppRec.move.toUci(),
@@ -680,19 +696,20 @@ class EngineCoordinator(
         if (!maiaEngine.isLoaded) return@withContext emptyList()
         val ourColor = if (ourSideIsWhite) Color.WHITE else Color.BLACK
         val ourTurnBoard = if (board.sideToMove == ourColor) board else board.withSideToMove(ourColor)
-        val opponentElo = (opponentRating ?: prefs.maiaElo2).coerceIn(600, 2600)
+        val opponentElo = (opponentRating ?: 1600).coerceIn(600, 2600)
+        val effectiveElo2 = if (prefs.dualEloConsensusEnabled) prefs.maiaElo2 else prefs.maiaElo1
         val dual = maiaEngine.analyzeDualEloWithTopMoves(
             board = ourTurnBoard,
             history = history,
             elo1 = prefs.maiaElo1,
-            elo2 = prefs.maiaElo2,
+            elo2 = effectiveElo2,
             oppoElo = opponentElo
         )
         val (merged, _) = mergeDualEloTop3(
             elo1Moves = dual.maia1Top3,
             elo2Moves = dual.maia2Top3,
             elo1 = prefs.maiaElo1,
-            elo2 = prefs.maiaElo2
+            elo2 = effectiveElo2
         )
         merged.take(limit.coerceIn(1, 5))
     }

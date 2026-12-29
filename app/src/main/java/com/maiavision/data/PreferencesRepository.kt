@@ -144,6 +144,8 @@ data class OverlayPreferences(
     val eloScaledBookDepth: Boolean = true,
     val humanAccuracyBiasPct: Int = 0,
     val humanRealismIntensityPct: Int = 100,
+    val dualEloConsensusEnabled: Boolean = false,
+    val openingBookMode: String = "ELO_SCALED",
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
@@ -217,6 +219,8 @@ class PreferencesRepository(private val context: Context) {
         val ELO_SCALED_BOOK_DEPTH = booleanPreferencesKey("elo_scaled_book_depth")
         val HUMAN_ACCURACY_BIAS_PCT = intPreferencesKey("human_accuracy_bias_pct")
         val HUMAN_REALISM_INTENSITY_PCT = intPreferencesKey("human_realism_intensity_pct")
+        val DUAL_ELO_CONSENSUS = booleanPreferencesKey("dual_elo_consensus")
+        val OPENING_BOOK_MODE = stringPreferencesKey("opening_book_mode")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data.map { prefs ->
@@ -283,7 +287,13 @@ class PreferencesRepository(private val context: Context) {
             humanAccuracyGovernor = prefs[Keys.HUMAN_ACCURACY_GOVERNOR] ?: true,
             eloScaledBookDepth = prefs[Keys.ELO_SCALED_BOOK_DEPTH] ?: true,
             humanAccuracyBiasPct = (prefs[Keys.HUMAN_ACCURACY_BIAS_PCT] ?: 0).coerceIn(-12, 12),
-            humanRealismIntensityPct = (prefs[Keys.HUMAN_REALISM_INTENSITY_PCT] ?: 100).coerceIn(50, 150)
+            humanRealismIntensityPct = (prefs[Keys.HUMAN_REALISM_INTENSITY_PCT] ?: 100).coerceIn(50, 150),
+            dualEloConsensusEnabled = prefs[Keys.DUAL_ELO_CONSENSUS] ?: false,
+            openingBookMode = prefs[Keys.OPENING_BOOK_MODE] ?: when {
+                prefs[Keys.BOT_OPENING_BOOK] == false -> "OFF"
+                prefs[Keys.ELO_SCALED_BOOK_DEPTH] == false -> "STANDARD"
+                else -> "ELO_SCALED"
+            }
         )
     }
 
@@ -352,7 +362,8 @@ class PreferencesRepository(private val context: Context) {
         alertIntensity: Int? = null,
         showLiveSparkline: Boolean? = null,
         squareHighlightOpacity: Float? = null,
-        squareGlowStyle: String? = null
+        squareGlowStyle: String? = null,
+        dualEloConsensusEnabled: Boolean? = null
     ) {
         context.dataStore.edit { prefs ->
             arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
@@ -381,6 +392,7 @@ class PreferencesRepository(private val context: Context) {
             showLiveSparkline?.let { prefs[Keys.SHOW_LIVE_SPARKLINE] = it }
             squareHighlightOpacity?.let { prefs[Keys.SQUARE_HIGHLIGHT_OPACITY] = it.coerceIn(0.25f, 1.0f) }
             squareGlowStyle?.let { prefs[Keys.SQUARE_GLOW_STYLE] = it }
+            dualEloConsensusEnabled?.let { prefs[Keys.DUAL_ELO_CONSENSUS] = it }
         }
     }
 
@@ -408,7 +420,8 @@ class PreferencesRepository(private val context: Context) {
         humanAccuracyGovernor: Boolean? = null,
         eloScaledBookDepth: Boolean? = null,
         humanAccuracyBiasPct: Int? = null,
-        humanRealismIntensityPct: Int? = null
+        humanRealismIntensityPct: Int? = null,
+        openingBookMode: String? = null
     ) {
         context.dataStore.edit { prefs ->
             botPlayMode?.let { prefs[Keys.BOT_PLAY_MODE] = it.name }
@@ -428,6 +441,7 @@ class PreferencesRepository(private val context: Context) {
             eloScaledBookDepth?.let { prefs[Keys.ELO_SCALED_BOOK_DEPTH] = it }
             humanAccuracyBiasPct?.let { prefs[Keys.HUMAN_ACCURACY_BIAS_PCT] = it.coerceIn(-12, 12) }
             humanRealismIntensityPct?.let { prefs[Keys.HUMAN_REALISM_INTENSITY_PCT] = it.coerceIn(50, 150) }
+            openingBookMode?.let { prefs[Keys.OPENING_BOOK_MODE] = it }
         }
     }
 
@@ -449,7 +463,8 @@ class PreferencesRepository(private val context: Context) {
             humanAccuracyGovernor = config.humanAccuracyGovernor,
             eloScaledBookDepth = config.eloScaledBookDepth,
             humanAccuracyBiasPct = config.humanAccuracyBiasPct,
-            humanRealismIntensityPct = config.humanRealismIntensityPct
+            humanRealismIntensityPct = config.humanRealismIntensityPct,
+            openingBookMode = config.openingBookMode
         )
     }
 

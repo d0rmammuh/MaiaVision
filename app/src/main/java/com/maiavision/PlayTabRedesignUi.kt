@@ -1,13 +1,10 @@
 package com.maiavision
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,11 +31,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GpsFixed
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
@@ -52,8 +45,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,9 +65,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 
 /**
- * Clean, calm, scratch-redesigned Play Tab (MaiaVision v24.1).
- * Organizes match telemetry, human realism tuning, and platform/system controls
- * into 3 focused sub-views (Live Match · Human AI · Setup) with zero visual clutter.
+ * Clean, calm, scratch-redesigned Play Tab (MaiaVision v24.5).
+ * Organizes Live Match telemetry + quick persona/ELO sync and Platform/Systems Setup
+ * into 2 focused sub-views (Live Match · Setup) with zero duplicate tuning sliders.
  */
 @Composable
 internal fun ProPlayTabRedesigned(
@@ -102,32 +93,34 @@ internal fun ProPlayTabRedesigned(
     onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
     onToggleEloScaledBookDepth: () -> Unit = {},
-    onToggleBotOpeningVariety: () -> Unit = {}
+    onToggleBotOpeningVariety: () -> Unit = {},
+    onOpenHumanStudio: () -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     val bn = LocalAppBn.current
     val clockState by clockFlow.collectAsState()
     var subTab by rememberSaveable { mutableIntStateOf(0) }
+    val clampedSubTab = subTab.coerceIn(0, 1)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         PlaySubTabBar(
-            selected = subTab,
+            selected = clampedSubTab,
             hasThreatAlert = !state.activeThreatSummary.isNullOrBlank(),
             bn = bn,
             onSelect = { subTab = it }
         )
 
         AnimatedContent(
-            targetState = subTab,
+            targetState = clampedSubTab,
             transitionSpec = { fadeIn(tween(150)).togetherWith(fadeOut(tween(110))) },
             label = "playSubTabContent"
         ) { currentSubTab ->
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when (currentSubTab) {
                     0 -> PlayLiveMatchSection(
@@ -145,17 +138,10 @@ internal fun ProPlayTabRedesigned(
                         onToggleBookIndicatorBar = onToggleBookIndicatorBar,
                         onToggleMyTurn = onToggleMyTurn,
                         onToggleTurnOverride = onToggleTurnOverride,
-                        onShowBestDefense = onShowBestDefense
-                    )
-
-                    1 -> PlayHumanAiSection(
-                        state = state,
-                        bn = bn,
-                        pal = pal,
+                        onShowBestDefense = onShowBestDefense,
                         onAdjustMaiaElo1 = onAdjustMaiaElo1,
-                        onSetHumanAccuracyBias = onSetHumanAccuracyBias,
-                        onSetHumanRealismIntensity = onSetHumanRealismIntensity,
-                        onApplyRealismPreset = onApplyRealismPreset
+                        onApplyRealismPreset = onApplyRealismPreset,
+                        onOpenHumanStudio = onOpenHumanStudio
                     )
 
                     else -> PlaySetupSection(
@@ -166,8 +152,6 @@ internal fun ProPlayTabRedesigned(
                         onSelectSpeed = onSelectSpeed,
                         onToggleMyTurn = onToggleMyTurn,
                         onToggleTurnOverride = onToggleTurnOverride,
-                        onToggleEloScaledBookDepth = onToggleEloScaledBookDepth,
-                        onToggleBotOpeningVariety = onToggleBotOpeningVariety,
                         onRunSystemSelfCheck = onRunSystemSelfCheck,
                         onToggleSystemHealthModule = onToggleSystemHealthModule
                     )
@@ -188,16 +172,15 @@ private fun PlaySubTabBar(
     val mvType = LocalMvTypography.current
     val items = listOf(
         Triple("Live Match", Icons.Rounded.PlayArrow, 0),
-        Triple("Human AI", Icons.Rounded.Psychology, 1),
-        Triple("Setup", Icons.Rounded.Tune, 2)
+        Triple("Setup", Icons.Rounded.Tune, 1)
     )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
-            .clip(RoundedCornerShape(13.dp))
+            .height(38.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(pal.cardSurfaceBottom)
-            .border(1.dp, pal.subtleBorder.copy(alpha = 0.72f), RoundedCornerShape(13.dp))
+            .border(1.dp, pal.subtleBorder.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -217,7 +200,7 @@ private fun PlaySubTabBar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .background(
                         if (isSelected) {
                             Brush.horizontalGradient(
@@ -227,7 +210,7 @@ private fun PlaySubTabBar(
                             Brush.horizontalGradient(listOf(ComposeColor.Transparent, ComposeColor.Transparent))
                         }
                     )
-                    .border(1.dp, borderCol, RoundedCornerShape(10.dp))
+                    .border(1.dp, borderCol, RoundedCornerShape(9.dp))
                     .clickable { onSelect(idx) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
@@ -270,7 +253,10 @@ private fun PlayLiveMatchSection(
     onToggleBookIndicatorBar: () -> Unit,
     onToggleMyTurn: () -> Unit,
     onToggleTurnOverride: () -> Unit,
-    onShowBestDefense: () -> Unit
+    onShowBestDefense: () -> Unit,
+    onAdjustMaiaElo1: (Int) -> Unit,
+    onApplyRealismPreset: (String) -> Unit,
+    onOpenHumanStudio: () -> Unit
 ) {
     val mvType = LocalMvTypography.current
     val bookHud = state.bookHud
@@ -734,33 +720,25 @@ private fun PlayLiveMatchSection(
             )
         }
     }
-}
 
-@Composable
-private fun PlayHumanAiSection(
-    state: WebHudUiState,
-    bn: Boolean,
-    pal: MvThemePalette,
-    onAdjustMaiaElo1: (Int) -> Unit,
-    onSetHumanAccuracyBias: (Int) -> Unit,
-    onSetHumanRealismIntensity: (Int) -> Unit,
-    onApplyRealismPreset: (String) -> Unit
-) {
-    val mvType = LocalMvTypography.current
+    // 4. Compact Live Human Calibration & Quick Sync (Full tuning lives in Bot Tab)
     val realism = state.realismSnapshot
-    var showGuide by remember { mutableStateOf(false) }
-
-    // 1. Live Human Calibration Overview
-    MvCard(contentPadding = PaddingValues(14.dp)) {
+    val activeMode = when {
+        state.prefs.humanRealismIntensityPct >= 120 && state.prefs.botEngineStyle == com.maiavision.data.BotEngineStyle.MAIA_HUMAN -> "ultra_human"
+        state.prefs.humanRealismIntensityPct <= 80 && state.prefs.botEngineStyle == com.maiavision.data.BotEngineStyle.MAIA_VALUE -> "sharp"
+        state.prefs.humanRealismIntensityPct in 90..115 && state.prefs.humanAccuracyBiasPct == 0 -> "balanced"
+        else -> "custom"
+    }
+    MvCard(contentPadding = PaddingValues(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(width = 3.dp, height = 14.dp)
+                        .size(width = 3.dp, height = 13.dp)
                         .clip(CircleShape)
                         .background(Brush.verticalGradient(listOf(pal.primary, pal.secondary)))
                 )
@@ -771,19 +749,14 @@ private fun PlayHumanAiSection(
                     color = pal.textPrimary
                 )
             }
-            val accBadgeColor = when {
-                realism.accuracyStatus.contains("High", ignoreCase = true) -> pal.warning
-                realism.accuracyStatus.contains("Locked", ignoreCase = true) -> pal.success
-                else -> pal.primary
-            }
-            MvBadge("${if (bn) "টার্গেট" else "Band"} ${realism.targetBandLabel}", accBadgeColor)
+            MvBadge(
+                "${if (bn) "ব্যান্ড" else "Band"} ${realism.targetBandLabel}",
+                if (realism.accuracyStatus.contains("Easing", true)) pal.warning else pal.primary
+            )
         }
 
-        // Pure typographic 3-column stat bar (zero nested boxes)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PlayMinimalStatColumn(
@@ -794,7 +767,7 @@ private fun PlayHumanAiSection(
                 pal = pal,
                 modifier = Modifier.weight(1f)
             )
-            Box(modifier = Modifier.width(1.dp).height(34.dp).background(pal.divider))
+            Box(modifier = Modifier.width(1.dp).height(30.dp).background(pal.divider))
             PlayMinimalStatColumn(
                 label = if (bn) "রিয়েলিজম" else "Realism",
                 value = "${realism.realismScorePct}%",
@@ -803,76 +776,22 @@ private fun PlayHumanAiSection(
                 pal = pal,
                 modifier = Modifier.weight(1f)
             )
-            Box(modifier = Modifier.width(1.dp).height(34.dp).background(pal.divider))
+            Box(modifier = Modifier.width(1.dp).height(30.dp).background(pal.divider))
             PlayMinimalStatColumn(
                 label = if (bn) "টাইম গ্যাপ" else "Pacing SD",
                 value = "±${realism.timeStdDevMs}ms",
-                sub = "Cmp ${realism.complexityScore}",
+                sub = "T ${String.format("%.2fx", realism.temperatureScale)}",
                 valueColor = pal.secondary,
                 pal = pal,
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // Compact Easy / Complex / Formula summary pill
-        val easyText = realism.easyAccuracyPct?.let { "$it%" } ?: "—"
-        val complexText = realism.complexAccuracyPct?.let { "$it%" } ?: "—"
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(pal.elevatedSurface.copy(alpha = 0.55f))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val splitTxt = if (bn) "সহজ পজিশন: $easyText · জটিল: $complexText" else "Easy: $easyText · Complex: $complexText"
-                Text(
-                    text = splitTxt,
-                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), splitTxt),
-                    color = pal.textPrimary
-                )
-                Text(
-                    text = realism.accuracyStatus,
-                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), realism.accuracyStatus),
-                    color = pal.primary
-                )
-            }
-            val metaTxt = "${realism.lastTimingFormula} · ${realism.lastTouchTransport}"
-            Text(
-                text = metaTxt,
-                style = mvType.forText(mvType.captionRegular, metaTxt),
-                color = pal.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-
-    // 2. Playing Persona & Target ELO Card
-    MvCard(contentPadding = PaddingValues(14.dp)) {
-        val personaHeading = if (bn) "প্লেয়িং স্টাইল ও ELO" else "Playing Persona & ELO"
-        Text(
-            text = personaHeading,
-            style = mvType.forText(mvType.sectionHeading, personaHeading),
-            color = pal.textPrimary
-        )
-
-        val currentIntensity = state.prefs.humanRealismIntensityPct
-        val activeMode = when {
-            currentIntensity >= 120 -> "ultra_human"
-            currentIntensity < 85 -> "sharp"
-            else -> "balanced"
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        // Quick 1-tap synced Persona + Master ELO bar
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PlayPersonaTile(
-                title = if (bn) "আল্ট্রা" else "Ultra Human",
-                meta = "135% · -4%",
+                title = if (bn) "আল্ট্রা" else "Ultra",
+                meta = "135%·-4%",
                 accent = pal.success,
                 selected = activeMode == "ultra_human",
                 onClick = { onApplyRealismPreset("ultra_human") },
@@ -880,7 +799,7 @@ private fun PlayHumanAiSection(
             )
             PlayPersonaTile(
                 title = if (bn) "ব্যালেন্সড" else "Balanced",
-                meta = "100% · 0%",
+                meta = "100%·0%",
                 accent = pal.primary,
                 selected = activeMode == "balanced",
                 onClick = { onApplyRealismPreset("balanced") },
@@ -888,7 +807,7 @@ private fun PlayHumanAiSection(
             )
             PlayPersonaTile(
                 title = if (bn) "শার্প" else "Sharp",
-                meta = "70% · +6%",
+                meta = "70%·+6%",
                 accent = pal.secondary,
                 selected = activeMode == "sharp",
                 onClick = { onApplyRealismPreset("sharp") },
@@ -896,41 +815,22 @@ private fun PlayHumanAiSection(
             )
         }
 
-        HorizontalDivider(color = pal.divider, thickness = 1.dp)
-
-        // Sleek Target ELO Stepper
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                val eloTitle = if (bn) "টার্গেট Maia ELO" else "Target Maia ELO"
-                Text(
-                    text = eloTitle,
-                    style = mvType.forText(mvType.cardTitle, eloTitle),
-                    color = pal.textPrimary
-                )
-                val eloSub = if (bn) "ব্যান্ড ${realism.targetBandLabel} · বুক ${realism.bookMaxPlies}p"
-                else "Target ${realism.targetBandLabel} · Book ${realism.bookMaxPlies}p"
-                Text(
-                    text = eloSub,
-                    style = mvType.forText(mvType.captionRegular, eloSub),
-                    color = pal.textSecondary
-                )
-            }
-
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 PlayStepChip(label = "−100", pal = pal) { onAdjustMaiaElo1(-100) }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .background(pal.primary.copy(alpha = 0.14f))
-                        .border(1.dp, pal.primary.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .border(1.dp, pal.primary.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -941,118 +841,22 @@ private fun PlayHumanAiSection(
                 }
                 PlayStepChip(label = "+100", pal = pal) { onAdjustMaiaElo1(100) }
             }
-        }
-    }
 
-    // 3. Precision Realism & Accuracy Bias Sliders + Collapsible Guide
-    MvCard(contentPadding = PaddingValues(14.dp)) {
-        ProCompactSlider(
-            label = if (bn) "মানুষী রিয়েলিজম মাত্রা" else "Human Realism Intensity",
-            value = state.prefs.humanRealismIntensityPct,
-            minValue = 50,
-            maxValue = 150,
-            step = 5,
-            valueSuffix = "%",
-            accent = pal.secondary,
-            infoNote = if (bn) "৫০% কম ভ্যারিয়েশন (শার্প) · ১০০% স্বাভাবিক · ১৫০% সর্বোচ্চ মানুষী বৈচিত্র্য"
-            else "50% tighter top picks · 100% natural default · 150% richer human variety",
-            onValueChange = onSetHumanRealismIntensity,
-            onFinished = {}
-        )
-
-        HorizontalDivider(color = pal.divider, thickness = 1.dp)
-
-        val bias = state.prefs.humanAccuracyBiasPct
-        val signedBias = if (bias > 0) "+$bias%" else "$bias%"
-        val biasHint = when {
-            bias > 0 -> if (bn) "$signedBias → আরও শক্তিশালী ও নিখুঁত চাল বেছে নেয়"
-            else "$signedBias → Sharper top-choice selection & lower blunder tolerance"
-            bias < 0 -> if (bn) "$signedBias → তুলনামূলক মানুষী বৈচিত্র্য ও নমনীয় চাল রাখে"
-            else "$signedBias → Softer variety around your target ELO accuracy band"
-            else -> if (bn) "0% → নির্বাচিত ELO ব্যান্ডের স্বাভাবিক ব্যালেন্স (${realism.targetBandLabel})"
-            else "0% → Standard calibration for your selected ELO (${realism.targetBandLabel})"
-        }
-
-        ProCompactSlider(
-            label = if (bn) "টার্গেট অ্যাকুরেসি অফসেট ($signedBias)" else "Target Accuracy Offset ($signedBias)",
-            value = bias,
-            minValue = -12,
-            maxValue = 12,
-            step = 1,
-            valueSuffix = "%",
-            accent = if (bias >= 0) pal.primary else pal.warning,
-            infoNote = biasHint,
-            onValueChange = onSetHumanAccuracyBias,
-            onFinished = {}
-        )
-
-        // Collapsible Tuning Guide
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(pal.elevatedSurface.copy(alpha = 0.55f))
-                .clickable { showGuide = !showGuide }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Icon(Icons.Rounded.Info, contentDescription = null, tint = pal.primary, modifier = Modifier.size(15.dp))
-                val guideHeader = if (bn) "স্লাইডার গাইড (কখন কী বাড়াবেন)" else "Quick Tuning Guide"
-                Text(
-                    text = guideHeader,
-                    style = mvType.forText(mvType.secondary, guideHeader),
-                    color = pal.textPrimary
-                )
-            }
-            Icon(
-                imageVector = if (showGuide) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = pal.textSecondary,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showGuide,
-            enter = expandVertically(tween(160)) + fadeIn(tween(140)),
-            exit = shrinkVertically(tween(130)) + fadeOut(tween(100))
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(pal.elevatedSurface)
+                    .border(0.9.dp, pal.primary.copy(alpha = 0.45f), CircleShape)
+                    .clickable { onOpenHumanStudio() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pal.success.copy(alpha = 0.08f))
-                        .border(0.8.dp, pal.success.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
-                        .padding(9.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    val highTitle = if (bn) "বেশি অ্যাকুরেসি" else "Higher Accuracy"
-                    val highBody = if (bn) "• Offset +2% থেকে +6%\n• Realism 65%–90%\n• অথবা 'শার্প' চাপুন"
-                    else "• Offset +2% to +6%\n• Realism 65%–90%\n• Or pick Sharp"
-                    Text(highTitle, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), highTitle), color = pal.success)
-                    Text(highBody, style = mvType.forText(mvType.captionRegular, highBody), color = pal.textSecondary)
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(pal.secondary.copy(alpha = 0.08f))
-                        .border(0.8.dp, pal.secondary.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
-                        .padding(9.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    val humTitle = if (bn) "বেশি মানুষী ধরন" else "More Human Style"
-                    val humBody = if (bn) "• Offset -2% থেকে -6%\n• Realism 110%–140%\n• অথবা 'আল্ট্রা' চাপুন"
-                    else "• Offset -2% to -6%\n• Realism 110%–140%\n• Or pick Ultra"
-                    Text(humTitle, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), humTitle), color = pal.secondary)
-                    Text(humBody, style = mvType.forText(mvType.captionRegular, humBody), color = pal.textSecondary)
-                }
+                val studioTxt = if (bn) "হিউম্যান স্টুডিও →" else "Human Studio →"
+                Text(
+                    text = studioTxt,
+                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), studioTxt),
+                    color = pal.primary,
+                    maxLines = 1
+                )
             }
         }
     }
@@ -1067,14 +871,12 @@ private fun PlaySetupSection(
     onSelectSpeed: (SpeedPreset) -> Unit,
     onToggleMyTurn: () -> Unit,
     onToggleTurnOverride: () -> Unit,
-    onToggleEloScaledBookDepth: () -> Unit,
-    onToggleBotOpeningVariety: () -> Unit,
     onRunSystemSelfCheck: () -> Unit,
     onToggleSystemHealthModule: (String) -> Unit
 ) {
     val mvType = LocalMvTypography.current
     // 1. Platform, Speed & Turn Setup Card
-    MvCard(contentPadding = PaddingValues(14.dp)) {
+    MvCard(contentPadding = PaddingValues(12.dp)) {
         val platLbl = AppStrings.t(bn, "Platform")
         Text(
             text = platLbl,
@@ -1137,45 +939,12 @@ private fun PlaySetupSection(
         }
     }
 
-    // 2. Book Depth & Opening Variety Card
-    MvCard(contentPadding = PaddingValues(14.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            val bookHeading = AppStrings.t(bn, "Book Options")
-            Text(
-                text = bookHeading,
-                style = mvType.forText(mvType.sectionHeading, bookHeading),
-                color = pal.textPrimary
-            )
-            MvBadge("${state.realismSnapshot.bookMaxPlies}p", pal.primary)
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProTogglePill(
-                label = if (bn) "ELO বুক ডেপথ" else "ELO Book Depth",
-                active = state.prefs.eloScaledBookDepth,
-                icon = Icons.Rounded.AutoStories,
-                modifier = Modifier.weight(1f),
-                onClick = onToggleEloScaledBookDepth
-            )
-            ProTogglePill(
-                label = if (bn) "ভ্যারাইটি মেমোরি" else "Opening Variety",
-                active = state.prefs.botOpeningVariety,
-                icon = Icons.Rounded.AutoAwesome,
-                modifier = Modifier.weight(1f),
-                onClick = onToggleBotOpeningVariety
-            )
-        }
-    }
-
-    // 3. Clean Systems Console (vertical interactive list instead of cramped tile matrix)
+    // 2. Clean Systems Console (All Human Tuning moved cleanly into Bot Tab)
     val healthItems = state.systemHealthItems
     val activeCount = healthItems.count { it.isEnabled }
     val totalCount = healthItems.size.coerceAtLeast(1)
 
-    MvCard(contentPadding = PaddingValues(14.dp)) {
+    MvCard(contentPadding = PaddingValues(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

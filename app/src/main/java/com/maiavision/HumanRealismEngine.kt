@@ -27,7 +27,7 @@ internal data class AccuracyGovernorProfile(
 )
 
 /**
- * MaiaVision v24.1 Human Accuracy & System Health Engine.
+ * MaiaVision v24.5 Human Accuracy & System Health Engine.
  * Calibrates target human accuracy by ELO, position complexity, fatigue & clock pressure,
  * prevents robotic perfection at lower/mid ELOs, and verifies all live subsystems.
  */
@@ -44,7 +44,8 @@ internal object HumanRealismEngine {
         else -> 90..96
     }
 
-    fun openingBookMaxPliesForElo(elo: Int, scaled: Boolean): Int {
+    fun openingBookMaxPliesForElo(elo: Int, scaled: Boolean, shortMode: Boolean = false): Int {
+        if (shortMode) return 4
         if (!scaled) return 12
         return when {
             elo <= 1150 -> 5
@@ -115,14 +116,20 @@ internal object HumanRealismEngine {
         enabled: Boolean,
         eloScaledBookDepth: Boolean = true,
         accuracyBiasPct: Int = 0,
-        realismIntensityPct: Int = 100
+        realismIntensityPct: Int = 100,
+        openingBookMode: String = if (eloScaledBookDepth) "ELO_SCALED" else "STANDARD"
     ): AccuracyGovernorProfile {
         val rawBand = targetAccuracyBandForElo(targetElo)
         val clampedBias = accuracyBiasPct.coerceIn(-12, 12)
         val bandMin = (rawBand.first + clampedBias).coerceIn(50, 96)
         val bandMax = (rawBand.last + clampedBias).coerceIn((bandMin + 4).coerceAtMost(99), 99)
         val band = bandMin..bandMax
-        val bookPlies = openingBookMaxPliesForElo(targetElo, eloScaledBookDepth)
+        val bookPlies = when (openingBookMode) {
+            "OFF" -> 0
+            "SHORT" -> 4
+            "STANDARD" -> 12
+            else -> openingBookMaxPliesForElo(targetElo, eloScaledBookDepth)
+        }
         val intensityNorm = (realismIntensityPct.coerceIn(50, 150) / 100f)
         if (!enabled) {
             return AccuracyGovernorProfile(
@@ -174,7 +181,7 @@ internal object HumanRealismEngine {
                 }
             }
         } else {
-            statusLabel = "Calibrating (${band.first}-${band.last}% target)"
+            statusLabel = "Early Active (${band.first}-${band.last}% target)"
         }
 
         return AccuracyGovernorProfile(
@@ -271,7 +278,9 @@ internal object HumanRealismEngine {
             lastTouchTransport = lastTouchTransport.ifBlank { "Auto" },
             accuracyStatus = governorProfile.statusLabel,
             cadenceStatus = cadenceStatus,
-            bookMaxPlies = governorProfile.openingBookMaxPlies
+            bookMaxPlies = governorProfile.openingBookMaxPlies,
+            temperatureScale = governorProfile.temperatureScale,
+            softInaccuracyDropAllowance = governorProfile.softInaccuracyDropAllowance
         )
     }
 
