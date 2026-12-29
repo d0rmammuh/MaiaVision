@@ -5388,10 +5388,6 @@ private class TouchGuardedRootLayout(
         return super.dispatchTouchEvent(ev)
     }
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        return isModalBlockingAll() || gestureLockedToOverlay || super.onInterceptTouchEvent(ev)
-    }
-
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (isModalBlockingAll() || gestureLockedToOverlay || hitOverlayRect(event.x, event.y)) {
             composeTargetProvider().dispatchGenericMotionEvent(event)

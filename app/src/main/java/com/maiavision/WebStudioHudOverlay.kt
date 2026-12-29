@@ -276,6 +276,26 @@ internal fun WebStudioHudOverlay(
         var panelOffsetY by remember(state.savedPanelY) { mutableFloatStateOf(state.savedPanelY) }
         var panelSize by remember { mutableStateOf(IntSize.Zero) }
 
+        LaunchedEffect(overlaySize, panelSize, isPhonePortrait) {
+            if (overlaySize.width > 0 && overlaySize.height > 0 && panelSize.width > 0 && panelSize.height > 0) {
+                val oW = overlaySize.width.toFloat()
+                val oH = overlaySize.height.toFloat()
+                val pW = panelSize.width.toFloat()
+                val pH = panelSize.height.toFloat()
+                if (isPhonePortrait) {
+                    val maxX = ((oW - pW) / 2f).coerceAtLeast(0f)
+                    val maxUp = (oH - pH - 24f).coerceAtLeast(0f)
+                    panelOffsetX = panelOffsetX.coerceIn(-maxX, maxX)
+                    panelOffsetY = panelOffsetY.coerceIn(-maxUp, 0f)
+                } else {
+                    val maxLeft = (oW - pW - 24f).coerceAtLeast(0f)
+                    val maxY = ((oH - pH) / 2f).coerceAtLeast(0f)
+                    panelOffsetX = panelOffsetX.coerceIn(-maxLeft, 0f)
+                    panelOffsetY = panelOffsetY.coerceIn(-maxY, maxY)
+                }
+            }
+        }
+
         LaunchedEffect(Unit) {
             onDockedPanelWidthPxChange(0)
         }

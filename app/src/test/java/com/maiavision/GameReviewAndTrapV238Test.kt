@@ -281,5 +281,21 @@ class GameReviewAndTrapV238Test {
         assertTrue(AppStrings.t(true, "Eye Button Transparency") != "Eye Button Transparency")
         assertTrue(AppStrings.t(true, "Close details") != "Close details")
     }
+
+    @Test
+    fun v267FullHeightPanelClampingKeepsVerticalOffsetBounded() {
+        val clamped = DockGeometry.clampStrictScreenAndClockOffset(
+            dx = -150f,
+            dy = -400f,
+            containerW = 1600,
+            containerH = 1000,
+            dockW = 336,
+            dockH = 980,
+            ownClockRect = UiRectPx(),
+            oppClockRect = UiRectPx()
+        )
+        assertTrue("Horizontal offset should remain valid", clamped.first <= 0f)
+        assertTrue("Vertical offset should remain bounded within container", clamped.second >= -20f && clamped.second <= 0f)
+    }
 }
 

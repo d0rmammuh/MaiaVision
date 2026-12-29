@@ -398,10 +398,6 @@ internal fun ProSettingsDrawer(
                     ),
                     drawerShape
                 )
-                .clickable(
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                    indication = null
-                ) {}
                 .isolateOverlayTouches()
         ) {
             Column(
@@ -593,29 +589,37 @@ internal fun ProSettingsDrawer(
                 HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
 
                 // ── SCROLLABLE BODY ──
-                val scrollState = rememberScrollState()
-                AnimatedContent(
-                    targetState = activeSubScreen,
-                    modifier = if (isCompactSheet) Modifier else Modifier.weight(1f, fill = true),
-                    transitionSpec = {
-                        if (targetState != ProSubScreen.MAIN) {
-                            (slideInHorizontally(tween(180)) { it / 3 } + fadeIn(tween(160)))
-                                .togetherWith(slideOutHorizontally(tween(150)) { -it / 4 } + fadeOut(tween(120)))
-                        } else {
-                            (slideInHorizontally(tween(180)) { -it / 3 } + fadeIn(tween(160)))
-                                .togetherWith(slideOutHorizontally(tween(150)) { it / 4 } + fadeOut(tween(120)))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = !isCompactSheet)
+                ) {
+                    AnimatedContent(
+                        targetState = activeSubScreen,
+                        modifier = if (isCompactSheet) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            if (targetState != ProSubScreen.MAIN) {
+                                (slideInHorizontally(tween(180)) { it / 3 } + fadeIn(tween(160)))
+                                    .togetherWith(slideOutHorizontally(tween(150)) { -it / 4 } + fadeOut(tween(120)))
+                            } else {
+                                (slideInHorizontally(tween(180)) { -it / 3 } + fadeIn(tween(160)))
+                                    .togetherWith(slideOutHorizontally(tween(150)) { it / 4 } + fadeOut(tween(120)))
+                            }
+                        },
+                        label = "proScreenNav"
+                    ) { sub ->
+                        val bodyScrollState = rememberScrollState()
+                        LaunchedEffect(sub, selectedTab) {
+                            bodyScrollState.scrollTo(0)
                         }
-                    },
-                    label = "proScreenNav"
-                ) { sub ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(scrollState)
-                            .padding(horizontal = 12.dp, vertical = 12.dp)
-                            .padding(bottom = if (isCompactSheet) 24.dp else 0.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(bodyScrollState)
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                .padding(bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                         when (sub) {
                             ProSubScreen.MAIN -> {
                                 AnimatedContent(
@@ -783,6 +787,7 @@ internal fun ProSettingsDrawer(
                             )
                         }
                     }
+                }
                 }
             }
         }
@@ -4676,7 +4681,9 @@ internal fun Modifier.isolateOverlayTouches(): Modifier = pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Final)
-            event.changes.forEach { change -> change.consume() }
+            event.changes.forEach { change ->
+                if (!change.isConsumed) change.consume()
+            }
         }
     }
 }

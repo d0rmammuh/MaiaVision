@@ -208,7 +208,7 @@ internal fun GameReviewModal(
                 .widthIn(max = 580.dp)
                 .fillMaxWidth()
                 .fillMaxHeight(if (isTablet) 0.92f else 0.94f)
-                .clickable(enabled = false) {}
+                .isolateOverlayTouches()
                 .border(width = 1.25.dp, brush = outerNeonBorder, shape = modalShape),
             shape = modalShape,
             color = pal.glassBackdropTop,
