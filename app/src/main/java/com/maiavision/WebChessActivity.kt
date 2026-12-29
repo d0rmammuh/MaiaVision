@@ -1510,6 +1510,7 @@ class WebChessActivity : ComponentActivity() {
         gameInitialClockSec = 0
         manualSlotPinnedThisGame = false
         arrowCanvas.resetEvalBar()
+        val resetBand = HumanRealismEngine.targetAccuracyBandForElo(currentPrefs.maiaElo1)
         hudState = hudState.copy(
             manualFlipOverride = null,
             manualTurnOverride = null,
@@ -1527,7 +1528,16 @@ class WebChessActivity : ComponentActivity() {
             evalScore = "0.0",
             whiteWinPct = 50,
             reviewSummary = gameReview.summary(),
-            realismSnapshot = HumanRealismSnapshot()
+            realismSnapshot = HumanRealismSnapshot(
+                targetElo = currentPrefs.maiaElo1,
+                accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
+                realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+                targetBandLabel = "${resetBand.first}-${resetBand.last}%",
+                bookMaxPlies = HumanRealismEngine.openingBookMaxPliesForElo(
+                    currentPrefs.maiaElo1,
+                    currentPrefs.eloScaledBookDepth
+                )
+            )
         )
         syncPremoveUi(force = true)
         pushCanvasState()

@@ -473,7 +473,19 @@ internal object AppStrings {
         "No-Animation Instant Move" to "অ্যানিমেশন ছাড়া তাৎক্ষণিক চাল",
         "Opening Book Fast-Path" to "ওপেনিং বুক ফাস্ট-পাথ",
         "Opening Variety Memory" to "ওপেনিং ভ্যারাইটি মেমোরি",
-        "Bot Blunder Guard" to "বট ব্লান্ডার গার্ড"
+        "Bot Blunder Guard" to "বট ব্লান্ডার গার্ড",
+        "Live Match" to "লাইভ ম্যাচ",
+        "Human AI" to "হিউম্যান AI",
+        "Setup" to "সেটআপ",
+        "Your Clock" to "আপনার ঘড়ি",
+        "Opp Clock" to "প্রতিপক্ষ ঘড়ি",
+        "Scoreboard" to "স্কোরবোর্ড",
+        "Win" to "জয়",
+        "Draw" to "ড্র",
+        "Loss" to "হার",
+        "Systems" to "সিস্টেমস",
+        "Verify" to "যাচাই",
+        "Book Options" to "বুক অপশন"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */
