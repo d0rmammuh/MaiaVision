@@ -203,7 +203,9 @@ internal fun WebStudioHudOverlay(
     onSaveMasterFabOffset: (Float, Float) -> Unit = { _, _ -> },
     onSelectReviewDepth: (Int) -> Unit = {},
     onShowReviewArrows: (String?, String?) -> Unit = { _, _ -> },
-    onCopyExplainPrompt: (String) -> Unit = {}
+    onCopyExplainPrompt: (String) -> Unit = {},
+    onImportPgnOrFen: (String) -> Unit = {},
+    onClearFenOrResetLive: () -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -832,7 +834,12 @@ internal fun WebStudioHudOverlay(
                         selectedDepth = state.reviewDepth,
                         onSelectDepth = onSelectReviewDepth,
                         onShowBoardArrows = onShowReviewArrows,
-                        onCopyExplainPrompt = onCopyExplainPrompt
+                        onCopyExplainPrompt = onCopyExplainPrompt,
+                        fenSnapshot = state.fenReviewSnapshot,
+                        customImportActive = state.customReviewImportActive,
+                        importError = state.reviewImportError,
+                        onImportPgnOrFen = onImportPgnOrFen,
+                        onClearFenOrResetLive = onClearFenOrResetLive
                     )
                 }
 

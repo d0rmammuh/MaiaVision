@@ -114,12 +114,90 @@ data class GameReviewSummary(
     val whiteAcpl: Int = 0,
     val blackAcpl: Int = 0,
     val coachSummary: String = "",
-    val analysisDepth: Int = 3
+    val analysisDepth: Int = 3,
+    val startFen: String = ChessBoard.startingPosition().toFen(),
+    val reviewEngineLabel: String = "Tactical",
+    val sourceTitle: String? = null
+)
+
+data class MaiaReviewBoardEval(
+    val whiteCp: Int,
+    val stmWinProb: Float,
+    val topMoveUci: String? = null,
+    val topMoveProb: Float = 0f,
+    val secondMoveUci: String? = null,
+    val secondMoveProb: Float = 0f
+)
+
+data class FenReviewCandidate(
+    val uci: String,
+    val san: String,
+    val maiaProbPct: Int?,
+    val evalWhiteCp: Int,
+    val evalWhiteMate: Int?,
+    val pvSan: String
+)
+
+data class FenReviewSnapshot(
+    val fen: String,
+    val sideToMoveWhite: Boolean,
+    val evalWhiteCp: Int,
+    val evalWhiteMate: Int?,
+    val wdl: WdlProbs,
+    val candidates: List<FenReviewCandidate>,
+    val engineLabel: String,
+    val coachNote: String
 )
 
 /**
- * Lumichess-architecture N+1 MultiPV Game Review engine:
- *  - Evaluates N+1 positions once each using Top-3 MultiPV search
+ * Fuses Maia-3 Master-level ("Torch Human"-style) neural policy/value evaluation
+ * with LocalTacticalEvaluator MultiPV/Mate verification for Chess.com-grade Game Review.
+ */
+internal object MaiaReviewFusion {
+    fun blendEvalForPosition(
+        tacticalWhiteCp: Int,
+        tacticalWhiteMate: Int?,
+        maiaEval: MaiaReviewBoardEval?
+    ): Pair<Int, Int?> {
+        if (tacticalWhiteMate != null) {
+            val mateCp = if (tacticalWhiteMate > 0) 19000 else -19000
+            return mateCp to tacticalWhiteMate
+        }
+        if (maiaEval == null) return tacticalWhiteCp to null
+        val diff = abs(tacticalWhiteCp - maiaEval.whiteCp)
+        val blended = if (diff >= 280) {
+            // Sharp tactical swing: give tactical refutation higher weight while respecting Maia positional context.
+            (maiaEval.whiteCp * 0.45f + tacticalWhiteCp * 0.55f).roundToInt()
+        } else {
+            // Positional/human evaluation led by Maia-3 Master head ("Torch Human"-style).
+            (maiaEval.whiteCp * 0.72f + tacticalWhiteCp * 0.28f).roundToInt()
+        }
+        return blended.coerceIn(-1800, 1800) to null
+    }
+
+    fun selectReviewBestMove(
+        tacticalBestUci: String?,
+        tacticalWhiteCp: Int,
+        tacticalWhiteMate: Int?,
+        secondLineWhiteCp: Int?,
+        maiaEval: MaiaReviewBoardEval?,
+        legalMoves: List<Move>
+    ): String? {
+        if (tacticalWhiteMate != null) return tacticalBestUci
+        val maiaTop = maiaEval?.topMoveUci
+        if (maiaTop != null && legalMoves.any { it.toUci() == maiaTop }) {
+            val tacticalGap = abs(tacticalWhiteCp - (secondLineWhiteCp ?: tacticalWhiteCp))
+            if (tacticalBestUci == null || tacticalGap < 65) {
+                return maiaTop
+            }
+        }
+        return tacticalBestUci ?: maiaTop
+    }
+}
+
+/**
+ * Lumichess / Chess.com-style N+1 MultiPV Game Review engine:
+ *  - Evaluates N+1 positions once each using Maia-3 Master ("Torch Human"-style) + Top-3 MultiPV tactical search
  *  - Converts centipawns to Lichess/Chess.com Win Probability (0..100%)
  *  - Classifies 11 tiers (Book, Forced, Brilliancy, Great, Best, Excellent, Good,
  *    Inaccuracy, Mistake, Missed, Blunder)
@@ -127,7 +205,11 @@ data class GameReviewSummary(
  *  - Computes true material-based Opening / Middlegame / Endgame accuracy per side
  */
 class GameReviewTracker {
+
     private val uciMoves = ArrayList<String>()
+    private var startFenString: String = ChessBoard.startingPosition().toFen()
+    private var sourceTitleLabel: String? = null
+    private var engineUsedLabel: String = "Tactical"
     private var lastEvalWhiteCp: Int? = null
     private var lastEvalWhiteMate: Int? = null
     private val whiteMoveAccuracies = ArrayList<Float>()
@@ -151,6 +233,9 @@ class GameReviewTracker {
     @Synchronized
     fun reset() {
         uciMoves.clear()
+        startFenString = ChessBoard.startingPosition().toFen()
+        sourceTitleLabel = null
+        engineUsedLabel = "Tactical"
         whiteMoveAccuracies.clear()
         blackMoveAccuracies.clear()
         whiteWinProbsBefore.clear()
@@ -167,6 +252,33 @@ class GameReviewTracker {
         fullGameAnalyzedFlag = false
         analyzedDepth = 3
     }
+
+    @Synchronized
+    fun loadMovesSnapshot(
+        moves: List<String>,
+        startBoard: ChessBoard = ChessBoard.startingPosition(),
+        sourceTitle: String? = null
+    ) {
+        reset()
+        startFenString = startBoard.toFen()
+        sourceTitleLabel = sourceTitle
+        var cursor = startBoard
+        for (uci in moves) {
+            val mv = Move.fromUci(uci) ?: break
+            val legal = MoveGenerator.generateLegalMoves(cursor)
+            if (mv !in legal) break
+            uciMoves.add(uci)
+            cursor = cursor.applyMove(mv)
+        }
+    }
+
+    @Synchronized
+    fun getStartBoard(): ChessBoard =
+        try {
+            ChessBoard.fromFen(startFenString) ?: ChessBoard.startingPosition()
+        } catch (_: Exception) {
+            ChessBoard.startingPosition()
+        }
 
     @Synchronized
     fun setOpponentReferenceElo(elo: Int?) {
@@ -402,26 +514,34 @@ class GameReviewTracker {
     }
 
     /**
-     * Lumichess N+1 Single-Pass Full-Game MultiPV Analysis:
-     * Evaluates position[0..N] exactly ONCE per position (N + 1 calls total) with Top-3 MultiPV
-     * lines at [searchDepth] (Fast=2, Standard=3, Deep=4), producing accurate win-prob swings,
-     * 11 move classifications, Best & Refutation lines, material game phases, ACPL, and
-     * grounded commentary for every ply.
+     * Chess.com / Lumichess-style N+1 Single-Pass Full-Game MultiPV Analysis:
+     * Combines Maia-3 Master ("Torch Human"-style) policy/value inference with
+     * LocalTacticalEvaluator MultiPV/Mate verification at [searchDepth] (Fast=2, Balanced=3, Deep=4).
      */
     fun computeFullGameAnalysis(
         movesSnapshot: List<String>,
         searchDepth: Int = 3,
         oppElo: Int? = null,
+        startBoard: ChessBoard = ChessBoard.startingPosition(),
+        sourceTitle: String? = null,
+        maiaEvals: List<MaiaReviewBoardEval?>? = null,
+        reviewEngineLabel: String = if (maiaEvals != null) "Maia Torch" else "Tactical",
         onProgress: ((Int, Int) -> Unit)? = null
     ): GameReviewSummary {
         val total = movesSnapshot.size
         val tempTracker = GameReviewTracker()
         tempTracker.setOpponentReferenceElo(oppElo ?: opponentReferenceElo)
+        tempTracker.startFenString = startBoard.toFen()
+        tempTracker.sourceTitleLabel = sourceTitle
+        tempTracker.engineUsedLabel = reviewEngineLabel
+
+        val isStandardStart = startBoard.toFen().substringBefore(' ') ==
+            ChessBoard.startingPosition().toFen().substringBefore(' ')
 
         val boards = ArrayList<ChessBoard>(total + 1)
         val validMoves = ArrayList<Move>(total)
         val validUcis = ArrayList<String>(total)
-        var cursor = ChessBoard.startingPosition()
+        var cursor = startBoard
         boards.add(cursor)
         for (uci in movesSnapshot) {
             val mv = Move.fromUci(uci) ?: break
@@ -435,10 +555,16 @@ class GameReviewTracker {
 
         val n = validMoves.size
         if (n == 0) {
-            return tempTracker.summary().copy(fullGameAnalyzed = true, analysisDepth = searchDepth)
+            return tempTracker.summary().copy(
+                fullGameAnalyzed = true,
+                analysisDepth = searchDepth,
+                reviewEngineLabel = reviewEngineLabel,
+                startFen = startBoard.toFen(),
+                sourceTitle = sourceTitle
+            )
         }
 
-        // Single-pass N+1 evaluations (Top-3 MultiPV per position)
+        // Single-pass N+1 tactical MultiPV evaluations (plus precomputed Maia-3 Master evals if supplied)
         val evals = ArrayList<LocalTacticalEvaluator.PositionMultiPvResult>(n + 1)
         for (idx in 0..n) {
             val hint = validMoves.getOrNull(idx)
@@ -454,7 +580,7 @@ class GameReviewTracker {
         }
 
         val playedSoFar = ArrayList<String>(n)
-        var inBookPrefix = true
+        var inBookPrefix = isStandardStart
         for (i in 0 until n) {
             val boardBefore = boards[i]
             val boardAfter = boards[i + 1]
@@ -466,19 +592,39 @@ class GameReviewTracker {
 
             val evalBefore = evals[i]
             val evalAfter = evals[i + 1]
+            val maiaBefore = maiaEvals?.getOrNull(i)
+            val maiaAfter = maiaEvals?.getOrNull(i + 1)
 
             val bestLine = evalBefore.lines.firstOrNull()
             val secondLine = evalBefore.lines.getOrNull(1)
             val afterBestLine = evalAfter.lines.firstOrNull()
 
-            val bestUci = bestLine?.pvUci?.firstOrNull()
-            val bestLineUci = bestLine?.pvUci ?: emptyList()
+            val legalBefore = MoveGenerator.generateLegalMoves(boardBefore)
+            val bestUci = MaiaReviewFusion.selectReviewBestMove(
+                tacticalBestUci = bestLine?.pvUci?.firstOrNull(),
+                tacticalWhiteCp = bestLine?.whiteCp ?: 0,
+                tacticalWhiteMate = bestLine?.whiteMate,
+                secondLineWhiteCp = secondLine?.whiteCp,
+                maiaEval = maiaBefore,
+                legalMoves = legalBefore
+            )
+            val bestLineUci = if (bestUci != null && bestLine?.pvUci?.firstOrNull() != bestUci) {
+                listOf(bestUci)
+            } else {
+                bestLine?.pvUci ?: emptyList()
+            }
             val refutationLineUci = afterBestLine?.pvUci ?: emptyList()
 
-            val beforeWhiteCp = bestLine?.whiteCp ?: 0
-            val beforeWhiteMate = bestLine?.whiteMate
-            val afterWhiteCp = afterBestLine?.whiteCp ?: beforeWhiteCp
-            val afterWhiteMate = afterBestLine?.whiteMate
+            val (beforeWhiteCp, beforeWhiteMate) = MaiaReviewFusion.blendEvalForPosition(
+                tacticalWhiteCp = bestLine?.whiteCp ?: 0,
+                tacticalWhiteMate = bestLine?.whiteMate,
+                maiaEval = maiaBefore
+            )
+            val (afterWhiteCp, afterWhiteMate) = MaiaReviewFusion.blendEvalForPosition(
+                tacticalWhiteCp = afterBestLine?.whiteCp ?: beforeWhiteCp,
+                tacticalWhiteMate = afterBestLine?.whiteMate,
+                maiaEval = maiaAfter
+            )
 
             val prevWinWhite = scoreToWhiteWinProb(beforeWhiteCp, beforeWhiteMate)
             val prevMoverWin = if (mover == Color.WHITE) prevWinWhite else (100f - prevWinWhite)
@@ -491,23 +637,31 @@ class GameReviewTracker {
             }
             val onlyMoveGap = if (secondMoverWin != null) (prevMoverWin - secondMoverWin).coerceAtLeast(0f) else 0f
 
-            val matchedBest = bestUci != null && bestUci == uci
+            val maiaPolicyMatched = maiaBefore != null &&
+                maiaBefore.topMoveUci == uci &&
+                maiaBefore.topMoveProb >= 0.35f &&
+                beforeWhiteMate == null &&
+                afterWhiteMate == null &&
+                (if (mover == Color.WHITE) beforeWhiteCp - afterWhiteCp else afterWhiteCp - beforeWhiteCp) <= 25
+            val matchedBest = (bestUci != null && bestUci == uci) || maiaPolicyMatched
             val isSacrifice = if (!inBookPrefix && evalBefore.legalMoveCount > 1) {
                 LocalTacticalEvaluator.isMaterialSacrifice(boardBefore, mv, refutationLineUci)
             } else false
 
-            // Book tracking only stays active consecutively from start (Lumichess rule)
+            // Book tracking only stays active consecutively from standard starting position
             val positionInBook = if (inBookPrefix && i < 14) {
                 OpeningBook.isPositionInBook(playedSoFar, boardAfter)
             } else false
             if (!positionInBook) inBookPrefix = false
 
-            val openingMatch = if (positionInBook || i < 14) OpeningBook.lookupMatch(playedSoFar, boardAfter) else null
+            val openingMatch = if (isStandardStart && (positionInBook || i < 14)) {
+                OpeningBook.lookupMatch(playedSoFar, boardAfter)
+            } else null
             val phase = detectGamePhase(boardBefore, ply1Indexed = i + 1, isBook = positionInBook)
             val playedSan = BoardInsightsAnalyzer.moveToSan(boardBefore, mv)
             val bestMoveObj = bestUci?.let { Move.fromUci(it) }
             val bestSan = bestMoveObj?.let { bmv ->
-                if (bmv in MoveGenerator.generateLegalMoves(boardBefore)) {
+                if (bmv in legalBefore) {
                     BoardInsightsAnalyzer.moveToSan(boardBefore, bmv)
                 } else bestUci
             }
@@ -555,7 +709,10 @@ class GameReviewTracker {
 
         val rawSummary = tempTracker.summary().copy(
             fullGameAnalyzed = true,
-            analysisDepth = searchDepth
+            analysisDepth = searchDepth,
+            startFen = startBoard.toFen(),
+            reviewEngineLabel = reviewEngineLabel,
+            sourceTitle = sourceTitle
         )
         val built = rawSummary.copy(
             coachSummary = ReviewCoachExplainer.buildCoachSummary(rawSummary)
@@ -587,6 +744,9 @@ class GameReviewTracker {
                 lastDeltaPawns = tempTracker.lastDeltaPawns
                 fullGameAnalyzedFlag = true
                 analyzedDepth = searchDepth
+                engineUsedLabel = reviewEngineLabel
+                startFenString = startBoard.toFen()
+                if (sourceTitle != null) sourceTitleLabel = sourceTitle
             }
         }
         return built
@@ -857,22 +1017,41 @@ class GameReviewTracker {
             blackPhaseAccuracy = bPhases,
             whiteAcpl = wAcpl,
             blackAcpl = bAcpl,
-            analysisDepth = analyzedDepth
+            analysisDepth = analyzedDepth,
+            startFen = startFenString,
+            reviewEngineLabel = engineUsedLabel,
+            sourceTitle = sourceTitleLabel
         )
         return partial.copy(coachSummary = ReviewCoachExplainer.buildCoachSummary(partial))
     }
 
     @Synchronized
     fun exportPgn(): String {
-        val opening = OpeningBook.lookup(uciMoves) ?: "Unknown"
+        val standardStart = ChessBoard.startingPosition()
+        val isCustomStart = startFenString.substringBefore(' ') != standardStart.toFen().substringBefore(' ')
+        val opening = sourceTitleLabel ?: OpeningBook.lookup(uciMoves) ?: "Unknown"
         val sb = StringBuilder()
-        sb.appendLine("[Event \"Maia Vision Live Game\"]")
+        sb.appendLine("[Event \"${sourceTitleLabel ?: "Maia Vision Game"}\"]")
         sb.appendLine("[Opening \"$opening\"]")
+        if (isCustomStart) {
+            sb.appendLine("[SetUp \"1\"]")
+            sb.appendLine("[FEN \"$startFenString\"]")
+        }
         sb.appendLine("[Result \"*\"]")
         sb.appendLine()
+        var cursor = getStartBoard()
         for (i in uciMoves.indices) {
+            val uci = uciMoves[i]
+            val mv = Move.fromUci(uci)
+            val san = if (mv != null && mv in MoveGenerator.generateLegalMoves(cursor)) {
+                val s = BoardInsightsAnalyzer.moveToSan(cursor, mv)
+                cursor = cursor.applyMove(mv)
+                s
+            } else {
+                uci
+            }
             if (i % 2 == 0) sb.append("${i / 2 + 1}. ")
-            sb.append(uciMoves[i]).append(' ')
+            sb.append(san).append(' ')
         }
         sb.append('*')
         return sb.toString()

@@ -54,8 +54,10 @@ import com.maiavision.assets.ModelType
 import com.maiavision.chess.BoardInsights
 import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
+import com.maiavision.chess.GameReviewImporter
 import com.maiavision.chess.GameReviewTracker
 import com.maiavision.chess.HangingPieceInfo
+import com.maiavision.chess.ImportedReviewSource
 import com.maiavision.chess.ImmediateThreat
 import com.maiavision.chess.KingEscapeInfo
 import com.maiavision.chess.LocalTacticalEvaluator
@@ -195,6 +197,11 @@ class WebChessActivity : ComponentActivity() {
     private var unconfirmedRecoveryCount: Int = 0
     private var botPauseSource: BotPauseSource = BotPauseSource.NONE
     private var pendingStartResetFirstSeenMs: Long? = null
+    private val customReviewTracker = GameReviewTracker()
+    private var customReviewSourceTitle: String? = null
+    private var lastCompletedGameMoves: List<String> = emptyList()
+    private var lastCompletedOpeningName: String? = null
+    private var fenReviewJob: Job? = null
     private val botSession = BotGameSession()
     private val premoveSession = PremoveSession()
     private var smartPremoveJob: Job? = null
@@ -789,15 +796,7 @@ class WebChessActivity : ComponentActivity() {
                                     BotPauseSource.GAME_REVIEW
                                 )
                             }
-                            val snap = gameReview.summary()
-                            hudState = hudState.copy(
-                                isReviewOpen = true,
-                                isPanelOpen = false,
-                                reviewSummary = snap
-                            )
-                            if (snap.moveCount > 0 && (!snap.fullGameAnalyzed || snap.reviewedMoves.size < snap.moveCount)) {
-                                runFullGameReviewAnalysis(hudState.reviewDepth)
-                            }
+                            openGameReviewWithRecovery()
                         },
                         onCloseReview = {
                             hudState = hudState.copy(isReviewOpen = false)
@@ -1024,7 +1023,9 @@ class WebChessActivity : ComponentActivity() {
                         onSaveMasterFabOffset = { fx, fy -> saveMasterFabOffset(fx, fy) },
                         onSelectReviewDepth = { depth -> selectReviewDepth(depth) },
                         onShowReviewArrows = { bestUci, refUci -> showReviewArrowsOnBoard(bestUci, refUci) },
-                        onCopyExplainPrompt = { prompt -> copyExplainPromptToClipboard(prompt) }
+                        onCopyExplainPrompt = { prompt -> copyExplainPromptToClipboard(prompt) },
+                        onImportPgnOrFen = { raw -> importPgnOrFenForReview(raw) },
+                        onClearFenOrResetLive = { clearCustomOrFenReview() }
                     )
                 }
             }
@@ -1039,6 +1040,7 @@ class WebChessActivity : ComponentActivity() {
                 }
                 if (hudState.isReviewOpen) {
                     hudState = hudState.copy(isReviewOpen = false)
+                    autoResumeIfModalPaused()
                     return
                 }
                 if (hudState.isPanelOpen) {
@@ -1359,8 +1361,159 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
+    private fun openGameReviewWithRecovery() {
+        val currentSnap = if (hudState.customReviewImportActive && customReviewTracker.getUciMoves().isNotEmpty()) {
+            customReviewTracker.summary()
+        } else {
+            gameReview.summary()
+        }
+        hudState = hudState.copy(
+            isReviewOpen = true,
+            isPanelOpen = false,
+            reviewImportError = null,
+            reviewSummary = currentSnap
+        )
+        if (hudState.customReviewImportActive) {
+            if (hudState.fenReviewSnapshot == null &&
+                currentSnap.moveCount > 0 &&
+                (!currentSnap.fullGameAnalyzed || currentSnap.reviewedMoves.size < currentSnap.moveCount)
+            ) {
+                runFullGameReviewAnalysis(hudState.reviewDepth)
+            }
+            return
+        }
+
+        // Recover full moves from Chess.com / Lichess / Lumichess DOM if live tracking missed any move or started post-game
+        webView.evaluateJavascript(ChessSiteDomBridge.buildExtractGameForReviewJs()) { rawJson ->
+            if (isDestroyed) return@evaluateJavascript
+            var recoveredTitle: String? = null
+            var recoveredBoard = ChessBoard.startingPosition()
+            var recoveredMoves: List<String> = emptyList()
+
+            try {
+                if (!rawJson.isNullOrBlank() && rawJson != "null") {
+                    val decodedStr = org.json.JSONTokener(rawJson).nextValue()?.toString() ?: rawJson
+                    val obj = org.json.JSONObject(decodedStr)
+                    val pgn = obj.optString("pgn", "").trim()
+                    if (pgn.isNotEmpty()) {
+                        val parsedPgn = GameReviewImporter.parseInput(pgn)
+                        if (parsedPgn is ImportedReviewSource.GameMoves) {
+                            recoveredMoves = parsedPgn.uciMoves
+                            recoveredBoard = parsedPgn.startBoard
+                            recoveredTitle = listOfNotNull(parsedPgn.whiteName, parsedPgn.blackName)
+                                .takeIf { it.size == 2 }
+                                ?.joinToString(" vs ")
+                                ?: parsedPgn.eventName
+                        }
+                    }
+                    if (recoveredMoves.isEmpty()) {
+                        val arr = obj.optJSONArray("sanMoves")
+                        if (arr != null && arr.length() > 0) {
+                            val sanList = ArrayList<String>(arr.length())
+                            for (i in 0 until arr.length()) {
+                                val tok = arr.optString(i, "").trim()
+                                if (tok.isNotEmpty()) sanList.add(tok)
+                            }
+                            recoveredMoves = GameReviewImporter.convertSanListToUci(sanList)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            val liveCount = gameReview.getUciMoves().size
+            if (recoveredMoves.isNotEmpty() && recoveredMoves.size > liveCount) {
+                gameReview.loadMovesSnapshot(recoveredMoves, recoveredBoard, recoveredTitle)
+            } else if (liveCount == 0 && lastCompletedGameMoves.isNotEmpty()) {
+                gameReview.loadMovesSnapshot(
+                    lastCompletedGameMoves,
+                    ChessBoard.startingPosition(),
+                    lastCompletedOpeningName
+                )
+            }
+
+            val updatedSnap = gameReview.summary()
+            hudState = hudState.copy(
+                reviewSummary = updatedSnap,
+                moveCount = updatedSnap.moveCount
+            )
+            if (updatedSnap.moveCount > 0 && (!updatedSnap.fullGameAnalyzed || updatedSnap.reviewedMoves.size < updatedSnap.moveCount)) {
+                runFullGameReviewAnalysis(hudState.reviewDepth)
+            }
+        }
+    }
+
+    private fun importPgnOrFenForReview(rawInput: String) {
+        when (val parsed = GameReviewImporter.parseInput(rawInput)) {
+            is ImportedReviewSource.Invalid -> {
+                hudState = hudState.copy(reviewImportError = parsed.reason)
+                Toast.makeText(this, parsed.reason, Toast.LENGTH_SHORT).show()
+            }
+            is ImportedReviewSource.FenPosition -> {
+                fullReviewJob?.cancel()
+                fenReviewJob?.cancel()
+                hudState = hudState.copy(
+                    isAnalyzingFullGame = true,
+                    fullReviewProgressPct = 35,
+                    customReviewImportActive = true,
+                    reviewImportError = null
+                )
+                fenReviewJob = lifecycleScope.launch(Dispatchers.Default) {
+                    val snap = engineCoordinator.evaluateSingleFenForReview(
+                        board = parsed.board,
+                        searchDepth = hudState.reviewDepth
+                    )
+                    runOnUiThread {
+                        if (!isDestroyed) {
+                            hudState = hudState.copy(
+                                fenReviewSnapshot = snap,
+                                isAnalyzingFullGame = false,
+                                fullReviewProgressPct = 100,
+                                reviewImportError = null
+                            )
+                        }
+                    }
+                }
+            }
+            is ImportedReviewSource.GameMoves -> {
+                fenReviewJob?.cancel()
+                val title = listOfNotNull(parsed.whiteName, parsed.blackName)
+                    .takeIf { it.size == 2 }
+                    ?.joinToString(" vs ")
+                    ?: parsed.eventName
+                    ?: "Imported PGN"
+                customReviewSourceTitle = title
+                customReviewTracker.loadMovesSnapshot(parsed.uciMoves, parsed.startBoard, title)
+                val initialSnap = customReviewTracker.summary()
+                hudState = hudState.copy(
+                    customReviewImportActive = true,
+                    fenReviewSnapshot = null,
+                    reviewImportError = null,
+                    reviewSummary = initialSnap
+                )
+                runFullGameReviewAnalysis(hudState.reviewDepth)
+            }
+        }
+    }
+
+    private fun clearCustomOrFenReview() {
+        fenReviewJob?.cancel()
+        fullReviewJob?.cancel()
+        customReviewTracker.reset()
+        customReviewSourceTitle = null
+        hudState = hudState.copy(
+            customReviewImportActive = false,
+            fenReviewSnapshot = null,
+            reviewImportError = null,
+            isAnalyzingFullGame = false
+        )
+        openGameReviewWithRecovery()
+    }
+
     private fun runFullGameReviewAnalysis(searchDepth: Int = hudState.reviewDepth.coerceIn(2, 4)) {
-        val snapshot = gameReview.getUciMoves()
+        val useCustom = hudState.customReviewImportActive && customReviewTracker.getUciMoves().isNotEmpty()
+        val targetTracker = if (useCustom) customReviewTracker else gameReview
+        val snapshot = targetTracker.getUciMoves()
         if (snapshot.isEmpty()) {
             hudState = hudState.copy(isAnalyzingFullGame = false, fullReviewProgressPct = 100)
             return
@@ -1368,27 +1521,68 @@ class WebChessActivity : ComponentActivity() {
         fullReviewJob?.cancel()
         hudState = hudState.copy(isAnalyzingFullGame = true, fullReviewProgressPct = 0)
         val oppEloRef = hudState.opponentRating
+        val startBoard = targetTracker.getStartBoard()
+        val title = if (useCustom) customReviewSourceTitle else lastOpeningName
+
         fullReviewJob = lifecycleScope.launch(Dispatchers.Default) {
+            val boards = ArrayList<ChessBoard>(snapshot.size + 1).apply {
+                var cur = startBoard
+                add(cur)
+                for (uci in snapshot) {
+                    val mv = Move.fromUci(uci) ?: break
+                    val legal = MoveGenerator.generateLegalMoves(cur)
+                    if (mv !in legal) break
+                    cur = cur.applyMove(mv)
+                    add(cur)
+                }
+            }
+
             var lastReportedPct = -1
-            val built = gameReview.computeFullGameAnalysis(
+            fun reportPct(pctRaw: Int) {
+                val pct = pctRaw.coerceIn(0, 99)
+                if (pct - lastReportedPct >= 4) {
+                    lastReportedPct = pct
+                    runOnUiThread {
+                        if (!isDestroyed) hudState = hudState.copy(fullReviewProgressPct = pct)
+                    }
+                }
+            }
+
+            val maiaAvailable = engineCoordinator.isMaiaLoaded
+            val maiaEvals = if (maiaAvailable) {
+                runCatching {
+                    engineCoordinator.evaluateBoardsForReview(
+                        boards = boards,
+                        targetElo = 2600,
+                        onProgress = { done, total ->
+                            val p = if (total > 0) ((done * 40f) / total).roundToInt() else 40
+                            reportPct(p)
+                        }
+                    )
+                }.getOrNull()
+            } else null
+
+            val engineLabel = if (maiaEvals != null) "Maia Torch • 2600" else "Tactical D$searchDepth"
+            val built = targetTracker.computeFullGameAnalysis(
                 movesSnapshot = snapshot,
                 searchDepth = searchDepth,
                 oppElo = oppEloRef,
+                startBoard = startBoard,
+                sourceTitle = title,
+                maiaEvals = maiaEvals,
+                reviewEngineLabel = engineLabel,
                 onProgress = { done, total ->
-                    val pct = if (total > 0) ((done * 100f) / total).roundToInt().coerceIn(0, 99) else 100
-                    if (pct - lastReportedPct >= 5 || done == total) {
-                        lastReportedPct = pct
-                        runOnUiThread {
-                            if (!isDestroyed) hudState = hudState.copy(fullReviewProgressPct = pct)
-                        }
-                    }
+                    val base = if (maiaEvals != null) 40 else 0
+                    val span = 100 - base
+                    val p = if (total > 0) base + ((done * span.toFloat()) / total).roundToInt() else 99
+                    reportPct(p)
                 }
             )
             runOnUiThread {
                 if (!isDestroyed) {
                     hudState = hudState.copy(
                         reviewSummary = built,
-                        accuracyPct = built.estimatedAccuracyPct,
+                        accuracyPct = if (useCustom) hudState.accuracyPct else built.estimatedAccuracyPct,
                         isAnalyzingFullGame = false,
                         fullReviewProgressPct = 100
                     )
@@ -1798,6 +1992,11 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun resetForNewGame() {
+        val prevLiveUcis = gameReview.getUciMoves()
+        if (prevLiveUcis.size >= 2) {
+            lastCompletedGameMoves = prevLiveUcis
+            lastCompletedOpeningName = lastOpeningName
+        }
         val finishedSummary = gameReview.summary()
         SessionStatsStore.recordCompletedGame(
             context = applicationContext,
@@ -2115,10 +2314,22 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun copyPgnToClipboard() {
-        val pgn = gameReview.exportPgn()
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val fenSnap = hudState.fenReviewSnapshot
+        if (fenSnap != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Maia Vision FEN", fenSnap.fen))
+            Toast.makeText(this, botUiText("FEN copied!", "FEN কপি হয়েছে!"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val activeTracker = if (hudState.customReviewImportActive && customReviewTracker.getUciMoves().isNotEmpty()) {
+            customReviewTracker
+        } else {
+            gameReview
+        }
+        val pgn = activeTracker.exportPgn()
+        val moveCount = activeTracker.getUciMoves().size
         cm.setPrimaryClip(ClipData.newPlainText("Maia Vision PGN", pgn))
-        Toast.makeText(this, botUiText("PGN copied (${gameReview.getUciMoves().size} moves)", "PGN কপি হয়েছে (${gameReview.getUciMoves().size}টি চাল)"), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, botUiText("PGN copied ($moveCount moves)", "PGN কপি হয়েছে (${moveCount}টি চাল)"), Toast.LENGTH_SHORT).show()
     }
 
     private fun copyFenToClipboard() {
@@ -4550,8 +4761,13 @@ class WebChessActivity : ComponentActivity() {
     private fun handleUrlContextChange(url: String?) {
         if (url.isNullOrBlank() || !isAllowedChessUrl(url)) return
         val lower = url.lowercase()
-        val puzzle = lower.contains("/puzzles") || lower.contains("/rush") ||
-            lower.contains("/analysis") || lower.contains("/training")
+        val isGameReviewOrAnalysisGame = lower.contains("/analysis/game") ||
+            lower.contains("/game-review") ||
+            lower.contains("/game/")
+        val puzzle = lower.contains("/puzzles") ||
+            lower.contains("/rush") ||
+            lower.contains("/training") ||
+            (lower.contains("/analysis") && !isGameReviewOrAnalysisGame)
         if (hudState.isPuzzleMode != puzzle) {
             hudState = hudState.copy(isPuzzleMode = puzzle)
             reanalyzeCurrentPosition()
@@ -5243,7 +5459,12 @@ class WebChessActivity : ComponentActivity() {
         val viewerColor = if (effectivePlayerWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
         val legalNow = MoveGenerator.generateLegalMoves(parsed)
         if (samePiecePlacement(parsed, ChessBoard.startingPosition()) && prevBoard == null) {
-            if (gameReview.getUciMoves().isNotEmpty()) persistOpeningVarietyIfEnabled()
+            val prevMoves = gameReview.getUciMoves()
+            if (prevMoves.size >= 2) {
+                lastCompletedGameMoves = prevMoves
+                lastCompletedOpeningName = lastOpeningName
+            }
+            if (prevMoves.isNotEmpty()) persistOpeningVarietyIfEnabled()
             gameReview.reset()
             lastOpeningName = null
             activeMoveBadge = null
@@ -5253,9 +5474,6 @@ class WebChessActivity : ComponentActivity() {
             pendingMoveComplexityScore = 25
             tiltMomentum = 0f
             arrowCanvas.triggerMoveTrailAndRipple(null, null, dramatic = false)
-        } else if (legalNow.isEmpty()) {
-            activeMoveBadge = null
-            pendingBadgeEval = false
         } else if (prevBoard != null && !samePiecePlacement(prevBoard, parsed)) {
             lastMovedByColor = parsed.sideToMove.opposite()
             lastMoveToSquare = transitionMove?.to ?: findChangedDestinationSquare(prevBoard, parsed)
@@ -5364,6 +5582,14 @@ class WebChessActivity : ComponentActivity() {
                     complexityScore = complexityNow,
                     oppEloRef = oppRating ?: hudState.opponentRating
                 )
+                if (legalNow.isEmpty() && uciMoves.size >= 2) {
+                    lastCompletedGameMoves = uciMoves
+                    lastCompletedOpeningName = lastOpeningName
+                }
+            }
+            if (legalNow.isEmpty()) {
+                activeMoveBadge = null
+                pendingBadgeEval = false
             }
             pendingBadgeFen = positionKey
             pendingBadgeEval = false

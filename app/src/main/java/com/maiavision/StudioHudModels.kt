@@ -4,6 +4,7 @@ import com.maiavision.assets.MaiaModelSlot
 import com.maiavision.assets.MaiaSlotStatus
 import com.maiavision.chess.BoardInsights
 import com.maiavision.chess.Color
+import com.maiavision.chess.FenReviewSnapshot
 import com.maiavision.chess.GameReviewSummary
 import com.maiavision.chess.MoveClassification
 import com.maiavision.chess.Square
@@ -292,7 +293,10 @@ internal data class WebHudUiState(
     val isMasterHudHidden: Boolean = false,
     val savedMasterFabX: Float = 0f,
     val savedMasterFabY: Float = 0f,
-    val reviewDepth: Int = 3
+    val reviewDepth: Int = 3,
+    val fenReviewSnapshot: FenReviewSnapshot? = null,
+    val customReviewImportActive: Boolean = false,
+    val reviewImportError: String? = null
 )
 
 internal data class BotClockUiState(

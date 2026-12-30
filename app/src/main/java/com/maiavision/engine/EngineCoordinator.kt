@@ -7,13 +7,21 @@ import com.maiavision.HumanRealismEngine
 import com.maiavision.SmartPremoveOption
 import com.maiavision.assets.MaiaModelSlot
 import com.maiavision.assets.ModelManager
+import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
 import com.maiavision.chess.Color
+import com.maiavision.chess.FenReviewCandidate
+import com.maiavision.chess.FenReviewSnapshot
+import com.maiavision.chess.LocalTacticalEvaluator
+import com.maiavision.chess.MaiaReviewBoardEval
+import com.maiavision.chess.MaiaReviewFusion
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.PieceType
+import com.maiavision.chess.ReviewCoachExplainer
 import com.maiavision.chess.TacticalMotifType
 import com.maiavision.chess.TacticalScanner
+import com.maiavision.chess.WdlProbs
 import com.maiavision.data.OverlayPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -787,6 +795,141 @@ class EngineCoordinator(
                 ponderCache.put(key, precomputed)
             }
         }
+    }
+
+    suspend fun evaluateBoardsForReview(
+        boards: List<ChessBoard>,
+        targetElo: Int = 2600,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): List<MaiaReviewBoardEval?>? {
+        if (!maiaEngine.isLoaded || boards.isEmpty()) return null
+        return maiaEngine.evaluateBoardsForReview(
+            boards = boards,
+            targetElo = targetElo,
+            onProgress = onProgress
+        )
+    }
+
+    suspend fun evaluateSingleFenForReview(
+        board: ChessBoard,
+        searchDepth: Int = 3
+    ): FenReviewSnapshot = withContext(Dispatchers.Default) {
+        val tactical = LocalTacticalEvaluator.evaluatePositionMultiPv(
+            board = board,
+            depth = searchDepth.coerceIn(2, 4),
+            multiPv = 3
+        )
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val maiaDual = if (maiaEngine.isLoaded && legal.isNotEmpty()) {
+            runCatching {
+                maiaEngine.analyzeDualEloWithTopMoves(
+                    board = board,
+                    history = listOf(board),
+                    elo1 = 2600,
+                    elo2 = 2200,
+                    oppoElo = 2400
+                )
+            }.getOrNull()
+        } else null
+
+        val maiaFirst = maiaDual?.maia1Top3?.firstOrNull()
+        val maiaSecond = maiaDual?.maia1Top3?.getOrNull(1)
+        val maiaEval = maiaDual?.maiaEvalWhiteCp?.let { mCp ->
+            val stmWin = if (board.sideToMove == Color.WHITE) {
+                1.0 / (1.0 + kotlin.math.exp(-0.00368208 * mCp))
+            } else {
+                1.0 - 1.0 / (1.0 + kotlin.math.exp(-0.00368208 * mCp))
+            }
+            MaiaReviewBoardEval(
+                whiteCp = mCp,
+                stmWinProb = stmWin.toFloat().coerceIn(0.01f, 0.99f),
+                topMoveUci = maiaFirst?.move?.toUci(),
+                topMoveProb = maiaFirst?.probability ?: 0f,
+                secondMoveUci = maiaSecond?.move?.toUci(),
+                secondMoveProb = maiaSecond?.probability ?: 0f
+            )
+        }
+
+        val bestTact = tactical.lines.firstOrNull()
+        val (blendedCp, blendedMate) = MaiaReviewFusion.blendEvalForPosition(
+            tacticalWhiteCp = bestTact?.whiteCp ?: 0,
+            tacticalWhiteMate = bestTact?.whiteMate,
+            maiaEval = maiaEval
+        )
+
+        val wdl = maiaDual?.maiaWdl ?: run {
+            val wWin = (100.0 / (1.0 + kotlin.math.exp(-0.00368208 * blendedCp))).roundToInt().coerceIn(1, 98)
+            val dPct = (28 - (kotlin.math.abs(blendedCp) / 25)).coerceIn(4, 28)
+            val adjW = wWin.coerceAtMost(100 - dPct)
+            val adjB = (100 - adjW - dPct).coerceAtLeast(0)
+            WdlProbs(whitePct = adjW, drawPct = dPct, blackPct = adjB)
+        }
+
+        val maiaProbsByUci = (maiaDual?.maia1Top3 ?: emptyList()).associate { rec ->
+            rec.move.toUci() to ((rec.probability ?: 0f) * 100f).roundToInt().coerceIn(1, 99)
+        }
+
+        val mergedMoves = LinkedHashMap<String, FenReviewCandidate>()
+        // Prioritize Maia-3 Master candidates unless forced mate dictates tactical line first
+        if (blendedMate == null) {
+            for (rec in (maiaDual?.maia1Top3 ?: emptyList())) {
+                val uci = rec.move.toUci()
+                val san = BoardInsightsAnalyzer.moveToSan(board, rec.move)
+                val tactMatch = tactical.lines.firstOrNull { it.pvUci.firstOrNull() == uci }
+                val pvSan = tactMatch?.let { ReviewCoachExplainer.pvToSan(board, it.pvUci, 4).joinToString(" ") }
+                    ?.ifBlank { san }
+                    ?: san
+                mergedMoves[uci] = FenReviewCandidate(
+                    uci = uci,
+                    san = san,
+                    maiaProbPct = ((rec.probability ?: 0f) * 100f).roundToInt().coerceIn(1, 99),
+                    evalWhiteCp = tactMatch?.whiteCp ?: blendedCp,
+                    evalWhiteMate = tactMatch?.whiteMate,
+                    pvSan = pvSan
+                )
+            }
+        }
+        for (line in tactical.lines) {
+            val uci = line.pvUci.firstOrNull() ?: continue
+            if (mergedMoves.containsKey(uci)) continue
+            val mv = Move.fromUci(uci) ?: continue
+            if (mv !in legal) continue
+            val san = BoardInsightsAnalyzer.moveToSan(board, mv)
+            mergedMoves[uci] = FenReviewCandidate(
+                uci = uci,
+                san = san,
+                maiaProbPct = maiaProbsByUci[uci],
+                evalWhiteCp = line.whiteCp,
+                evalWhiteMate = line.whiteMate,
+                pvSan = ReviewCoachExplainer.pvToSan(board, line.pvUci, 4).joinToString(" ").ifBlank { san }
+            )
+        }
+
+        val topList = mergedMoves.values.take(3)
+        val topCand = topList.firstOrNull()
+        val sideStr = if (board.sideToMove == Color.WHITE) "White" else "Black"
+        val evalStr = when {
+            blendedMate != null -> if (blendedMate > 0) "+M$blendedMate" else "-M${kotlin.math.abs(blendedMate)}"
+            blendedCp >= 0 -> String.format(java.util.Locale.US, "+%.1f", blendedCp / 100.0)
+            else -> String.format(java.util.Locale.US, "%.1f", blendedCp / 100.0)
+        }
+        val engineLabel = if (maiaDual != null) "Maia Torch • 2600" else "Tactical D$searchDepth"
+        val coachNote = when {
+            legal.isEmpty() -> if (board.isInCheck(board.sideToMove)) "Checkmate — game over." else "Stalemate — drawn position."
+            topCand != null -> "$sideStr to move ($evalStr). Recommended: ${topCand.san} (${topCand.pvSan})."
+            else -> "$sideStr to move ($evalStr)."
+        }
+
+        FenReviewSnapshot(
+            fen = board.toFen(),
+            sideToMoveWhite = board.sideToMove == Color.WHITE,
+            evalWhiteCp = blendedCp,
+            evalWhiteMate = blendedMate,
+            wdl = wdl,
+            candidates = topList,
+            engineLabel = engineLabel,
+            coachNote = coachNote
+        )
     }
 
     fun clearAnalysis() {

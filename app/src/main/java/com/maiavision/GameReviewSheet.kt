@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
@@ -49,6 +50,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +71,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maiavision.chess.ChessBoard
+import com.maiavision.chess.FenReviewSnapshot
 import com.maiavision.chess.GameReviewSummary
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveClassification
@@ -113,8 +118,17 @@ private fun formatCpScore(cp: Int): String {
 private fun formatPhasePct(value: Float?): String =
     if (value == null) "—" else String.format(Locale.US, "%.1f", value)
 
-private fun reconstructBoardBeforePly(uciMoves: List<String>, targetPly: Int): Pair<ChessBoard, OpeningBook.OpeningBookMatch?> {
-    var cur = ChessBoard.startingPosition()
+private fun reconstructBoardBeforePly(
+    uciMoves: List<String>,
+    targetPly: Int,
+    startFen: String = ChessBoard.startingPosition().toFen()
+): Pair<ChessBoard, OpeningBook.OpeningBookMatch?> {
+    var cur = try {
+        ChessBoard.fromFen(startFen) ?: ChessBoard.startingPosition()
+    } catch (_: Exception) {
+        ChessBoard.startingPosition()
+    }
+    val isStdStart = cur.toFen().substringBefore(' ') == ChessBoard.startingPosition().toFen().substringBefore(' ')
     val safeTarget = targetPly.coerceIn(0, uciMoves.size)
     val prefix = ArrayList<String>(safeTarget)
     for (i in 0 until safeTarget) {
@@ -124,7 +138,7 @@ private fun reconstructBoardBeforePly(uciMoves: List<String>, targetPly: Int): P
         cur = cur.applyMove(mv)
         prefix.add(uci)
     }
-    val match = OpeningBook.lookupMatch(prefix, cur)
+    val match = if (isStdStart) OpeningBook.lookupMatch(prefix, cur) else null
     return cur to match
 }
 
@@ -175,16 +189,26 @@ internal fun GameReviewModal(
     selectedDepth: Int = 3,
     onSelectDepth: (Int) -> Unit = {},
     onShowBoardArrows: ((bestUci: String?, refutationUci: String?) -> Unit)? = null,
-    onCopyExplainPrompt: ((String) -> Unit)? = null
+    onCopyExplainPrompt: ((String) -> Unit)? = null,
+    fenSnapshot: FenReviewSnapshot? = null,
+    customImportActive: Boolean = false,
+    importError: String? = null,
+    onImportPgnOrFen: (String) -> Unit = {},
+    onClearFenOrResetLive: () -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     val config = LocalConfiguration.current
     val isTablet = config.screenWidthDp >= 600
-    var selectedGraphIndex by remember(summary.moveCount, summary.fullGameAnalyzed) {
+    var selectedGraphIndex by remember(summary.moveCount, summary.fullGameAnalyzed, summary.startFen) {
         mutableStateOf<Int?>(null)
     }
     var expandedCategory by remember { mutableStateOf<MoveClassification?>(null) }
     var showDetailedExplain by remember { mutableStateOf(false) }
+    var showImportDrawer by remember(summary.moveCount, fenSnapshot) {
+        mutableStateOf(summary.moveCount == 0 && fenSnapshot == null)
+    }
+    var importText by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
 
     val modalShape = RoundedCornerShape(26.dp)
     val outerNeonBorder = Brush.linearGradient(
@@ -216,7 +240,7 @@ internal fun GameReviewModal(
             shadowElevation = 24.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // ── Top Header: Magnifying Glass + Game Report + Depth Selector + Close ──
+                // ── Top Header: Game Report + Speed Chips + PGN/FEN Import + Close ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -228,12 +252,12 @@ internal fun GameReviewModal(
                                 )
                             )
                         )
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(32.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(pal.primary.copy(alpha = 0.16f))
                             .border(1.dp, pal.primary.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
@@ -243,30 +267,33 @@ internal fun GameReviewModal(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
                             tint = pal.primary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(9.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = tr("Game Report", "গেম রিপোর্ট", uiLanguageBn),
                             color = pal.textPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
                         )
-                        val subtitle = openingName.takeIf { it.isNotBlank() && it != "—" }
-                            ?: "${summary.moveCount} plies • D${summary.analysisDepth}"
+                        val titleMeta = summary.sourceTitle?.takeIf { it.isNotBlank() }
+                            ?: openingName.takeIf { it.isNotBlank() && it != "—" && it != "Live Game" && it != "Starting Position" }
+                            ?: if (summary.moveCount > 0) "${summary.moveCount} plies" else tr("Ready to review", "রিভিউয়ের জন্য প্রস্তুত", uiLanguageBn)
+                        val engineTag = (fenSnapshot?.engineLabel ?: summary.reviewEngineLabel).ifBlank { "Maia Torch" }
                         Text(
-                            text = subtitle,
+                            text = "$titleMeta • $engineTag",
                             color = pal.textSecondary,
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Compact D2 / D3 / D4 selector chips
+                    // Friendly Speed/Strength selector chips (Fast / Balanced / Deep)
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -275,41 +302,110 @@ internal fun GameReviewModal(
                             .padding(2.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        listOf(2, 3, 4).forEach { d ->
+                        listOf(
+                            2 to tr("Fast", "দ্রুত", uiLanguageBn),
+                            3 to tr("Bal", "সাধারণ", uiLanguageBn),
+                            4 to tr("Deep", "গভীর", uiLanguageBn)
+                        ).forEach { (d, label) ->
                             val active = selectedDepth == d
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (active) pal.primary else Color.Transparent)
                                     .clickable(enabled = !isAnalyzingFullGame) { onSelectDepth(d) }
-                                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "D$d",
+                                    text = label,
                                     color = if (active) Color.White else pal.textMuted,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
 
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
+                    // Paste PGN / FEN toggle pill
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (showImportDrawer) pal.secondary.copy(alpha = 0.24f) else pal.cardSurface)
+                            .border(
+                                1.dp,
+                                if (showImportDrawer) pal.secondary.copy(alpha = 0.65f) else pal.subtleBorder,
+                                RoundedCornerShape(9.dp)
+                            )
+                            .clickable { showImportDrawer = !showImportDrawer }
+                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = tr("Import PGN or FEN", "PGN বা FEN পেস্ট", uiLanguageBn),
+                                tint = if (showImportDrawer) pal.secondary else pal.textPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "PGN",
+                                color = if (showImportDrawer) pal.secondary else pal.textPrimary,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(4.dp))
                     IconButton(
                         onClick = onClose,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close",
                             tint = pal.textSecondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
-                // Progress ribbon while MultiPV pass runs
+                // ── Collapsible PGN / FEN Paste & Review Drawer ──
+                AnimatedVisibility(visible = showImportDrawer) {
+                    PgnFenImportCard(
+                        text = importText,
+                        onTextChange = { importText = it },
+                        errorText = importError,
+                        customImportActive = customImportActive || fenSnapshot != null,
+                        uiLanguageBn = uiLanguageBn,
+                        onPasteClipboard = {
+                            val clip = clipboard.getText()?.text?.toString().orEmpty().trim()
+                            if (clip.isNotEmpty()) {
+                                importText = clip
+                                onImportPgnOrFen(clip)
+                                showImportDrawer = false
+                            }
+                        },
+                        onAnalyzeInput = {
+                            val clean = importText.trim()
+                            if (clean.isNotEmpty()) {
+                                onImportPgnOrFen(clean)
+                            }
+                        },
+                        onResetToLive = {
+                            importText = ""
+                            onClearFenOrResetLive()
+                            showImportDrawer = false
+                        }
+                    )
+                }
+
+                // Progress ribbon while Maia Torch + Tactical MultiPV pass runs
                 AnimatedVisibility(visible = isAnalyzingFullGame) {
                     Column(
                         modifier = Modifier
@@ -323,10 +419,15 @@ internal fun GameReviewModal(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val strengthName = when (selectedDepth) {
+                                2 -> tr("Fast", "দ্রুত", uiLanguageBn)
+                                4 -> tr("Deep", "গভীর", uiLanguageBn)
+                                else -> tr("Balanced", "সাধারণ", uiLanguageBn)
+                            }
                             Text(
                                 text = tr(
-                                    "MultiPV Search (Depth $selectedDepth)…",
-                                    "মাল্টিপিভি বিশ্লেষণ চলছে (Depth $selectedDepth)…",
+                                    "Maia Torch Review ($strengthName)…",
+                                    "Maia Torch বিশ্লেষণ চলছে ($strengthName)…",
                                     uiLanguageBn
                                 ),
                                 color = pal.primary,
@@ -352,7 +453,7 @@ internal fun GameReviewModal(
                     }
                 }
 
-                // ── Main Scrollable Lumichess Game Report Body ──
+                // ── Main Scrollable Chess.com / Lumichess Game Report Body ──
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -360,78 +461,90 @@ internal fun GameReviewModal(
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AdvantageGraphCard(
-                        summary = summary,
-                        selectedPly = selectedGraphIndex,
-                        uiLanguageBn = uiLanguageBn,
-                        onSelectPly = { ply ->
-                            selectedGraphIndex = ply
-                            showDetailedExplain = false
-                        }
-                    )
-
-                    CoachTakeawayCard(
-                        summary = summary,
-                        uiLanguageBn = uiLanguageBn
-                    )
-
-                    LumichessAccuracyRingsCard(
-                        summary = summary,
-                        uiLanguageBn = uiLanguageBn
-                    )
-
-                    val activeMove = selectedGraphIndex?.let { idx ->
-                        summary.reviewedMoves.firstOrNull { it.plyIndex == idx }
-                    }
-
-                    if (activeMove != null) {
-                        SelectedMoveReportCard(
-                            move = activeMove,
-                            uciMoves = summary.uciMoves,
-                            totalPlies = summary.reviewedMoves.size,
-                            expandedExplain = showDetailedExplain,
+                    if (fenSnapshot != null) {
+                        FenPositionReviewCard(
+                            snapshot = fenSnapshot,
                             uiLanguageBn = uiLanguageBn,
-                            onToggleExplain = { showDetailedExplain = !showDetailedExplain },
-                            onPrevMove = {
-                                val prevIdx = (activeMove.plyIndex - 1).coerceAtLeast(0)
-                                selectedGraphIndex = prevIdx
-                                showDetailedExplain = false
-                            },
-                            onNextMove = {
-                                val nextIdx = (activeMove.plyIndex + 1).coerceAtMost(summary.reviewedMoves.lastIndex.coerceAtLeast(0))
-                                selectedGraphIndex = nextIdx
-                                showDetailedExplain = false
-                            },
-                            onDismiss = {
-                                selectedGraphIndex = null
-                                showDetailedExplain = false
-                            },
-                            onShowBoardArrows = onShowBoardArrows,
-                            onJumpToPly = onJumpToPly,
-                            onCopyExplainPrompt = onCopyExplainPrompt
+                            onShowMoveArrows = { uci -> onShowBoardArrows?.invoke(uci, null) },
+                            onBackToGame = onClearFenOrResetLive
                         )
                     }
 
-                    LumichessTallyTableCard(
-                        summary = summary,
-                        expandedCategory = expandedCategory,
-                        selectedPly = selectedGraphIndex,
-                        uiLanguageBn = uiLanguageBn,
-                        onToggleCategory = { cls ->
-                            expandedCategory = if (expandedCategory == cls) null else cls
-                        },
-                        onSelectReviewedMove = { rm ->
-                            selectedGraphIndex = rm.plyIndex
-                            showDetailedExplain = true
-                        },
-                        onShowBoardArrows = onShowBoardArrows,
-                        onJumpToPly = onJumpToPly
-                    )
+                    if (summary.moveCount > 0 || fenSnapshot == null) {
+                        AdvantageGraphCard(
+                            summary = summary,
+                            selectedPly = selectedGraphIndex,
+                            uiLanguageBn = uiLanguageBn,
+                            onSelectPly = { ply ->
+                                selectedGraphIndex = ply
+                                showDetailedExplain = false
+                            }
+                        )
 
-                    LumichessPhaseAccuracyCard(
-                        summary = summary,
-                        uiLanguageBn = uiLanguageBn
-                    )
+                        CoachTakeawayCard(
+                            summary = summary,
+                            uiLanguageBn = uiLanguageBn
+                        )
+
+                        LumichessAccuracyRingsCard(
+                            summary = summary,
+                            uiLanguageBn = uiLanguageBn
+                        )
+
+                        val activeMove = selectedGraphIndex?.let { idx ->
+                            summary.reviewedMoves.firstOrNull { it.plyIndex == idx }
+                        }
+
+                        if (activeMove != null) {
+                            SelectedMoveReportCard(
+                                move = activeMove,
+                                uciMoves = summary.uciMoves,
+                                startFen = summary.startFen,
+                                totalPlies = summary.reviewedMoves.size,
+                                expandedExplain = showDetailedExplain,
+                                uiLanguageBn = uiLanguageBn,
+                                onToggleExplain = { showDetailedExplain = !showDetailedExplain },
+                                onPrevMove = {
+                                    val prevIdx = (activeMove.plyIndex - 1).coerceAtLeast(0)
+                                    selectedGraphIndex = prevIdx
+                                    showDetailedExplain = false
+                                },
+                                onNextMove = {
+                                    val nextIdx = (activeMove.plyIndex + 1).coerceAtMost(summary.reviewedMoves.lastIndex.coerceAtLeast(0))
+                                    selectedGraphIndex = nextIdx
+                                    showDetailedExplain = false
+                                },
+                                onDismiss = {
+                                    selectedGraphIndex = null
+                                    showDetailedExplain = false
+                                },
+                                onShowBoardArrows = onShowBoardArrows,
+                                onJumpToPly = onJumpToPly,
+                                onCopyExplainPrompt = onCopyExplainPrompt
+                            )
+                        }
+
+                        LumichessTallyTableCard(
+                            summary = summary,
+                            expandedCategory = expandedCategory,
+                            selectedPly = selectedGraphIndex,
+                            uiLanguageBn = uiLanguageBn,
+                            onToggleCategory = { cls ->
+                                expandedCategory = if (expandedCategory == cls) null else cls
+                            },
+                            onSelectReviewedMove = { rm ->
+                                selectedGraphIndex = rm.plyIndex
+                                showDetailedExplain = true
+                            },
+                            onShowBoardArrows = onShowBoardArrows,
+                            onJumpToPly = onJumpToPly
+                        )
+
+                        LumichessPhaseAccuracyCard(
+                            summary = summary,
+                            uiLanguageBn = uiLanguageBn
+                        )
+                    }
                 }
 
                 // ── Sticky Bottom Bar: Start / Re-Analyze CTA + Copy PGN ──
@@ -506,6 +619,302 @@ internal fun GameReviewModal(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PgnFenImportCard(
+    text: String,
+    onTextChange: (String) -> Unit,
+    errorText: String?,
+    customImportActive: Boolean,
+    uiLanguageBn: Boolean,
+    onPasteClipboard: () -> Unit,
+    onAnalyzeInput: () -> Unit,
+    onResetToLive: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(pal.cardSurface.copy(alpha = 0.94f))
+            .border(width = 0.75.dp, color = pal.divider, shape = RoundedCornerShape(0.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            placeholder = {
+                Text(
+                    text = tr(
+                        "Paste Chess.com / Lichess PGN, SAN moves, or FEN…",
+                        "Chess.com / Lichess PGN, চাল অথবা FEN পেস্ট করুন…",
+                        uiLanguageBn
+                    ),
+                    fontSize = 11.5.sp,
+                    color = pal.textMuted
+                )
+            },
+            minLines = 2,
+            maxLines = 4,
+            singleLine = false,
+            textStyle = androidx.compose.ui.text.TextStyle(
+                color = pal.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = pal.primary,
+                unfocusedBorderColor = pal.subtleBorder,
+                focusedContainerColor = pal.elevatedSurface,
+                unfocusedContainerColor = pal.elevatedSurface
+            ),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (!errorText.isNullOrBlank()) {
+            Text(
+                text = errorText,
+                color = Color(0xFFEF4444),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = onPasteClipboard,
+                shape = RoundedCornerShape(9.dp),
+                color = pal.secondary.copy(alpha = 0.18f),
+                border = BorderStroke(0.9.dp, pal.secondary.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        tint = pal.secondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = tr("Paste & Review", "পেস্ট ও রিভিউ", uiLanguageBn),
+                        color = pal.secondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Surface(
+                onClick = onAnalyzeInput,
+                enabled = text.isNotBlank(),
+                shape = RoundedCornerShape(9.dp),
+                color = if (text.isNotBlank()) pal.primary else pal.elevatedSurface,
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("Analyze PGN / FEN", "PGN / FEN বিশ্লেষণ", uiLanguageBn),
+                        color = if (text.isNotBlank()) Color.White else pal.textMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+            if (customImportActive) {
+                Surface(
+                    onClick = onResetToLive,
+                    shape = RoundedCornerShape(9.dp),
+                    color = pal.elevatedSurface,
+                    border = BorderStroke(0.8.dp, pal.subtleBorder)
+                ) {
+                    Text(
+                        text = tr("Live", "লাইভ", uiLanguageBn),
+                        color = pal.textPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FenPositionReviewCard(
+    snapshot: FenReviewSnapshot,
+    uiLanguageBn: Boolean,
+    onShowMoveArrows: (String) -> Unit,
+    onBackToGame: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    val evalLabel = when {
+        snapshot.evalWhiteMate != null ->
+            if (snapshot.evalWhiteMate > 0) "+M${snapshot.evalWhiteMate}" else "-M${abs(snapshot.evalWhiteMate)}"
+        else -> formatCpScore(snapshot.evalWhiteCp)
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = pal.cardSurface,
+        border = BorderStroke(1.1.dp, pal.secondary.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr("FEN Position Review", "FEN পজিশন বিশ্লেষণ", uiLanguageBn),
+                        color = pal.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = snapshot.engineLabel + " • " + if (snapshot.sideToMoveWhite) {
+                            tr("White to move", "সাদার চাল", uiLanguageBn)
+                        } else {
+                            tr("Black to move", "কালোর চাল", uiLanguageBn)
+                        },
+                        color = pal.textSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pal.primary.copy(alpha = 0.16f))
+                        .border(1.dp, pal.primary.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = evalLabel,
+                        color = pal.primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            // W / D / B horizontal bar
+            val w = snapshot.wdl.whitePct.coerceAtLeast(1)
+            val d = snapshot.wdl.drawPct.coerceAtLeast(1)
+            val b = snapshot.wdl.blackPct.coerceAtLeast(1)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(6.dp))
+            ) {
+                Box(modifier = Modifier.weight(w.toFloat()).fillMaxHeight().background(Color(0xFFF1F5F9)))
+                Box(modifier = Modifier.weight(d.toFloat()).fillMaxHeight().background(Color(0xFF64748B)))
+                Box(modifier = Modifier.weight(b.toFloat()).fillMaxHeight().background(Color(0xFF1E293B)))
+            }
+            Text(
+                text = "W ${snapshot.wdl.whitePct}% · D ${snapshot.wdl.drawPct}% · B ${snapshot.wdl.blackPct}%",
+                color = pal.textMuted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Text(
+                text = snapshot.coachNote,
+                color = pal.textPrimary,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp
+            )
+
+            snapshot.candidates.forEachIndexed { idx, cand ->
+                val cEval = if (cand.evalWhiteMate != null) {
+                    if (cand.evalWhiteMate > 0) "+M${cand.evalWhiteMate}" else "-M${abs(cand.evalWhiteMate)}"
+                } else {
+                    formatCpScore(cand.evalWhiteCp)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(pal.elevatedSurface)
+                        .border(
+                            0.8.dp,
+                            if (idx == 0) pal.primary.copy(alpha = 0.55f) else pal.subtleBorder,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onShowMoveArrows(cand.uci) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "#${idx + 1} ${cand.san}",
+                        color = if (idx == 0) pal.primary else pal.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    if (cand.maiaProbPct != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(pal.secondary.copy(alpha = 0.16f))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Maia ${cand.maiaProbPct}%",
+                                color = pal.secondary,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        text = cand.pvSan,
+                        color = pal.textSecondary,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = cEval,
+                        color = pal.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onBackToGame,
+                shape = RoundedCornerShape(9.dp),
+                color = pal.elevatedSurface,
+                border = BorderStroke(0.8.dp, pal.subtleBorder)
+            ) {
+                Text(
+                    text = tr("Close FEN Card", "FEN কার্ড বন্ধ করুন", uiLanguageBn),
+                    color = pal.textSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
         }
     }
@@ -917,6 +1326,7 @@ private fun SideRingColumn(
 private fun SelectedMoveReportCard(
     move: ReviewedMove,
     uciMoves: List<String>,
+    startFen: String = ChessBoard.startingPosition().toFen(),
     totalPlies: Int,
     expandedExplain: Boolean,
     uiLanguageBn: Boolean,
@@ -930,8 +1340,8 @@ private fun SelectedMoveReportCard(
 ) {
     val pal = LocalMvPalette.current
     val badgeColor = Color(AndroidColor.parseColor(move.classification.colorHex))
-    val (boardBefore, openingMatch) = remember(move.plyIndex, uciMoves) {
-        reconstructBoardBeforePly(uciMoves, move.plyIndex)
+    val (boardBefore, openingMatch) = remember(move.plyIndex, uciMoves, startFen) {
+        reconstructBoardBeforePly(uciMoves, move.plyIndex, startFen)
     }
     val detailedExplain = remember(move, expandedExplain) {
         if (!expandedExplain) ""

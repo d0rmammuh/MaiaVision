@@ -401,5 +401,71 @@ class GameReviewAndTrapV238Test {
         assertTrue(!BotPauseGuard.shouldConfirmNewGameReset(firstSeenMs = 1000L, nowMs = 1120L, debounceMs = 180L))
         assertTrue(BotPauseGuard.shouldConfirmNewGameReset(firstSeenMs = 1000L, nowMs = 1190L, debounceMs = 180L))
     }
+
+    @Test
+    fun v274GameReviewImporterAndMaiaFusionWork() {
+        // 1. Standard PGN with headers, comments, subvariations, castling, and checkmate
+        val pgn = """
+            [Event "Casual Blitz"]
+            [White "Maia"]
+            [Black "Torch"]
+            [Result "1-0"]
+
+            1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 {attacking queen} (3... g6 4. Qf3) 4. Qxf7# 1-0
+        """.trimIndent()
+        val parsedGame = com.maiavision.chess.GameReviewImporter.parseInput(pgn)
+        assertTrue(parsedGame is com.maiavision.chess.ImportedReviewSource.GameMoves)
+        val gameMoves = parsedGame as com.maiavision.chess.ImportedReviewSource.GameMoves
+        assertEquals(listOf("e2e4", "e7e5", "d1h5", "b8c6", "f1c4", "g8f6", "h5f7"), gameMoves.uciMoves)
+        assertEquals("Maia", gameMoves.whiteName)
+        assertEquals("Torch", gameMoves.blackName)
+
+        // 2. Single FEN detection
+        val fen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+        val parsedFen = com.maiavision.chess.GameReviewImporter.parseInput(fen)
+        assertTrue(parsedFen is com.maiavision.chess.ImportedReviewSource.FenPosition)
+
+        // 3. SAN list conversion with castling & disambiguation
+        val sanConverted = com.maiavision.chess.GameReviewImporter.convertSanListToUci(
+            listOf("e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O")
+        )
+        assertEquals(9, sanConverted.size)
+        assertEquals("e1g1", sanConverted.last())
+
+        // 4. Hybrid MaiaReviewFusion: tactical mate overrides neural eval; quiet positions favor Maia Torch
+        val maiaSample = com.maiavision.chess.MaiaReviewBoardEval(
+            whiteCp = 120,
+            stmWinProb = 0.61f,
+            topMoveUci = "d2d4",
+            topMoveProb = 0.52f
+        )
+        val (mateCp, mateN) = com.maiavision.chess.MaiaReviewFusion.blendEvalForPosition(
+            tacticalWhiteCp = 19998,
+            tacticalWhiteMate = 2,
+            maiaEval = maiaSample
+        )
+        assertEquals(19000, mateCp)
+        assertEquals(2, mateN)
+
+        val (quietCp, quietMate) = com.maiavision.chess.MaiaReviewFusion.blendEvalForPosition(
+            tacticalWhiteCp = 40,
+            tacticalWhiteMate = null,
+            maiaEval = maiaSample
+        )
+        assertEquals(null, quietMate)
+        assertTrue("Quiet blend should lean toward Maia Master (98cp)", quietCp in 90..105)
+
+        // 5. Full game analysis from imported UCI moves completes cleanly
+        val tracker = GameReviewTracker()
+        tracker.loadMovesSnapshot(gameMoves.uciMoves, gameMoves.startBoard, "Maia vs Torch")
+        val summary = tracker.computeFullGameAnalysis(
+            movesSnapshot = gameMoves.uciMoves,
+            searchDepth = 2,
+            reviewEngineLabel = "Maia Torch • 2600"
+        )
+        assertTrue(summary.fullGameAnalyzed)
+        assertEquals(7, summary.moveCount)
+        assertEquals("Maia Torch • 2600", summary.reviewEngineLabel)
+    }
 }
 

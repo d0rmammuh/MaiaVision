@@ -89,6 +89,49 @@ internal object ChessSiteDomBridge {
             "if (moves && moves[$plyIndex]) { moves[$plyIndex].click(); return 'ok'; } return 'none'; })();"
     }
 
+    fun buildExtractGameForReviewJs(): String = """
+        (function(){
+          try {
+            var pgn = '';
+            var sanMoves = [];
+            var boards = document.querySelectorAll('wc-chess-board, chess-board, [data-cy="board"]');
+            for (var i = 0; i < boards.length; i++) {
+              var g = boards[i] && boards[i].game;
+              if (g && typeof g.getPGN === 'function') {
+                var raw = g.getPGN();
+                if (raw && String(raw).trim().length > 2) { pgn = String(raw); break; }
+              }
+            }
+            if (!pgn) {
+              var nodes = document.querySelectorAll('wc-simple-move-list .node, .move-list .node, .vertical-move-list .node, [data-ply].node');
+              if (nodes && nodes.length > 0) {
+                nodes.forEach(function(n) {
+                  var fig = n.querySelector('[data-figurine]');
+                  var figCh = fig ? (fig.getAttribute('data-figurine') || '') : '';
+                  var txt = (n.textContent || '').replace(/\s+/g, '').trim();
+                  if (figCh && txt && txt.indexOf(figCh) !== 0 && !/^[NBRQK]/.test(txt) && txt.indexOf('O-') !== 0) {
+                    txt = figCh + txt;
+                  }
+                  if (txt) sanMoves.push(txt);
+                });
+              }
+            }
+            if (!pgn && sanMoves.length === 0) {
+              var lichessNodes = document.querySelectorAll('l4x kwdb, .tview2 move, .analyse__moves move, rm6 u8t');
+              if (lichessNodes && lichessNodes.length > 0) {
+                lichessNodes.forEach(function(n) {
+                  var t = (n.textContent || '').replace(/\s+/g, '').trim();
+                  if (t && !/^\d+\.+$/.test(t)) sanMoves.push(t);
+                });
+              }
+            }
+            return JSON.stringify({ pgn: pgn, sanMoves: sanMoves });
+          } catch (e) {
+            return JSON.stringify({ pgn: '', sanMoves: [] });
+          }
+        })();
+    """.trimIndent()
+
     fun buildChessComMoveJs(fromAlg: String, toAlg: String, promotionChar: String, animate: Boolean): String = """
         (function(){
           try {

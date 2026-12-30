@@ -10,6 +10,7 @@ import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
 import com.maiavision.chess.WdlProbs
 import com.maiavision.chess.Color
+import com.maiavision.chess.MaiaReviewBoardEval
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.Piece
@@ -1092,6 +1093,178 @@ class Maia3Engine : AutoCloseable {
                 ).firstOrNull()?.move
             }
             singleVals[i] to reply
+        }
+    }
+
+    /**
+     * Evaluates a sequence of game positions using Maia-3 at Master ELO ([targetElo], default 2600)
+     * in compact batches for Chess.com "Torch Human"-style Game Review without blocking live UI.
+     */
+    suspend fun evaluateBoardsForReview(
+        boards: List<ChessBoard>,
+        targetElo: Int = 2600,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): List<MaiaReviewBoardEval?> {
+        if (boards.isEmpty() || !isLoaded) return List(boards.size) { null }
+        val clampedElo = targetElo.coerceIn(600, 2600)
+        val total = boards.size
+        val results = arrayOfNulls<MaiaReviewBoardEval?>(total)
+        val chunkSize = if (supportsDynamicBatch) 8 else 1
+
+        var idx = 0
+        while (idx < total) {
+            kotlinx.coroutines.currentCoroutineContext().let { ctx ->
+                if (!ctx[kotlinx.coroutines.Job]?.isActive.let { it == true }) {
+                    throw kotlinx.coroutines.CancellationException()
+                }
+            }
+            val end = minOf(idx + chunkSize, total)
+            mutex.withLock {
+                val activeSession = session ?: return results.toList()
+                val env = ortEnv ?: return results.toList()
+                val batch = end - idx
+                val tokenList = ArrayList<FloatArray>(batch)
+                val subBoards = ArrayList<ChessBoard>(batch)
+                for (i in idx until end) {
+                    val b = boards[i]
+                    val hist = boards.subList((i - 7).coerceAtLeast(0), i + 1)
+                    tokenList.add(encodeTokens(b, hist, tokenChannels, b.sideToMove == Color.BLACK))
+                    subBoards.add(b)
+                }
+                val batchOut = runReviewBatchChunk(env, activeSession, tokenList, subBoards, clampedElo)
+                for (k in 0 until batch) {
+                    results[idx + k] = batchOut?.getOrNull(k)
+                }
+            }
+            idx = end
+            onProgress?.invoke(idx, total)
+        }
+        return results.toList()
+    }
+
+    private fun runReviewBatchChunk(
+        env: OrtEnvironment,
+        session: OrtSession,
+        tokenList: List<FloatArray>,
+        boards: List<ChessBoard>,
+        reviewElo: Int
+    ): List<MaiaReviewBoardEval?>? {
+        val batch = tokenList.size
+        if (batch == 0) return null
+        val singleSize = tokenList[0].size
+        val vName = valueOutputName
+        val canBatch = supportsDynamicBatch || batch == 1
+
+        if (canBatch) {
+            val flat = FloatArray(singleSize * batch)
+            for (i in 0 until batch) {
+                System.arraycopy(tokenList[i], 0, flat, i * singleSize, singleSize)
+            }
+            val inputs = LinkedHashMap<String, OnnxTensor>(3)
+            val created = ArrayList<OnnxTensor>(3)
+            try {
+                val tok = OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), longArrayOf(batch.toLong(), 64L, tokenChannels.toLong()))
+                created.add(tok)
+                inputs[tokenInputName] = tok
+                selfEloInputName?.let { name ->
+                    val t = createRepeatedEloTensor(env, reviewElo, batch, eloIsInt64)
+                    created.add(t)
+                    inputs[name] = t
+                }
+                oppoEloInputName?.let { name ->
+                    val t = createRepeatedEloTensor(env, reviewElo, batch, eloIsInt64)
+                    created.add(t)
+                    inputs[name] = t
+                }
+                session.run(inputs).use { result ->
+                    val polRaw = result.get(policyOutputName).orElse(result[0]).value
+                    val polBatch = when (polRaw) {
+                        is Array<*> -> polRaw.map { it as? FloatArray }
+                        is FloatArray -> if (batch == 1) listOf(polRaw) else null
+                        else -> null
+                    }
+                    val valRaw = vName?.let { result.get(it).orElse(null)?.value }
+                    val valBatch = when (valRaw) {
+                        is Array<*> -> valRaw.map { it as? FloatArray }
+                        is FloatArray -> if (batch == 1) listOf(valRaw) else null
+                        else -> null
+                    }
+                    if (polBatch != null && polBatch.size >= batch) {
+                        return List(batch) { i ->
+                            val b = boards[i]
+                            val legal = MoveGenerator.generateLegalMoves(b)
+                            if (legal.isEmpty()) return@List null
+                            val pLogits = polBatch[i] ?: return@List null
+                            val top2 = selectTopKLegalMoves(pLogits, legal, b.sideToMove == Color.BLACK, reviewElo, EngineSource.MAIA_ELO_1, 2)
+                            val vLogits = valBatch?.getOrNull(i)
+                            val stmWinProb = if (vLogits != null) valueLogitsToWinProb(vLogits) else 0.5f
+                            val whiteExpected = (if (b.sideToMove == Color.WHITE) stmWinProb else 1f - stmWinProb)
+                                .toDouble().coerceIn(0.015, 0.985)
+                            val whiteCp = (-ln((1.0 - whiteExpected) / whiteExpected) / 0.00368208)
+                                .roundToInt().coerceIn(-1200, 1200)
+                            MaiaReviewBoardEval(
+                                whiteCp = whiteCp,
+                                stmWinProb = stmWinProb,
+                                topMoveUci = top2.getOrNull(0)?.move?.toUci(),
+                                topMoveProb = top2.getOrNull(0)?.probability ?: 0f,
+                                secondMoveUci = top2.getOrNull(1)?.move?.toUci(),
+                                secondMoveProb = top2.getOrNull(1)?.probability ?: 0f
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                supportsDynamicBatch = false
+            } finally {
+                created.forEach { runCatching { it.close() } }
+            }
+        }
+
+        // Batch=1 sequential fallback
+        return List(batch) { i ->
+            val b = boards[i]
+            val legal = MoveGenerator.generateLegalMoves(b)
+            if (legal.isEmpty()) return@List null
+            val inputs = LinkedHashMap<String, OnnxTensor>(3)
+            val created = ArrayList<OnnxTensor>(3)
+            try {
+                val tok = OnnxTensor.createTensor(env, FloatBuffer.wrap(tokenList[i]), longArrayOf(1L, 64L, tokenChannels.toLong()))
+                created.add(tok)
+                inputs[tokenInputName] = tok
+                selfEloInputName?.let { name ->
+                    val t = createEloTensor(env, reviewElo, eloIsInt64)
+                    created.add(t)
+                    inputs[name] = t
+                }
+                oppoEloInputName?.let { name ->
+                    val t = createEloTensor(env, reviewElo, eloIsInt64)
+                    created.add(t)
+                    inputs[name] = t
+                }
+                session.run(inputs).use { result ->
+                    val pLogits = extractLogits1D(result.get(policyOutputName).orElse(result[0]).value)
+                        ?: return@List null
+                    val top2 = selectTopKLegalMoves(pLogits, legal, b.sideToMove == Color.BLACK, reviewElo, EngineSource.MAIA_ELO_1, 2)
+                    val vLogits = vName?.let { vn -> extractLogits1D(result.get(vn).orElse(null)?.value) }
+                    val stmWinProb = if (vLogits != null) valueLogitsToWinProb(vLogits) else 0.5f
+                    val whiteExpected = (if (b.sideToMove == Color.WHITE) stmWinProb else 1f - stmWinProb)
+                        .toDouble().coerceIn(0.015, 0.985)
+                    val whiteCp = (-ln((1.0 - whiteExpected) / whiteExpected) / 0.00368208)
+                        .roundToInt().coerceIn(-1200, 1200)
+                    MaiaReviewBoardEval(
+                        whiteCp = whiteCp,
+                        stmWinProb = stmWinProb,
+                        topMoveUci = top2.getOrNull(0)?.move?.toUci(),
+                        topMoveProb = top2.getOrNull(0)?.probability ?: 0f,
+                        secondMoveUci = top2.getOrNull(1)?.move?.toUci(),
+                        secondMoveProb = top2.getOrNull(1)?.probability ?: 0f
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                created.forEach { runCatching { it.close() } }
+            }
         }
     }
 
