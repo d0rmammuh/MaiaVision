@@ -9,6 +9,10 @@ on:
 
 permissions:
   contents: write
+  actions: write
+
+env:
+  NODE_OPTIONS: --no-deprecation
 
 jobs:
   build:
@@ -60,13 +64,6 @@ jobs:
       - name: Prepare Direct Release APK
         run: cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.version.outputs.apk_file }}"
 
-      - name: Upload Direct APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MaiaVision-${{ steps.version.outputs.version_name }}-apk
-          path: ${{ steps.version.outputs.apk_file }}
-          retention-days: 30
-
       - name: Publish Direct APK to GitHub Releases
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
@@ -77,3 +74,23 @@ jobs:
           files: ${{ steps.version.outputs.apk_file }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prune old workflow artifacts
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IDS=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '.artifacts[2:][].id' || true)
+          for id in $IDS; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/${id}" --silent || true
+          done
+
+      - name: Upload Direct APK artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaiaVision-${{ steps.version.outputs.version_name }}-apk
+          path: ${{ steps.version.outputs.apk_file }}
+          retention-days: 2
