@@ -15,8 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -69,15 +69,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -91,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import com.maiavision.assets.MaiaModelSlot
 import com.maiavision.engine.MaiaDiagnosticsSnapshot
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.hypot
 
 // Shared dock card width upper bound so BotQuickBar and MaiaCommandPillV2 align cleanly without overflowing 360dp phones.
 internal val CommandDockCardWidth = 366.dp
@@ -124,6 +130,93 @@ internal enum class FloatingPanelMode(val label: String) {
     }
 }
 
+/**
+ * Tracks finger movement in root/screen coordinates instead of local offset coordinates so
+ * dragging an `.offset`-positioned overlay never oscillates, and consumes in Initial pass only
+ * after exceeding touchSlop so child buttons remain cleanly tappable.
+ */
+internal fun Modifier.draggableOverlayInRoot(
+    enabled: Boolean = true,
+    onDragStart: () -> Unit = {},
+    onDragDelta: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit = {}
+): Modifier = if (!enabled) this else composed {
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    val currentOnStart by rememberUpdatedState(onDragStart)
+    val currentOnDelta by rememberUpdatedState(onDragDelta)
+    val currentOnEnd by rememberUpdatedState(onDragEnd)
+    this
+        .onGloballyPositioned { coords ->
+            rootOrigin = coords.positionInRoot()
+        }
+        .pointerInput(Unit) {
+            val touchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var activeId = down.id
+                val startRoot = rootOrigin + down.position
+                var lastRoot = startRoot
+                var dragging = false
+                var sawMultiTouch = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) {
+                            if (dragging) {
+                                event.changes.forEach { it.consume() }
+                            }
+                            break
+                        }
+                        if (pressed.size > 1) {
+                            sawMultiTouch = true
+                            if (dragging) {
+                                dragging = false
+                                currentOnEnd()
+                            }
+                            lastRoot = rootOrigin + pressed.first().position
+                            continue
+                        }
+                        if (sawMultiTouch) {
+                            lastRoot = rootOrigin + pressed.first().position
+                            continue
+                        }
+                        val change = pressed.first()
+                        if (change.id != activeId) {
+                            activeId = change.id
+                            lastRoot = rootOrigin + change.position
+                            continue
+                        }
+                        val curRoot = rootOrigin + change.position
+                        if (!dragging) {
+                            val moved = hypot(curRoot.x - startRoot.x, curRoot.y - startRoot.y)
+                            if (moved > touchSlop) {
+                                dragging = true
+                                currentOnStart()
+                                val dx = curRoot.x - lastRoot.x
+                                val dy = curRoot.y - lastRoot.y
+                                lastRoot = curRoot
+                                change.consume()
+                                if (dx != 0f || dy != 0f) currentOnDelta(dx, dy)
+                            }
+                        } else {
+                            val dx = curRoot.x - lastRoot.x
+                            val dy = curRoot.y - lastRoot.y
+                            lastRoot = curRoot
+                            change.consume()
+                            if (dx != 0f || dy != 0f) currentOnDelta(dx, dy)
+                        }
+                    }
+                } finally {
+                    if (dragging) {
+                        currentOnEnd()
+                    }
+                }
+            }
+        }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FloatingPanelDragHandle(
     mode: FloatingPanelMode,
@@ -143,19 +236,10 @@ internal fun FloatingPanelDragHandle(
         border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.85f)),
         shadowElevation = 6.dp,
         modifier = modifier
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragEnd = { onDragEnd() },
-                    onDragCancel = { onDragEnd() }
-                ) { change, dragAmount ->
-                    change.consume()
-                    onDragDelta(dragAmount.x, dragAmount.y)
-                }
-            }
     ) {
         Row(
             modifier = Modifier
-                .padding(horizontal = 11.dp, vertical = 5.dp),
+                .padding(horizontal = 13.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -172,24 +256,30 @@ internal fun FloatingPanelDragHandle(
                     .clip(CircleShape)
                     .background(pal.primary.copy(alpha = 0.55f))
             )
-            Text(
-                text = "${mode.label} · ${pct}%",
-                style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
-                color = pal.textSecondary,
-                maxLines = 1,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable { onCycleMode() }
+                    .combinedClickable(
+                        onClick = onCycleMode,
+                        onLongClick = onResetPosition
+                    )
                     .padding(horizontal = 4.dp, vertical = 1.dp)
-            )
-            Icon(
-                imageVector = if (mode == FloatingPanelMode.MINIMIZED) Icons.Rounded.OpenInFull else Icons.Rounded.CloseFullscreen,
-                contentDescription = "Resize panel",
-                tint = pal.primary,
-                modifier = Modifier
-                    .size(15.dp)
-                    .clickable { onCycleMode() }
-            )
+            ) {
+                Text(
+                    text = "${mode.label} · ${pct}%",
+                    style = mvType.numericCaption.copy(fontWeight = FontWeight.SemiBold),
+                    color = pal.textSecondary,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = if (mode == FloatingPanelMode.MINIMIZED) Icons.Rounded.OpenInFull else Icons.Rounded.CloseFullscreen,
+                    contentDescription = "Resize panel",
+                    tint = pal.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
         }
     }
 }
@@ -354,26 +444,6 @@ internal fun MaiaCommandPillV2(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(pal.elevatedSurface)
                                     .border(0.9.dp, pal.primary.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
-                                    .pointerInput(gestureLayerEnabled) {
-                                        if (!gestureLayerEnabled) return@pointerInput
-                                        var horizontal = 0f
-                                        var flippedThisGesture = false
-                                        detectHorizontalDragGestures(
-                                            onDragStart = {
-                                                horizontal = 0f
-                                                flippedThisGesture = false
-                                            },
-                                            onHorizontalDrag = { change, drag ->
-                                                change.consume()
-                                                horizontal += drag
-                                                if (!flippedThisGesture && kotlin.math.abs(horizontal) > 90f) {
-                                                    flippedThisGesture = true
-                                                    onWakeDock()
-                                                    onToggleFlip()
-                                                }
-                                            }
-                                        )
-                                    }
                                     .combinedClickable(
                                         onClick = { onWakeDock(); onOpenEngineSettings() },
                                         onDoubleClick = { onWakeDock(); if (gestureLayerEnabled) onToggleArrows() else onCycleSlot() },

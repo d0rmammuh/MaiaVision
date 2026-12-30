@@ -205,20 +205,17 @@ internal fun MovableBookIndicatorBar(
                 val b = coords.boundsInRoot()
                 onBoundsChanged(android.graphics.RectF(b.left, b.top, b.right, b.bottom))
             }
-            .pointerInput(defaultX, defaultY, overlaySize, barSize) {
-                detectDragGestures(
-                    onDragEnd = { onSaveOffset(dragDx, dragDy) },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        val maxX = (overlaySize.width - barW - 8f).coerceAtLeast(8f)
-                        val maxY = (overlaySize.height - barH - 8f).coerceAtLeast(8f)
-                        val nx = (defaultX + dragDx + amount.x).coerceIn(8f, maxX) - defaultX
-                        val ny = (defaultY + dragDy + amount.y).coerceIn(8f, maxY) - defaultY
-                        dragDx = nx
-                        dragDy = ny
-                    }
-                )
-            }
+            .draggableOverlayInRoot(
+                onDragDelta = { dx, dy ->
+                    val maxX = (overlaySize.width - barW - 8f).coerceAtLeast(8f)
+                    val maxY = (overlaySize.height - barH - 8f).coerceAtLeast(8f)
+                    val nx = (defaultX + dragDx + dx).coerceIn(8f, maxX) - defaultX
+                    val ny = (defaultY + dragDy + dy).coerceIn(8f, maxY) - defaultY
+                    dragDx = nx
+                    dragDy = ny
+                },
+                onDragEnd = { onSaveOffset(dragDx, dragDy) }
+            )
             .combinedClickable(
                 onClick = { onOpenPlayTab() },
                 onDoubleClick = {

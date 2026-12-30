@@ -219,15 +219,16 @@ internal fun WebStudioHudOverlay(
         label = "floatingPanelScale"
     )
     var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+    var dockContainerSize by remember { mutableStateOf(IntSize.Zero) }
     var dockSize by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(
-        state.savedDockX, state.savedDockY, overlaySize, dockSize,
-        state.ownClockRectPx, state.oppClockRectPx
-    ) {
-        val (cx, cy) = DockGeometry.clampStrictScreenAndClockOffset(
+    var isDraggingDock by remember { mutableStateOf(false) }
+    LaunchedEffect(state.savedDockX, state.savedDockY, dockContainerSize, overlaySize, dockSize) {
+        if (isDraggingDock) return@LaunchedEffect
+        val containerW = dockContainerSize.width.takeIf { it > 0 } ?: overlaySize.width
+        val containerH = dockContainerSize.height.takeIf { it > 0 } ?: overlaySize.height
+        val (cx, cy) = DockGeometry.clampFreeScreenOffset(
             state.savedDockX, state.savedDockY,
-            overlaySize.width, overlaySize.height, dockSize.width, dockSize.height,
-            state.ownClockRectPx, state.oppClockRectPx
+            containerW, containerH, dockSize.width, dockSize.height
         )
         dockOffsetX = cx
         dockOffsetY = cy
@@ -403,6 +404,7 @@ internal fun WebStudioHudOverlay(
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(if (isPhonePortrait && state.isPanelOpen) 0.dp else 10.dp)
+                    .onSizeChanged { dockContainerSize = it }
             ) {
                 var selectedSettingsTab by remember { mutableIntStateOf(0) }
                 val baseDensity = LocalDensity.current
@@ -426,7 +428,28 @@ internal fun WebStudioHudOverlay(
                             onReportOverlayBounds("dock", RectF(b.left, b.top, b.right, b.bottom))
                         }
                         .alpha(dockAlpha)
-                        .pointerInput(overlaySize, dockSize, state.ownClockRectPx, state.oppClockRectPx) {
+                        .draggableOverlayInRoot(
+                            onDragStart = {
+                                isDraggingDock = true
+                                wakeDock()
+                            },
+                            onDragDelta = { dx, dy ->
+                                wakeDock()
+                                val containerW = dockContainerSize.width.takeIf { it > 0 } ?: overlaySize.width
+                                val containerH = dockContainerSize.height.takeIf { it > 0 } ?: overlaySize.height
+                                val (nx, ny) = DockGeometry.clampFreeScreenOffset(
+                                    dockOffsetX + dx, dockOffsetY + dy,
+                                    containerW, containerH, dockSize.width, dockSize.height
+                                )
+                                dockOffsetX = nx
+                                dockOffsetY = ny
+                            },
+                            onDragEnd = {
+                                isDraggingDock = false
+                                onSaveDockOffset(dockOffsetX, dockOffsetY)
+                            }
+                        )
+                        .pointerInput(dockContainerSize, overlaySize, dockSize) {
                             awaitPointerEventScope {
                                 var wasPinching = false
                                 while (true) {
@@ -444,10 +467,11 @@ internal fun WebStudioHudOverlay(
                                         }
                                     } else if (wasPinching) {
                                         wasPinching = false
-                                        val (cx, cy) = DockGeometry.clampStrictScreenAndClockOffset(
+                                        val containerW = dockContainerSize.width.takeIf { it > 0 } ?: overlaySize.width
+                                        val containerH = dockContainerSize.height.takeIf { it > 0 } ?: overlaySize.height
+                                        val (cx, cy) = DockGeometry.clampFreeScreenOffset(
                                             dockOffsetX, dockOffsetY,
-                                            overlaySize.width, overlaySize.height, dockSize.width, dockSize.height,
-                                            state.ownClockRectPx, state.oppClockRectPx
+                                            containerW, containerH, dockSize.width, dockSize.height
                                         )
                                         dockOffsetX = cx
                                         dockOffsetY = cy
@@ -485,18 +509,7 @@ internal fun WebStudioHudOverlay(
                                 panelScale = 1.0f
                                 onSaveDockOffset(0f, 0f)
                                 onSaveFloatingPanelConfig(1.0f, FloatingPanelMode.EXPANDED.name)
-                            },
-                            onDragDelta = { dx, dy ->
-                                wakeDock()
-                                val (nx, ny) = DockGeometry.clampStrictScreenAndClockOffset(
-                                    dockOffsetX + dx, dockOffsetY + dy,
-                                    overlaySize.width, overlaySize.height, dockSize.width, dockSize.height,
-                                    state.ownClockRectPx, state.oppClockRectPx
-                                )
-                                dockOffsetX = nx
-                                dockOffsetY = ny
-                            },
-                            onDragEnd = { onSaveDockOffset(dockOffsetX, dockOffsetY) }
+                            }
                         )
                     }
 
@@ -896,17 +909,14 @@ private fun StealthMasterToggleFab(
                 onBoundsChanged(RectF(b.left, b.top, b.right, b.bottom))
             }
             .alpha(safeOpacity)
-            .pointerInput(overlaySize, fabSize) {
-                detectDragGestures(
-                    onDragEnd = { onSaveOffset(fabOffsetX, fabOffsetY) },
-                    onDragCancel = { onSaveOffset(fabOffsetX, fabOffsetY) }
-                ) { change, dragAmount ->
-                    change.consume()
-                    val (nx, ny) = clampFab(fabOffsetX + dragAmount.x, fabOffsetY + dragAmount.y)
+            .draggableOverlayInRoot(
+                onDragDelta = { dx, dy ->
+                    val (nx, ny) = clampFab(fabOffsetX + dx, fabOffsetY + dy)
                     fabOffsetX = nx
                     fabOffsetY = ny
-                }
-            }
+                },
+                onDragEnd = { onSaveOffset(fabOffsetX, fabOffsetY) }
+            )
             .isolateOverlayTouches()
     ) {
         Box(contentAlignment = Alignment.Center) {

@@ -414,15 +414,10 @@ internal fun ProSettingsDrawer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pointerInput(Unit) {
-                                detectDragGestures(
-                                    onDragEnd = { onDragPanelEnd() },
-                                    onDragCancel = { onDragPanelEnd() }
-                                ) { change, dragAmount ->
-                                    change.consume()
-                                    onDragPanelDelta(dragAmount.x, dragAmount.y)
-                                }
-                            }
+                            .draggableOverlayInRoot(
+                                onDragDelta = onDragPanelDelta,
+                                onDragEnd = onDragPanelEnd
+                            )
                             .padding(top = 7.dp, bottom = 3.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -458,15 +453,10 @@ internal fun ProSettingsDrawer(
                     when (sub) {
                         ProSubScreen.MAIN -> {
                             val headerDragMod = if (!isDockedPanel) {
-                                Modifier.pointerInput(isDockedPanel) {
-                                    detectDragGestures(
-                                        onDragEnd = { onDragPanelEnd() },
-                                        onDragCancel = { onDragPanelEnd() }
-                                    ) { change, dragAmount ->
-                                        change.consume()
-                                        onDragPanelDelta(dragAmount.x, dragAmount.y)
-                                    }
-                                }
+                                Modifier.draggableOverlayInRoot(
+                                    onDragDelta = onDragPanelDelta,
+                                    onDragEnd = onDragPanelEnd
+                                )
                             } else Modifier
                             Column(
                                 modifier = Modifier

@@ -27,6 +27,27 @@ internal object DockGeometry {
     }
 
     /**
+     * Clamps the bottom-right-aligned floating panel strictly within the container viewport
+     * without auto-jumping away from DOM clocks, so the user can place the panel anywhere.
+     */
+    fun clampFreeScreenOffset(
+        dx: Float,
+        dy: Float,
+        containerW: Int,
+        containerH: Int,
+        dockW: Int,
+        dockH: Int,
+        edgeMarginPx: Float = 0f
+    ): Pair<Float, Float> {
+        if (containerW <= 0 || containerH <= 0 || dockW <= 0 || dockH <= 0) {
+            return dx to dy
+        }
+        val minX = -(containerW - dockW - edgeMarginPx * 2f).coerceAtLeast(0f)
+        val minY = -(containerH - dockH - edgeMarginPx * 2f).coerceAtLeast(0f)
+        return dx.coerceIn(minX, 0f) to dy.coerceIn(minY, 0f)
+    }
+
+    /**
      * Strictly clamps the bottom-right-aligned floating panel within screen margins
      * (never allowing any edge off-screen) and nudges vertically away from DOM clocks.
      */

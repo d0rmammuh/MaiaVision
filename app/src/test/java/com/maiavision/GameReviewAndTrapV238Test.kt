@@ -314,5 +314,30 @@ class GameReviewAndTrapV238Test {
         assertEquals(FloatingPanelMode.COMPACT, FloatingPanelMode.fromScale(0.65f))
         assertEquals(FloatingPanelMode.MINIMIZED, FloatingPanelMode.fromScale(0.45f))
     }
+
+    @Test
+    fun v271FreeScreenDragAllowsAllCornersWithoutClockSnap() {
+        val (topLeftX, topLeftY) = DockGeometry.clampFreeScreenOffset(
+            dx = -1800f,
+            dy = -1400f,
+            containerW = 1600,
+            containerH = 1000,
+            dockW = 360,
+            dockH = 220
+        )
+        assertEquals(-1240f, topLeftX, 0.01f)
+        assertEquals(-780f, topLeftY, 0.01f)
+
+        val (midX, midY) = DockGeometry.clampFreeScreenOffset(
+            dx = -500f,
+            dy = -350f,
+            containerW = 1600,
+            containerH = 1000,
+            dockW = 360,
+            dockH = 220
+        )
+        assertEquals(-500f, midX, 0.01f)
+        assertEquals(-350f, midY, 0.01f)
+    }
 }
 

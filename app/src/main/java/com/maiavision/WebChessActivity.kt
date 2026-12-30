@@ -3863,16 +3863,10 @@ class WebChessActivity : ComponentActivity() {
 
     private fun saveDockOffset(dx: Float, dy: Float) {
         val container = rootContainerRef
-        val density = resources.displayMetrics.density
         val (cx, cy) = if (container != null && container.width > 0 && container.height > 0) {
-            val scale = currentPrefs.floatingPanelScale.coerceIn(0.50f, 1.25f)
-            DockGeometry.clampStrictScreenAndClockOffset(
-                dx, dy, container.width, container.height,
-                (366f * scale * density).roundToInt(), (260f * scale * density).roundToInt(),
-                hudState.ownClockRectPx, hudState.oppClockRectPx
-            )
+            dx.coerceIn(-container.width.toFloat(), 0f) to dy.coerceIn(-container.height.toFloat(), 0f)
         } else {
-            dx.coerceIn(-600f, 0f) to dy.coerceIn(-900f, 0f)
+            dx.coerceIn(-4000f, 0f) to dy.coerceIn(-4000f, 0f)
         }
         getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
             .putFloat("dock_offset_x", cx)
