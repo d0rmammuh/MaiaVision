@@ -296,7 +296,10 @@ internal data class WebHudUiState(
     val fenReviewSnapshot: FenReviewSnapshot? = null,
     val customReviewImportActive: Boolean = false,
     val reviewImportError: String? = null,
-    val reviewSettings: ReviewEngineSettings = ReviewEngineSettings()
+    val reviewSettings: ReviewEngineSettings = ReviewEngineSettings(),
+    val detectedTimeControlBucket: com.maiavision.data.TimeControlBucket = com.maiavision.data.TimeControlBucket.BLITZ,
+    val autoNextMatchCountdownLabel: String? = null,
+    val autoGamesPlayedSession: Int = 0
 )
 
 internal enum class ReviewEngineKind(val label: String) {
@@ -340,7 +343,9 @@ internal data class BoardBridgePayload(
     val oppClockLeft: Double = 0.0,
     val oppClockTop: Double = 0.0,
     val oppClockRight: Double = 0.0,
-    val oppClockBottom: Double = 0.0
+    val oppClockBottom: Double = 0.0,
+    val gameOver: Boolean = false,
+    val gameResultText: String = ""
 )
 
 internal enum class BotPauseSource {
@@ -373,6 +378,18 @@ internal object BotPauseGuard {
             pauseSource == BotPauseSource.GAME_REVIEW &&
             !reviewStillOpen &&
             !manualTurnOverrideActive
+    }
+
+    fun canAutoResumeOnNewGame(
+        botEnabled: Boolean,
+        botPaused: Boolean,
+        pauseSource: BotPauseSource,
+        autoStartNewGame: Boolean
+    ): Boolean {
+        if (!botEnabled || !botPaused || !autoStartNewGame) return false
+        return pauseSource == BotPauseSource.GAME_FINISHED ||
+            pauseSource == BotPauseSource.NEW_GAME ||
+            pauseSource == BotPauseSource.MOVE_UNCONFIRMED
     }
 
     fun decideUnconfirmedMoveAction(consecutiveAttemptsForSameFen: Int): UnconfirmedMoveAction {

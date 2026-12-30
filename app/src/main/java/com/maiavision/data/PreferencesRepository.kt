@@ -70,6 +70,91 @@ enum class PremoveMode(val label: String) {
     }
 }
 
+enum class TimeControlBucket(val shortLabel: String, val bnLabel: String) {
+    BULLET("Bullet", "বুলেট"),
+    BLITZ("Blitz", "ব্লিটজ"),
+    RAPID("Rapid", "র‍্যাপিড")
+}
+
+enum class AutoNextMatchMode(val label: String, val bnLabel: String) {
+    OFF("Off", "বন্ধ"),
+    NEW_MATCH("New Game", "নতুন ম্যাচ"),
+    REMATCH("Rematch", "রিম্যাচ");
+
+    companion object {
+        fun fromString(value: String?): AutoNextMatchMode =
+            entries.firstOrNull { it.name == value } ?: OFF
+    }
+}
+
+data class TimeControlTimingProfile(
+    val bucket: TimeControlBucket,
+    val baseDelayMs: Int,
+    val minDelayMs: Int,
+    val maxDelayMs: Int,
+    val quickRecaptureMs: Int,
+    val thinkSpikeChancePct: Int,
+    val thinkSpikeMaxMs: Int,
+    val scrambleThresholdSec: Int,
+    val scrambleScalePct: Int
+) {
+    fun sanitized(): TimeControlTimingProfile {
+        val cleanMin = minDelayMs.coerceIn(20, 4000)
+        val cleanMax = maxDelayMs.coerceIn(cleanMin + 60, 15_000)
+        val cleanBase = baseDelayMs.coerceIn(cleanMin, cleanMax)
+        val cleanRecap = quickRecaptureMs.coerceIn(20, cleanBase)
+        val cleanSpikeMax = thinkSpikeMaxMs.coerceIn(cleanMax.coerceAtMost(200), 20_000)
+        return copy(
+            baseDelayMs = cleanBase,
+            minDelayMs = cleanMin,
+            maxDelayMs = cleanMax,
+            quickRecaptureMs = cleanRecap,
+            thinkSpikeChancePct = thinkSpikeChancePct.coerceIn(0, 45),
+            thinkSpikeMaxMs = cleanSpikeMax,
+            scrambleThresholdSec = scrambleThresholdSec.coerceIn(5, 90),
+            scrambleScalePct = scrambleScalePct.coerceIn(20, 90)
+        )
+    }
+
+    companion object {
+        fun defaultFor(bucket: TimeControlBucket): TimeControlTimingProfile = when (bucket) {
+            TimeControlBucket.BULLET -> TimeControlTimingProfile(
+                bucket = TimeControlBucket.BULLET,
+                baseDelayMs = 160,
+                minDelayMs = 45,
+                maxDelayMs = 680,
+                quickRecaptureMs = 75,
+                thinkSpikeChancePct = 8,
+                thinkSpikeMaxMs = 850,
+                scrambleThresholdSec = 15,
+                scrambleScalePct = 42
+            )
+            TimeControlBucket.BLITZ -> TimeControlTimingProfile(
+                bucket = TimeControlBucket.BLITZ,
+                baseDelayMs = 650,
+                minDelayMs = 140,
+                maxDelayMs = 2600,
+                quickRecaptureMs = 240,
+                thinkSpikeChancePct = 14,
+                thinkSpikeMaxMs = 4200,
+                scrambleThresholdSec = 25,
+                scrambleScalePct = 48
+            )
+            TimeControlBucket.RAPID -> TimeControlTimingProfile(
+                bucket = TimeControlBucket.RAPID,
+                baseDelayMs = 1450,
+                minDelayMs = 280,
+                maxDelayMs = 5500,
+                quickRecaptureMs = 380,
+                thinkSpikeChancePct = 22,
+                thinkSpikeMaxMs = 9500,
+                scrambleThresholdSec = 45,
+                scrambleScalePct = 55
+            )
+        }
+    }
+}
+
 enum class SpeedPreset(
     val shortLabel: String,
     val pollingMs: Int,
@@ -124,7 +209,13 @@ data class OverlayPreferences(
     val botMoveDelayMs: Int = 1200,
     val botBlunderGuard: Boolean = true,
     val botHumanVariation: Boolean = true,
-    val botAutoStartNewGame: Boolean = false,
+    val botAutoStartNewGame: Boolean = true,
+    val autoNextMatchMode: AutoNextMatchMode = AutoNextMatchMode.OFF,
+    val autoNextMatchDelayMs: Int = 2500,
+    val maxAutoMatches: Int = 0,
+    val bulletTiming: TimeControlTimingProfile = TimeControlTimingProfile.defaultFor(TimeControlBucket.BULLET),
+    val blitzTiming: TimeControlTimingProfile = TimeControlTimingProfile.defaultFor(TimeControlBucket.BLITZ),
+    val rapidTiming: TimeControlTimingProfile = TimeControlTimingProfile.defaultFor(TimeControlBucket.RAPID),
     val bulletTurboMode: Boolean = false,
     val botHumanEnhance: Boolean = true,
     val botInstantMoveAnim: Boolean = false,
@@ -167,6 +258,12 @@ data class OverlayPreferences(
     val bulletBotFastPath: Boolean = false
 ) {
     fun boardRect(): Rect = Rect(boardLeft, boardTop, boardRight, boardBottom)
+
+    fun timingProfileFor(bucket: TimeControlBucket): TimeControlTimingProfile = when (bucket) {
+        TimeControlBucket.BULLET -> bulletTiming
+        TimeControlBucket.BLITZ -> blitzTiming
+        TimeControlBucket.RAPID -> rapidTiming
+    }
 }
 
 class PreferencesRepository(private val context: Context) {
@@ -247,6 +344,12 @@ class PreferencesRepository(private val context: Context) {
         val HUD_GLASS_OPACITY = floatPreferencesKey("hud_glass_opacity")
         val STEALTH_FAB_OPACITY = floatPreferencesKey("stealth_fab_opacity")
         val LAST_MOVE_HIGHLIGHT_STYLE = stringPreferencesKey("last_move_highlight_style")
+        val AUTO_NEXT_MATCH_MODE = stringPreferencesKey("auto_next_match_mode")
+        val AUTO_NEXT_MATCH_DELAY_MS = intPreferencesKey("auto_next_match_delay_ms")
+        val MAX_AUTO_MATCHES = intPreferencesKey("max_auto_matches")
+        val BULLET_TIMING_JSON = stringPreferencesKey("bullet_timing_json")
+        val BLITZ_TIMING_JSON = stringPreferencesKey("blitz_timing_json")
+        val RAPID_TIMING_JSON = stringPreferencesKey("rapid_timing_json")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data
@@ -290,7 +393,13 @@ class PreferencesRepository(private val context: Context) {
             botMoveDelayMs = (prefs[Keys.BOT_MOVE_DELAY_MS] ?: 1200).coerceIn(50, 5000),
             botBlunderGuard = prefs[Keys.BOT_BLUNDER_GUARD] ?: true,
             botHumanVariation = prefs[Keys.BOT_HUMAN_VARIATION] ?: true,
-            botAutoStartNewGame = prefs[Keys.BOT_AUTO_START_NEW_GAME] ?: false,
+            botAutoStartNewGame = prefs[Keys.BOT_AUTO_START_NEW_GAME] ?: true,
+            autoNextMatchMode = AutoNextMatchMode.fromString(prefs[Keys.AUTO_NEXT_MATCH_MODE]),
+            autoNextMatchDelayMs = (prefs[Keys.AUTO_NEXT_MATCH_DELAY_MS] ?: 2500).coerceIn(1000, 10000),
+            maxAutoMatches = (prefs[Keys.MAX_AUTO_MATCHES] ?: 0).coerceIn(0, 50),
+            bulletTiming = decodeTimingProfile(prefs[Keys.BULLET_TIMING_JSON], TimeControlBucket.BULLET),
+            blitzTiming = decodeTimingProfile(prefs[Keys.BLITZ_TIMING_JSON], TimeControlBucket.BLITZ),
+            rapidTiming = decodeTimingProfile(prefs[Keys.RAPID_TIMING_JSON], TimeControlBucket.RAPID),
             bulletTurboMode = prefs[Keys.BULLET_TURBO_MODE] ?: false,
             botHumanEnhance = prefs[Keys.BOT_HUMAN_ENHANCE] ?: true,
             botInstantMoveAnim = prefs[Keys.BOT_INSTANT_MOVE_ANIM] ?: false,
@@ -468,6 +577,12 @@ class PreferencesRepository(private val context: Context) {
         botBlunderGuard: Boolean? = null,
         botHumanVariation: Boolean? = null,
         botAutoStartNewGame: Boolean? = null,
+        autoNextMatchMode: AutoNextMatchMode? = null,
+        autoNextMatchDelayMs: Int? = null,
+        maxAutoMatches: Int? = null,
+        bulletTiming: TimeControlTimingProfile? = null,
+        blitzTiming: TimeControlTimingProfile? = null,
+        rapidTiming: TimeControlTimingProfile? = null,
         bulletTurboMode: Boolean? = null,
         botHumanEnhance: Boolean? = null,
         botInstantMoveAnim: Boolean? = null,
@@ -488,6 +603,12 @@ class PreferencesRepository(private val context: Context) {
             botBlunderGuard?.let { prefs[Keys.BOT_BLUNDER_GUARD] = it }
             botHumanVariation?.let { prefs[Keys.BOT_HUMAN_VARIATION] = it }
             botAutoStartNewGame?.let { prefs[Keys.BOT_AUTO_START_NEW_GAME] = it }
+            autoNextMatchMode?.let { prefs[Keys.AUTO_NEXT_MATCH_MODE] = it.name }
+            autoNextMatchDelayMs?.let { prefs[Keys.AUTO_NEXT_MATCH_DELAY_MS] = it.coerceIn(1000, 10000) }
+            maxAutoMatches?.let { prefs[Keys.MAX_AUTO_MATCHES] = it.coerceIn(0, 50) }
+            bulletTiming?.let { prefs[Keys.BULLET_TIMING_JSON] = encodeTimingProfile(it.sanitized()) }
+            blitzTiming?.let { prefs[Keys.BLITZ_TIMING_JSON] = encodeTimingProfile(it.sanitized()) }
+            rapidTiming?.let { prefs[Keys.RAPID_TIMING_JSON] = encodeTimingProfile(it.sanitized()) }
             bulletTurboMode?.let { prefs[Keys.BULLET_TURBO_MODE] = it }
             botHumanEnhance?.let { prefs[Keys.BOT_HUMAN_ENHANCE] = it }
             botInstantMoveAnim?.let { prefs[Keys.BOT_INSTANT_MOVE_ANIM] = it }
@@ -511,6 +632,12 @@ class PreferencesRepository(private val context: Context) {
             botBlunderGuard = config.botBlunderGuard,
             botHumanVariation = config.botHumanVariation,
             botAutoStartNewGame = config.botAutoStartNewGame,
+            autoNextMatchMode = config.autoNextMatchMode,
+            autoNextMatchDelayMs = config.autoNextMatchDelayMs,
+            maxAutoMatches = config.maxAutoMatches,
+            bulletTiming = config.bulletTiming,
+            blitzTiming = config.blitzTiming,
+            rapidTiming = config.rapidTiming,
             bulletTurboMode = config.bulletTurboMode,
             botHumanEnhance = config.botHumanEnhance,
             botInstantMoveAnim = config.botInstantMoveAnim,
@@ -524,6 +651,38 @@ class PreferencesRepository(private val context: Context) {
             humanRealismIntensityPct = config.humanRealismIntensityPct,
             openingBookMode = config.openingBookMode
         )
+    }
+
+    private fun encodeTimingProfile(p: TimeControlTimingProfile): String {
+        val s = p.sanitized()
+        return org.json.JSONObject()
+            .put("baseDelayMs", s.baseDelayMs)
+            .put("minDelayMs", s.minDelayMs)
+            .put("maxDelayMs", s.maxDelayMs)
+            .put("quickRecaptureMs", s.quickRecaptureMs)
+            .put("thinkSpikeChancePct", s.thinkSpikeChancePct)
+            .put("thinkSpikeMaxMs", s.thinkSpikeMaxMs)
+            .put("scrambleThresholdSec", s.scrambleThresholdSec)
+            .put("scrambleScalePct", s.scrambleScalePct)
+            .toString()
+    }
+
+    private fun decodeTimingProfile(raw: String?, bucket: TimeControlBucket): TimeControlTimingProfile {
+        val def = TimeControlTimingProfile.defaultFor(bucket)
+        if (raw.isNullOrBlank()) return def
+        return runCatching {
+            val o = org.json.JSONObject(raw)
+            def.copy(
+                baseDelayMs = o.optInt("baseDelayMs", def.baseDelayMs),
+                minDelayMs = o.optInt("minDelayMs", def.minDelayMs),
+                maxDelayMs = o.optInt("maxDelayMs", def.maxDelayMs),
+                quickRecaptureMs = o.optInt("quickRecaptureMs", def.quickRecaptureMs),
+                thinkSpikeChancePct = o.optInt("thinkSpikeChancePct", def.thinkSpikeChancePct),
+                thinkSpikeMaxMs = o.optInt("thinkSpikeMaxMs", def.thinkSpikeMaxMs),
+                scrambleThresholdSec = o.optInt("scrambleThresholdSec", def.scrambleThresholdSec),
+                scrambleScalePct = o.optInt("scrambleScalePct", def.scrambleScalePct)
+            ).sanitized()
+        }.getOrDefault(def)
     }
 
     suspend fun setPremoveConfig(

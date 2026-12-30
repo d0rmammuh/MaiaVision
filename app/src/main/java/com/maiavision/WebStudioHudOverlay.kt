@@ -206,7 +206,8 @@ internal fun WebStudioHudOverlay(
     onCopyExplainPrompt: (String) -> Unit = {},
     onImportPgnOrFen: (String) -> Unit = {},
     onClearFenOrResetLive: () -> Unit = {},
-    onSaveReviewSettings: (ReviewEngineSettings) -> Unit = {}
+    onSaveReviewSettings: (ReviewEngineSettings) -> Unit = {},
+    onCancelAutoNextMatch: () -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -526,6 +527,25 @@ internal fun WebStudioHudOverlay(
                             horizontalAlignment = Alignment.End,
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            // Auto Next Match countdown pill (tap anywhere on pill to cancel)
+                            val countdownLabel = state.autoNextMatchCountdownLabel
+                            if (countdownLabel != null && !state.isPanelOpen && !state.isReviewOpen) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = mvPalette.primary.copy(alpha = 0.92f),
+                                    border = BorderStroke(1.dp, ComposeColor.White.copy(alpha = 0.55f)),
+                                    shadowElevation = 8.dp,
+                                    modifier = Modifier.clickable { onCancelAutoNextMatch() }
+                                ) {
+                                    Text(
+                                        text = "⟳ $countdownLabel",
+                                        style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), countdownLabel),
+                                        color = ComposeColor(0xFF061322),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+
                             // Feature #7: Compact Time-Trouble Anti-Tilt & Safety Guard Pill
                             if (state.antiTiltWarning != null && state.arrowsEnabled && !state.isPanelOpen && !state.isReviewOpen) {
                                 Surface(

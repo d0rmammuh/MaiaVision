@@ -174,6 +174,86 @@ internal object ChessSiteDomBridge {
         })()
     """.trimIndent()
 
+    fun buildAutoNextMatchJs(preferRematch: Boolean): String {
+        val prefFlag = if (preferRematch) "true" else "false"
+        return """
+            (function(){
+              try {
+                function isVis(el) {
+                  if (!el) return false;
+                  var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                  if (st && (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.1)) return false;
+                  var r = el.getBoundingClientRect();
+                  return r && r.width > 12 && r.height > 10;
+                }
+                function isClickable(el) {
+                  if (!el || !isVis(el) || el.disabled) return false;
+                  if (el.getAttribute && el.getAttribute('aria-disabled') === 'true') return false;
+                  var txt = String(el.textContent || el.getAttribute('aria-label') || '').toLowerCase();
+                  if (/(abort|resign|draw|decline|cancel|analysis|review|report|share|download|chat)/.test(txt)) return false;
+                  return true;
+                }
+                var rematchSels = [
+                  '[data-cy="game-over-modal-rematch-button"]',
+                  '.game-over-modal-component [data-cy*="rematch"]',
+                  'button.rematch',
+                  'a.rematch',
+                  '.follow-up .rematch',
+                  '.rcontrols .rematch',
+                  'button[class*="rematch"]'
+                ];
+                var newGameSels = [
+                  '[data-cy="game-over-modal-new-game-button"]',
+                  '.game-over-modal-component [data-cy*="new-game"]',
+                  '[data-cy="new-game-index-play"]',
+                  '.follow-up a[href*="/lobby"]',
+                  '.follow-up a.button',
+                  '.game-over-modal-component button.cc-button-primary',
+                  'button[aria-label*="New"]'
+                ];
+                function findBySels(sels) {
+                  for (var i = 0; i < sels.length; i++) {
+                    var list = document.querySelectorAll(sels[i]);
+                    for (var j = 0; j < list.length; j++) {
+                      if (isClickable(list[j])) return list[j];
+                    }
+                  }
+                  return null;
+                }
+                function findByText(re) {
+                  var btns = document.querySelectorAll('button, a[role="button"], .follow-up a, .game-over-modal-component a, .game-over-dialog button');
+                  for (var i = 0; i < btns.length; i++) {
+                    var el = btns[i];
+                    if (!isClickable(el)) continue;
+                    var txt = String(el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+                    if (re.test(txt)) return el;
+                  }
+                  return null;
+                }
+                var preferRematch = $prefFlag;
+                var target = null;
+                if (preferRematch) {
+                  target = findBySels(rematchSels) || findByText(/^(rematch|play again|again)$/i) || findByText(/\b(rematch|play again)\b/i);
+                }
+                if (!target) {
+                  target = findBySels(newGameSels) || findByText(/^(new game|new match|new \d|play another|new opponent|play)$/i) || findByText(/\b(new game|new match|new opponent|play again)\b/i);
+                }
+                if (!target && !preferRematch) {
+                  target = findBySels(rematchSels) || findByText(/\b(rematch)\b/i);
+                }
+                if (target) {
+                  var lbl = String(target.textContent || target.getAttribute('aria-label') || 'Next').replace(/\s+/g, ' ').trim().slice(0, 32);
+                  target.click();
+                  return JSON.stringify({ clicked: true, label: lbl });
+                }
+                return JSON.stringify({ clicked: false, label: '' });
+              } catch (e) {
+                return JSON.stringify({ clicked: false, label: '' });
+              }
+            })();
+        """.trimIndent()
+    }
+
     fun parseBridgePayload(jsonStr: String): BoardBridgePayload? = try {
         val obj = JSONObject(jsonStr)
         val clockSec = obj.optInt("clockSec", 0)
@@ -204,7 +284,9 @@ internal object ChessSiteDomBridge {
             oppClockLeft = obj.optDouble("oppClockLeft", 0.0),
             oppClockTop = obj.optDouble("oppClockTop", 0.0),
             oppClockRight = obj.optDouble("oppClockRight", 0.0),
-            oppClockBottom = obj.optDouble("oppClockBottom", 0.0)
+            oppClockBottom = obj.optDouble("oppClockBottom", 0.0),
+            gameOver = obj.optBoolean("gameOver", false),
+            gameResultText = obj.optString("gameResultText", "")
         )
     } catch (_: Exception) {
         null
@@ -532,6 +614,54 @@ internal object ChessSiteDomBridge {
             return false;
           }
 
+          function detectGameOver(isChessCom) {
+            function isElVisible(el) {
+              if (!el) return false;
+              var r = el.getBoundingClientRect();
+              if (!r || r.width < 12 || r.height < 10) return false;
+              var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+              return !(st && (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.1));
+            }
+            if (isChessCom) {
+              var ccSels = [
+                '.game-over-modal-component',
+                '[data-cy="game-over-modal"]',
+                '[data-cy="game-over-modal-new-game-button"]',
+                '[data-cy="game-over-modal-rematch-button"]',
+                '.game-over-dialog',
+                '.game-over-header'
+              ];
+              for (var i = 0; i < ccSels.length; i++) {
+                var el = document.querySelector(ccSels[i]);
+                if (isElVisible(el)) {
+                  var titleEl = document.querySelector('.game-over-modal-component .header-title-component, .game-over-header, .game-over-modal-title');
+                  var txt = titleEl ? String(titleEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 48) : 'Game Over';
+                  return { over: true, text: txt || 'Game Over' };
+                }
+              }
+              return { over: false, text: '' };
+            }
+            var liSels = [
+              '.follow-up .rematch',
+              '.rcontrols .rematch',
+              '.result-wrap .result',
+              '.game__meta .status'
+            ];
+            for (var k = 0; k < liSels.length; k++) {
+              var lel = document.querySelector(liSels[k]);
+              if (!isElVisible(lel)) continue;
+              var ltxt = String(lel.textContent || '').replace(/\s+/g, ' ').trim();
+              if (liSels[k].indexOf('status') >= 0) {
+                if (/(checkmate|resign|time out|stalemate|draw|abandoned|victorious|won|wins|cheat|mate)/i.test(ltxt)) {
+                  return { over: true, text: ltxt.slice(0, 48) };
+                }
+              } else {
+                return { over: true, text: (ltxt || 'Game Over').slice(0, 48) };
+              }
+            }
+            return { over: false, text: '' };
+          }
+
           function extractChessCom() {
             var board = document.querySelector('wc-chess-board, chess-board, .board');
             if (!board) return null;
@@ -544,6 +674,7 @@ internal object ChessSiteDomBridge {
             var oppClockMs = clocksInfo.opp;
             var clockSec = clockMs > 0 ? Math.ceil(clockMs / 1000) : 0;
             var oppRating = parseOpponentRating(['.player-top .user-tagline-rating', '#board-layout-player-top .user-tagline-rating', '.user-tagline-rating']);
+            var ccOver = detectGameOver(true);
 
             try {
               if (board.game && typeof board.game.getFEN === 'function') {
@@ -572,7 +703,8 @@ internal object ChessSiteDomBridge {
                     ownClockLeft: clocksInfo.ownRect.left, ownClockTop: clocksInfo.ownRect.top,
                     ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
                     oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
-                    oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom
+                    oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom,
+                    gameOver: ccOver.over, gameResultText: ccOver.text
                   };
                 }
               }
@@ -642,7 +774,8 @@ internal object ChessSiteDomBridge {
               ownClockLeft: clocksInfo.ownRect.left, ownClockTop: clocksInfo.ownRect.top,
               ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
               oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
-              oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom
+              oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom,
+              gameOver: ccOver.over, gameResultText: ccOver.text
             };
           }
 
@@ -663,6 +796,7 @@ internal object ChessSiteDomBridge {
             var oppClockMs = clocksInfo.opp;
             var clockSec = clockMs > 0 ? Math.ceil(clockMs / 1000) : 0;
             var oppRating = parseOpponentRating(['.ruser-top rating', '.ruser rating']);
+            var liOver = detectGameOver(false);
             var pieces = board.querySelectorAll('piece');
             if (!pieces || pieces.length < 2) return null;
 
@@ -721,7 +855,8 @@ internal object ChessSiteDomBridge {
               ownClockLeft: clocksInfo.ownRect.left, ownClockTop: clocksInfo.ownRect.top,
               ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
               oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
-              oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom
+              oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom,
+              gameOver: liOver.over, gameResultText: liOver.text
             };
           }
 
@@ -737,7 +872,7 @@ internal object ChessSiteDomBridge {
               }
               var data = extractChessCom() || extractLichess();
               if (data && window.MaiaBridge) {
-                var pKey = data.fen + '|' + data.flipped + '|' + Math.round(data.left) + ',' + Math.round(data.top) + ',' + Math.round(data.right) + '|' + Math.round((data.clockMs || 0) / 250) + '|' + Math.round(data.ownClockTop || 0) + '|' + data.oppRating;
+                var pKey = data.fen + '|' + data.flipped + '|' + Math.round(data.left) + ',' + Math.round(data.top) + ',' + Math.round(data.right) + '|' + Math.round((data.clockMs || 0) / 250) + '|' + Math.round(data.ownClockTop || 0) + '|' + data.oppRating + '|' + (data.gameOver ? '1' : '0');
                 if (force === true || pKey !== window.__maiaLastPayloadKey) {
                   window.__maiaLastPayloadKey = pKey;
                   window.MaiaBridge.onBoardState(JSON.stringify(data));

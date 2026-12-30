@@ -148,8 +148,17 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v27.6",
+                        "v27.7",
                         initiallyOpen = true,
+                        details = "Auto Next Match, New-Match Pause Fix, Bullet/Blitz/Rapid Timing Profiles & Refined Human Variation: " +
+                            "1) Fixed New-Match Bot Pause Bug: BotPauseGuard now auto-resumes from GAME_FINISHED, NEW_GAME, and MOVE_UNCONFIRMED pauses when Auto-Play Bot on New Match is ON (now enabled by default while preserving manual user & review pauses), and resets stale cooldown/turn/analysis state cleanly on every rematch or new game. " +
+                            "2) Auto Next Match / Rematch Queue: added DOM game-over detection (checkmate, stalemate, resign, timeout, draw) across Chess.com, Lichess & Lumichess plus a configurable Off / New Game / Rematch scheduler with Delay slider, Max Auto Games limit, and tap-to-cancel HUD countdown pill. " +
+                            "3) Separate Bullet / Blitz / Rapid Timing Studio: independent Base Delay, Min–Max Range, Quick Recapture, Deep Think Spike %, Max Think Spike, and Scramble Threshold profiles stored per time control, auto-switched by live game clock, plus Post-Tank Flow cadence memory. " +
+                            "4) Deep Anti-Robotic Human Move Variation: re-centered Maia Human policy weighting alongside 2-ply lookahead, compressed close-contender gaps so natural #2/#3 plans flow organically, added early/mid-game soft positional variance across ELOs, and gentle winning simplification."
+                    )
+                    ChangelogEntry(
+                        "v27.6",
+                        initiallyOpen = false,
                         details = "Premium Dark Glass Game Report & Pure Stockfish Win% Accuracy Pipeline: " +
                             "1) Redesigned Game Report modal as a spacious Dark Glass analytics dashboard (#071323/#0D1C30) with responsive 60/40 landscape tablet split, fixed header & footer (Re-Analyze gold CTA + PGN outline), 104dp animated White vs Black accuracy rings with distinct Game Ratings, dedicated Decisive Moment cyan card, smooth Eval Graph, and comparative Phase Accuracy bars. " +
                             "2) Pure Stockfish Objective Pipeline: removed Maia human-move probability blending from Stockfish evaluations and Game Review accuracy (defaults to Stockfish 19); removed inconsistent cross-engine fallback comparisons so every ply is evaluated at matched search depth. " +

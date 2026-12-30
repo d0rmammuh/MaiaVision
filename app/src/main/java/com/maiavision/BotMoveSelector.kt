@@ -145,10 +145,17 @@ internal object BotMoveSelector {
             val polNorm = ((rec.probability ?: 0.01f).coerceAtLeast(0.005f) / maxPol).coerceIn(0f, 1f)
             val vWin = analysis.maiaMoveWinProbs[rec.move]
             val lookScore = analysis.maiaLookaheadScores[rec.move] ?: (bestLookahead - 0.10f)
+            val naturalHumanPolicyBlend = when {
+                !humanVariation -> 0f
+                style == BotEngineStyle.MAIA_HUMAN -> 0.32f
+                style == BotEngineStyle.MAIA_BALANCED -> 0.18f
+                else -> 0.06f
+            }
+            val effectivePolShift = (extraPolShift * 0.65f + naturalHumanPolicyBlend).coerceIn(0f, 0.55f)
             val baseScore = when {
                 hasLookahead -> {
-                    if (extraPolShift > 0.02f) {
-                        lookScore * (1f - extraPolShift * 0.65f) + polNorm * (extraPolShift * 0.65f)
+                    if (effectivePolShift > 0.02f) {
+                        lookScore * (1f - effectivePolShift) + polNorm * effectivePolShift
                     } else lookScore
                 }
                 humanEnhance && vWin != null -> {
@@ -171,6 +178,18 @@ internal object BotMoveSelector {
                 val avoidPassiveQTrade = if (isQueenTrade && (!hasMoveWin || winDrop >= -0.02f)) -0.085f else 0f
                 fightCheckBonus + avoidPassiveQTrade
             } else 0f
+
+            // Human simplification preference: when comfortably ahead, humans trade evenly cleanly
+            val simplifyAdj = if (
+                humanVariation &&
+                humanEnhance &&
+                bestVWin != null &&
+                bestVWin >= 0.60f &&
+                capturedPiece != null &&
+                moverPiece != null &&
+                kotlin.math.abs(pieceValuePawns(moverPiece.type) - pieceValuePawns(capturedPiece.type)) <= 1 &&
+                (!hasMoveWin || winDrop <= 0.045f)
+            ) 0.028f else 0f
 
             // Feature #9: Endgame Syzygy-Lite Heuristic (promotion, passed pawn push, centralizing King)
             val endgameAdj = if (isSyzygyLiteEndgame && (!hasMoveWin || winDrop <= 0.05f)) {
@@ -201,7 +220,7 @@ internal object BotMoveSelector {
                 } else 0f
                 (checkBonus + bookTrapBonus) * tendency
             }
-            val score = (baseScore + trapBonus + swindleAdj + endgameAdj + stabilizeAdj - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
+            val score = (baseScore + trapBonus + swindleAdj + simplifyAdj + endgameAdj + stabilizeAdj - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
             (score - idx * 0.00001f) to rec.move
         }.sortedByDescending { it.first }
 
@@ -267,30 +286,36 @@ internal object BotMoveSelector {
             return BotMoveDecision(mv, mv == top1PolicyMove, 0.0, softInaccuracyPermitted, "Pol #$rankIdx · Fixed")
         }
 
-        // Clean calibrated plausibility sampling (eliminates double-squaring policy collapse).
+        // Calibrated human plausibility sampling with close-contender gap compression so rank #2/#3 flow naturally.
         val bestScore = pickPool.first().first
         val baseTemp = when {
-            style == BotEngineStyle.MAIA_HUMAN -> 0.135
-            style == BotEngineStyle.MAIA_VALUE -> 0.052
-            hasLookahead -> 0.095
-            else -> 0.108
+            style == BotEngineStyle.MAIA_HUMAN -> 0.155
+            style == BotEngineStyle.MAIA_VALUE -> 0.068
+            hasLookahead -> 0.118
+            else -> 0.128
         }
-        val temp = (baseTemp * temperatureScale.coerceIn(0.60f, 2.25f)).coerceIn(0.032, 0.28)
-        val policyTemp = (0.72f * temperatureScale.coerceIn(0.60f, 2.25f)).coerceIn(0.45f, 1.85f).toDouble()
+        val temp = (baseTemp * temperatureScale.coerceIn(0.60f, 2.25f)).coerceIn(0.038, 0.30)
+        val policyTemp = (0.82f * temperatureScale.coerceIn(0.60f, 2.25f)).coerceIn(0.50f, 1.95f).toDouble()
         val policyMix = when {
-            style == BotEngineStyle.MAIA_HUMAN -> (0.64f + extraPolShift * 0.65f).coerceIn(0.55f, 0.88f)
-            style == BotEngineStyle.MAIA_VALUE -> (0.22f + extraPolShift * 0.35f).coerceIn(0.18f, 0.48f)
-            else -> (0.46f + extraPolShift * 0.55f).coerceIn(0.40f, 0.78f)
+            style == BotEngineStyle.MAIA_HUMAN -> (0.68f + extraPolShift * 0.65f).coerceIn(0.58f, 0.90f)
+            style == BotEngineStyle.MAIA_VALUE -> (0.26f + extraPolShift * 0.35f).coerceIn(0.20f, 0.50f)
+            else -> (0.52f + extraPolShift * 0.55f).coerceIn(0.42f, 0.80f)
         }
         val tacticalBlindBoost = policyBoostWeight > 0.08f && softInaccuracyDropAllowance >= 0.07f
         val weights = pickPool.map { (score, mv) ->
             val priorProb = (pool.firstOrNull { it.move == mv }?.probability ?: 0.08f).coerceAtLeast(0.02f)
             val polRatio = (priorProb / maxPol).coerceIn(0.08f, 1.0f).toDouble()
             val polComponent = polRatio.pow(1.0 / policyTemp).toFloat()
-            val valComponent = exp(((score - bestScore) / temp).coerceIn(-6.0, 0.0)).toFloat()
+            val rawDiff = (score - bestScore).toDouble()
+            val effectiveDiff = if (rawDiff > -0.045) rawDiff * 0.55 else rawDiff
+            val valComponent = exp((effectiveDiff / temp).coerceIn(-6.0, 0.0)).toFloat()
             val isSoftInacc = analysis.blunderMoves[mv]?.startsWith("Value -") == true
-            val humanAppealBoost = if (tacticalBlindBoost && isSoftInacc && priorProb >= 0.15f) 1.16f else 1.0f
-            ((policyMix * polComponent + (1f - policyMix) * valComponent) * humanAppealBoost).coerceAtLeast(0.002f)
+            val naturalAppealBoost = when {
+                tacticalBlindBoost && isSoftInacc && priorProb >= 0.15f -> 1.18f
+                priorProb >= 0.18f && rawDiff > -0.04 -> 1.10f
+                else -> 1.0f
+            }
+            ((policyMix * polComponent + (1f - policyMix) * valComponent) * naturalAppealBoost).coerceAtLeast(0.002f)
         }
         val total = weights.sum().coerceAtLeast(0.0001f)
         var ticket = random.nextFloat() * total

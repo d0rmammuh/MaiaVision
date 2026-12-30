@@ -151,12 +151,15 @@ import com.maiavision.assets.MaiaSlotStatus
 import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.Color as ChessColor
 import com.maiavision.chess.KingSafetyLevel
+import com.maiavision.data.AutoNextMatchMode
 import com.maiavision.data.BotEngineStyle
 import com.maiavision.data.BotPlayMode
 import com.maiavision.data.OverlayPreferences
 import com.maiavision.data.PremoveMode
 import com.maiavision.data.KeepScreenOnMode
 import com.maiavision.data.SpeedPreset
+import com.maiavision.data.TimeControlBucket
+import com.maiavision.data.TimeControlTimingProfile
 import com.maiavision.engine.MaiaDiagnosticsSnapshot
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -3505,17 +3508,164 @@ private fun LazyListScope.proBotTabItems(
             checked = state.prefs.bulletTurboMode,
             onToggle = onToggleBulletTurbo
         )
-        ProCompactSlider(
-            label = if (bn) "মূল চাল-বিরতি (Base Delay)" else "Base Move Delay",
-            value = state.prefs.botMoveDelayMs,
-            minValue = 50,
-            maxValue = 5000,
-            step = 50,
-            valueSuffix = " ms",
-            infoNote = if (bn) "কম ঘড়িতে ও রিক্যাপচারে স্বয়ংক্রিয়ভাবে দ্রুত চলে।" else "Auto-scales on low clock & obvious recaptures (~250–540ms).",
-            onValueChange = onBotDelayChange,
-            onFinished = onBotDelayCommit
+
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+
+        // Separate Customizable Timing Studio per Time Control (Bullet / Blitz / Rapid)
+        var selectedTimingTab by rememberSaveable { mutableStateOf(state.detectedTimeControlBucket) }
+        val activeTcBucket = state.detectedTimeControlBucket
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            ProMiniLabel(if (bn) "টাইম-কন্ট্রোল টাইমিং প্রোফাইল" else "Time-Control Timing Studio")
+            MvBadge(
+                text = if (bn) "লাইভ: ${activeTcBucket.bnLabel}" else "LIVE: ${activeTcBucket.shortLabel}",
+                color = MvColors.PrimaryCyan
+            )
+        }
+        val bucketList = TimeControlBucket.entries
+        ProSegmentedControl(
+            options = bucketList.map { b ->
+                val baseLbl = if (bn) b.bnLabel else b.shortLabel
+                if (b == activeTcBucket) "$baseLbl •" else baseLbl
+            },
+            selectedIndex = bucketList.indexOf(selectedTimingTab).coerceAtLeast(0),
+            onSelect = { idx -> bucketList.getOrNull(idx)?.let { selectedTimingTab = it } }
         )
+        val curProfile = state.prefs.timingProfileFor(selectedTimingTab).sanitized()
+        fun updateProfile(transform: (TimeControlTimingProfile) -> TimeControlTimingProfile) {
+            val next = transform(curProfile).sanitized()
+            onTogglePref { p ->
+                when (selectedTimingTab) {
+                    TimeControlBucket.BULLET -> p.copy(bulletTiming = next)
+                    TimeControlBucket.BLITZ -> p.copy(blitzTiming = next)
+                    TimeControlBucket.RAPID -> p.copy(rapidTiming = next)
+                }
+            }
+        }
+        val (baseMin, baseMax, baseStep) = when (selectedTimingTab) {
+            TimeControlBucket.BULLET -> Triple(50, 1200, 25)
+            TimeControlBucket.BLITZ -> Triple(150, 3500, 50)
+            TimeControlBucket.RAPID -> Triple(300, 7000, 100)
+        }
+        val (maxMin, maxLimit, maxStep) = when (selectedTimingTab) {
+            TimeControlBucket.BULLET -> Triple(180, 2500, 50)
+            TimeControlBucket.BLITZ -> Triple(600, 6000, 100)
+            TimeControlBucket.RAPID -> Triple(1200, 12000, 200)
+        }
+        val (spikeMaxMin, spikeMaxLimit) = when (selectedTimingTab) {
+            TimeControlBucket.BULLET -> 350 to 2500
+            TimeControlBucket.BLITZ -> 1000 to 8000
+            TimeControlBucket.RAPID -> 2000 to 16000
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MvColors.ElevatedSurface.copy(alpha = 0.45f))
+                .border(0.8.dp, MvColors.SubtleBorder.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ProCompactSlider(
+                label = if (bn) "${selectedTimingTab.bnLabel} বেস ডিলে" else "${selectedTimingTab.shortLabel} Base Delay",
+                value = curProfile.baseDelayMs.coerceIn(baseMin, baseMax),
+                minValue = baseMin,
+                maxValue = baseMax,
+                step = baseStep,
+                valueSuffix = " ms",
+                accent = MvColors.PrimaryCyan,
+                onValueChange = { v -> updateProfile { it.copy(baseDelayMs = v) } },
+                onFinished = {}
+            )
+            ProCompactSlider(
+                label = if (bn) "ন্যূনতম ফ্লোর (Min Reflex)" else "Min Reflex Floor",
+                value = curProfile.minDelayMs.coerceIn(25, (curProfile.baseDelayMs - 10).coerceAtLeast(25)),
+                minValue = 25,
+                maxValue = (curProfile.baseDelayMs - 10).coerceIn(50, 2000),
+                step = 15,
+                valueSuffix = " ms",
+                accent = MvColors.SuccessGreen,
+                onValueChange = { v -> updateProfile { it.copy(minDelayMs = v) } },
+                onFinished = {}
+            )
+            ProCompactSlider(
+                label = if (bn) "সর্বোচ্চ স্বাভাবিক সীমা (Max)" else "Max Normal Ceiling",
+                value = curProfile.maxDelayMs.coerceIn(maxMin, maxLimit),
+                minValue = maxMin,
+                maxValue = maxLimit,
+                step = maxStep,
+                valueSuffix = " ms",
+                accent = MvColors.PrimaryCyan,
+                onValueChange = { v -> updateProfile { it.copy(maxDelayMs = v) } },
+                onFinished = {}
+            )
+            ProCompactSlider(
+                label = if (bn) "দ্রুত রিক্যাপচার" else "Quick Recapture",
+                value = curProfile.quickRecaptureMs.coerceIn(25, curProfile.baseDelayMs.coerceAtLeast(40)),
+                minValue = 25,
+                maxValue = curProfile.baseDelayMs.coerceIn(80, 2000),
+                step = 15,
+                valueSuffix = " ms",
+                accent = MvColors.SuccessGreen,
+                onValueChange = { v -> updateProfile { it.copy(quickRecaptureMs = v) } },
+                onFinished = {}
+            )
+            ProCompactSlider(
+                label = if (bn) "ডিপ থিঙ্ক স্পাইক (%)" else "Deep Think Spike Chance",
+                value = curProfile.thinkSpikeChancePct,
+                minValue = 0,
+                maxValue = 40,
+                step = 2,
+                valueSuffix = "%",
+                accent = MvColors.SecondaryPurple,
+                infoNote = if (bn) "জটিল পজিশনে দীর্ঘ চিন্তা করে, তারপরের ১–২ চাল দ্রুত খেলে (Post-Tank Flow)।" else "Natural calculation pauses on sharp turns followed by faster flow moves.",
+                onValueChange = { v -> updateProfile { it.copy(thinkSpikeChancePct = v) } },
+                onFinished = {}
+            )
+            if (curProfile.thinkSpikeChancePct > 0) {
+                ProCompactSlider(
+                    label = if (bn) "সর্বোচ্চ স্পাইক সময়" else "Max Think Spike",
+                    value = curProfile.thinkSpikeMaxMs.coerceIn(spikeMaxMin, spikeMaxLimit),
+                    minValue = spikeMaxMin,
+                    maxValue = spikeMaxLimit,
+                    step = if (selectedTimingTab == TimeControlBucket.BULLET) 50 else 250,
+                    valueSuffix = " ms",
+                    accent = MvColors.SecondaryPurple,
+                    onValueChange = { v -> updateProfile { it.copy(thinkSpikeMaxMs = v) } },
+                    onFinished = {}
+                )
+            }
+            ProCompactSlider(
+                label = if (bn) "স্ক্র্যাম্বল থ্রেশহোল্ড" else "Low-Clock Scramble Threshold",
+                value = curProfile.scrambleThresholdSec.coerceIn(5, 75),
+                minValue = 5,
+                maxValue = 75,
+                step = 5,
+                valueSuffix = "s",
+                accent = MvColors.WarningYellow,
+                onValueChange = { v -> updateProfile { it.copy(scrambleThresholdSec = v) } },
+                onFinished = {}
+            )
+            ProButton(
+                label = if (bn) "${selectedTimingTab.bnLabel} ডিফল্টে ফেরান" else "Reset ${selectedTimingTab.shortLabel} Timing",
+                modifier = Modifier.fillMaxWidth(),
+                icon = Icons.Rounded.Refresh,
+                accent = MvColors.TextSecondary,
+                onClick = {
+                    val def = TimeControlTimingProfile.defaultFor(selectedTimingTab)
+                    onTogglePref { p ->
+                        when (selectedTimingTab) {
+                            TimeControlBucket.BULLET -> p.copy(bulletTiming = def)
+                            TimeControlBucket.BLITZ -> p.copy(blitzTiming = def)
+                            TimeControlBucket.RAPID -> p.copy(rapidTiming = def)
+                        }
+                    }
+                }
+            )
+        }
 
         ProMiniLabel(if (bn) "স্ক্রিন অন রাখুন (Keep Screen On)" else "Keep Screen On")
         ProSegmentedControl(
@@ -3941,24 +4091,74 @@ private fun LazyListScope.proBotTabItems(
         }
     }
 
-    // 6. Collapsed session safety + default reset.
+    // 6. Session Safety + Auto-Match Queue + Default Reset.
     item(key = "bot_session") {
         val bn = state.uiLanguageBn
-        var sessionOpen by rememberSaveable { mutableStateOf(false) }
+        var sessionOpen by rememberSaveable { mutableStateOf(true) }
         CollapsibleProSection(
-            heading = if (bn) "সেশন সেফটি (Session Safety)" else "Session Safety",
+            heading = if (bn) "সেশন ও অটো-ম্যাচ কিউ" else "Session & Auto-Match Queue",
             icon = Icons.Rounded.VerifiedUser,
             expanded = sessionOpen,
             onExpandedChange = { sessionOpen = it }
         ) {
             ProSettingRow(
-                title = "Auto-Play Next Game",
-                description = if (bn) "নতুন গেমে বট স্বয়ংক্রিয়ভাবে না চালিয়ে বিরতি দেয়।" else "Off by default: pauses on a new game until you press Resume.",
-                icon = Icons.Rounded.Refresh,
-                iconTint = MvColors.WarningYellow,
+                title = if (bn) "নতুন ম্যাচে অটো-প্লে বট" else "Auto-Play Bot on New Match",
+                description = if (bn) "চালু থাকলে ম্যাচ শেষ হয়ে নতুন ম্যাচ শুরু হওয়া মাত্রই বট স্বয়ংক্রিয়ভাবে চালানো শুরু করবে।"
+                    else "ON by default: auto-resumes the bot seamlessly when a finished match transitions to a new game.",
+                icon = Icons.Rounded.PlayArrow,
+                iconTint = MvColors.SuccessGreen,
                 checked = state.prefs.botAutoStartNewGame,
                 onToggle = onToggleBotAutoStartNewGame
             )
+            HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                ProMiniLabel(if (bn) "ম্যাচ শেষে অটো পরবর্তী ম্যাচ" else "Auto Start Next Match")
+                if (state.autoGamesPlayedSession > 0) {
+                    MvBadge(
+                        text = if (bn) "খেলা হয়েছে: ${state.autoGamesPlayedSession}" else "Played: ${state.autoGamesPlayedSession}",
+                        color = MvColors.PrimaryCyan
+                    )
+                }
+            }
+            val queueModes = AutoNextMatchMode.entries
+            ProSegmentedControl(
+                options = queueModes.map { if (bn) it.bnLabel else it.label },
+                selectedIndex = queueModes.indexOf(state.prefs.autoNextMatchMode).coerceAtLeast(0),
+                onSelect = { idx ->
+                    queueModes.getOrNull(idx)?.let { m ->
+                        onTogglePref { it.copy(autoNextMatchMode = m) }
+                    }
+                }
+            )
+            if (state.prefs.autoNextMatchMode != AutoNextMatchMode.OFF) {
+                ProCompactSlider(
+                    label = if (bn) "পরবর্তী ম্যাচ শুরুর বিলম্ব" else "Next Match Delay",
+                    value = state.prefs.autoNextMatchDelayMs,
+                    minValue = 1000,
+                    maxValue = 8000,
+                    step = 500,
+                    valueSuffix = " ms",
+                    accent = MvColors.PrimaryCyan,
+                    infoNote = if (bn) "ম্যাচ শেষের পর রিভিউ/স্ট্যাটস সেভ করতে সংক্ষিপ্ত বিরতি দেয়।" else "Brief pause after game over so stats and PGN save before queueing.",
+                    onValueChange = { v -> onTogglePref { it.copy(autoNextMatchDelayMs = v) } },
+                    onFinished = {}
+                )
+                ProCompactSlider(
+                    label = if (bn) "সর্বোচ্চ ধারাবাহিক ম্যাচ (০ = অসীম)" else "Max Auto Matches (0 = Unlimited)",
+                    value = state.prefs.maxAutoMatches,
+                    minValue = 0,
+                    maxValue = 30,
+                    step = 1,
+                    valueSuffix = if (state.prefs.maxAutoMatches == 0) " (∞)" else "x",
+                    accent = MvColors.WarningYellow,
+                    onValueChange = { v -> onTogglePref { it.copy(maxAutoMatches = v) } },
+                    onFinished = {}
+                )
+            }
             HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
             ProButton(
                 label = if (bn) "বট সেটিংস ডিফল্টে ফেরান" else "Reset Bot Settings to Default",

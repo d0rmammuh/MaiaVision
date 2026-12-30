@@ -194,9 +194,11 @@ internal object HumanRealismEngine {
 
         val bandCenter = (band.first + band.last) / 2
         val statusLabel: String
-        var softDropAllowance = if (targetElo <= 1700 || clampedBias < 0 || realismIntensityPct >= 110) {
-            ((0.06f + eloFactor * 0.08f) * intensityNorm).coerceIn(0f, 0.16f)
-        } else 0.0f
+        var softDropAllowance = when {
+            clampedBias < 0 || realismIntensityPct >= 110 -> ((0.06f + eloFactor * 0.085f) * intensityNorm).coerceIn(0f, 0.16f)
+            targetElo <= 1950 && realismIntensityPct >= 85 -> ((0.035f + eloFactor * 0.075f) * intensityNorm).coerceIn(0f, 0.14f)
+            else -> 0.0f
+        }
 
         if (ownReviewedMoves >= 4) {
             val delta = liveAccuracyPct - bandCenter
@@ -205,7 +207,7 @@ internal object HumanRealismEngine {
                     // Playing too strong/robotic for target ELO -> ease softmax, boost raw human policy & permit soft inaccuracies
                     tempScale += 0.36f * intensityNorm
                     softDropAllowance = (softDropAllowance + 0.06f * intensityNorm).coerceAtMost(0.20f)
-                    policyBoost = (policyBoost + 0.14f * intensityNorm).coerceAtMost(0.32f)
+                    policyBoost = (policyBoost + 0.16f * intensityNorm).coerceAtMost(0.35f)
                     maxSample = 5
                     statusLabel = "Above Target (${liveAccuracyPct}% vs ${band.first}-${band.last}%) · Easing"
                 }
@@ -222,6 +224,9 @@ internal object HumanRealismEngine {
                 }
             }
         } else {
+            // Early game anti-robotic human spread
+            tempScale += 0.10f * intensityNorm
+            policyBoost = (policyBoost + 0.04f * intensityNorm).coerceAtMost(0.32f)
             statusLabel = "Early Active (${band.first}-${band.last}% target)"
         }
 

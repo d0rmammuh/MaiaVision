@@ -76,6 +76,7 @@ import com.maiavision.chess.TrapThreatLevel
 import com.maiavision.chess.TacticalScanner
 import com.maiavision.chess.TrackedBoardResolver
 import com.maiavision.chess.WdlProbs
+import com.maiavision.data.AutoNextMatchMode
 import com.maiavision.data.BotEngineStyle
 import com.maiavision.data.BotPlayMode
 import com.maiavision.data.KeepScreenOnMode
@@ -83,6 +84,8 @@ import com.maiavision.data.OverlayPreferences
 import com.maiavision.data.PreferencesRepository
 import com.maiavision.data.PremoveMode
 import com.maiavision.data.SpeedPreset
+import com.maiavision.data.TimeControlBucket
+import com.maiavision.data.TimeControlTimingProfile
 import com.maiavision.engine.AnalysisResult
 import com.maiavision.engine.EngineCoordinator
 import com.maiavision.engine.RootTurboManager
@@ -237,6 +240,11 @@ class WebChessActivity : ComponentActivity() {
     private var lastOpeningBookNote: String? = null
     private var lastSelectedComplexityScore: Int = 25
     private var pendingMoveComplexityScore: Int = 25
+    private var activeTimeControlBucket: TimeControlBucket = TimeControlBucket.BLITZ
+    private var postTankFastFollowupsRemaining: Int = 0
+    private var autoNextMatchJob: Job? = null
+    private var gameOverHandledForFen: String? = null
+    private var consecutiveAutoGamesPlayed: Int = 0
 
     private fun effectiveAccuracySideIsWhite(): Boolean {
         val botColor = if (hudState.botEnabled) botColorForCurrentGame() else null
@@ -766,6 +774,38 @@ class WebChessActivity : ComponentActivity() {
                                 }
                                 onPremovePreferencesChanged(before, updated)
                             }
+                            val botTimingOrQueueChanged = before.autoNextMatchMode != updated.autoNextMatchMode ||
+                                before.autoNextMatchDelayMs != updated.autoNextMatchDelayMs ||
+                                before.maxAutoMatches != updated.maxAutoMatches ||
+                                before.bulletTiming != updated.bulletTiming ||
+                                before.blitzTiming != updated.blitzTiming ||
+                                before.rapidTiming != updated.rapidTiming
+                            if (botTimingOrQueueChanged) {
+                                lifecycleScope.launch {
+                                    prefsRepo.setBotConfig(
+                                        autoNextMatchMode = updated.autoNextMatchMode,
+                                        autoNextMatchDelayMs = updated.autoNextMatchDelayMs,
+                                        maxAutoMatches = updated.maxAutoMatches,
+                                        bulletTiming = updated.bulletTiming,
+                                        blitzTiming = updated.blitzTiming,
+                                        rapidTiming = updated.rapidTiming
+                                    )
+                                }
+                                if (updated.autoNextMatchMode == AutoNextMatchMode.OFF) {
+                                    cancelAutoNextMatchCountdown()
+                                }
+                                if (before.bulletTiming != updated.bulletTiming ||
+                                    before.blitzTiming != updated.blitzTiming ||
+                                    before.rapidTiming != updated.rapidTiming
+                                ) {
+                                    markLiveAdapted(
+                                        botUiText(
+                                            "${activeTimeControlBucket.shortLabel} Timing (${updated.timingProfileFor(activeTimeControlBucket).baseDelayMs}ms)",
+                                            "${activeTimeControlBucket.bnLabel} টাইমিং (${updated.timingProfileFor(activeTimeControlBucket).baseDelayMs}ms)"
+                                        )
+                                    )
+                                }
+                            }
                             val engineChanged = before.maiaHumanLookahead != updated.maiaHumanLookahead ||
                                 before.maiaLookaheadCandidates != updated.maiaLookaheadCandidates ||
                                 before.maiaLookaheadPolicyPct != updated.maiaLookaheadPolicyPct ||
@@ -1037,7 +1077,8 @@ class WebChessActivity : ComponentActivity() {
                         onCopyExplainPrompt = { prompt -> copyExplainPromptToClipboard(prompt) },
                         onImportPgnOrFen = { raw -> importPgnOrFenForReview(raw) },
                         onClearFenOrResetLive = { clearCustomOrFenReview() },
-                        onSaveReviewSettings = { updated -> saveReviewSettings(updated) }
+                        onSaveReviewSettings = { updated -> saveReviewSettings(updated) },
+                        onCancelAutoNextMatch = { cancelAutoNextMatchCountdown(userCancelled = true) }
                     )
                 }
             }
@@ -2118,14 +2159,40 @@ class WebChessActivity : ComponentActivity() {
         botJob = null
         playNowJob?.cancel()
         playNowJob = null
+        autoNextMatchJob?.cancel()
+        autoNextMatchJob = null
+        gameOverHandledForFen = null
+        postTankFastFollowupsRemaining = 0
+        botActiveTurnFenKey = null
+        botActiveTurnStartedAtMs = 0L
+        unconfirmedRecoveryFen = null
+        unconfirmedRecoveryCount = 0
+        botSession.clearDispatchCooldown()
         botSession.cancelPendingTurn()
         botDelayProgressFlow.value = 0f
-        if (hudState.botEnabled && !currentPrefs.botAutoStartNewGame && !hudState.botPaused) {
-            pauseBot(
-                botUiText("Paused: New game detected", "নতুন খেলা শুরু হয়েছে — বট বিরতি"),
-                BotPauseSource.NEW_GAME
-            )
+        var autoResumedNewGame = false
+        if (hudState.botEnabled) {
+            if (BotPauseGuard.canAutoResumeOnNewGame(
+                    botEnabled = hudState.botEnabled,
+                    botPaused = hudState.botPaused,
+                    pauseSource = botPauseSource,
+                    autoStartNewGame = currentPrefs.botAutoStartNewGame
+                )
+            ) {
+                botPauseSource = BotPauseSource.NONE
+                autoResumedNewGame = true
+                botSession.startTurn(SystemClock.uptimeMillis(), analyzing = true)
+            } else if (!currentPrefs.botAutoStartNewGame && !hudState.botPaused) {
+                pauseBot(
+                    botUiText("Paused: New game detected", "নতুন খেলা শুরু হয়েছে — বট বিরতি"),
+                    BotPauseSource.NEW_GAME
+                )
+            } else if (!hudState.botPaused) {
+                botPauseSource = BotPauseSource.NONE
+                botSession.startTurn(SystemClock.uptimeMillis(), analyzing = true)
+            }
         }
+        engineCoordinator.clearAnalysis()
         lastOpeningName = null
         lastMoveToSquare = null
         activeMoveBadge = null
@@ -2156,6 +2223,17 @@ class WebChessActivity : ComponentActivity() {
         arrowCanvas.resetEvalBar()
         val resetBand = HumanRealismEngine.targetAccuracyBandForElo(currentPrefs.maiaElo1)
         hudState = hudState.copy(
+            botPaused = if (autoResumedNewGame) false else hudState.botPaused,
+            botStatus = when {
+                autoResumedNewGame -> "ANALYZING"
+                hudState.botEnabled && !hudState.botPaused -> "ANALYZING"
+                else -> hudState.botStatus
+            },
+            botStatusDetail = when {
+                autoResumedNewGame -> botUiText("New match active — analyzing...", "নতুন ম্যাচ চালু হয়েছে — বিশ্লেষণ হচ্ছে...")
+                else -> hudState.botStatusDetail
+            },
+            autoNextMatchCountdownLabel = null,
             manualFlipOverride = null,
             manualTurnOverride = null,
             openingName = "Starting Position",
@@ -2185,8 +2263,108 @@ class WebChessActivity : ComponentActivity() {
                 )
             )
         )
+        applyKeepScreenOn()
         syncPremoveUi(force = true)
         pushCanvasState()
+    }
+
+    private fun cancelAutoNextMatchCountdown(userCancelled: Boolean = false) {
+        autoNextMatchJob?.cancel()
+        autoNextMatchJob = null
+        if (hudState.autoNextMatchCountdownLabel != null) {
+            hudState = hudState.copy(autoNextMatchCountdownLabel = null)
+        }
+        if (userCancelled) {
+            Toast.makeText(
+                this,
+                botUiText("Auto next match cancelled", "অটো পরবর্তী ম্যাচ বাতিল হয়েছে"),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun onLiveGameFinished(positionKey: String, reasonText: String = "") {
+        if (gameOverHandledForFen == positionKey) return
+        gameOverHandledForFen = positionKey
+        val ucis = gameReview.getUciMoves()
+        if (ucis.size >= 2) {
+            lastCompletedGameMoves = ucis
+            lastCompletedOpeningName = lastOpeningName
+        }
+        if (hudState.botEnabled && !hudState.botPaused) {
+            val suffix = if (reasonText.isNotBlank()) " ($reasonText)" else ""
+            pauseBot(
+                botUiText("Game finished$suffix", "খেলা শেষ$suffix"),
+                BotPauseSource.GAME_FINISHED
+            )
+        }
+        scheduleAutoNextMatchIfEnabled()
+    }
+
+    private fun scheduleAutoNextMatchIfEnabled() {
+        val mode = currentPrefs.autoNextMatchMode
+        if (mode == AutoNextMatchMode.OFF) return
+        if (hudState.isReviewOpen || isFinishing) return
+        if (botPauseSource == BotPauseSource.USER_MANUAL) return
+        val maxGames = currentPrefs.maxAutoMatches
+        if (maxGames > 0 && consecutiveAutoGamesPlayed >= maxGames) {
+            hudState = hudState.copy(
+                autoNextMatchCountdownLabel = null,
+                botStatusDetail = botUiText(
+                    "Auto-queue limit reached ($consecutiveAutoGamesPlayed/$maxGames)",
+                    "অটো-ম্যাচ সীমা পূর্ণ ($consecutiveAutoGamesPlayed/$maxGames)"
+                )
+            )
+            return
+        }
+        if (autoNextMatchJob?.isActive == true) return
+        val delayMs = currentPrefs.autoNextMatchDelayMs.coerceIn(1000, 10000).toLong()
+        val preferRematch = (mode == AutoNextMatchMode.REMATCH)
+        autoNextMatchJob = lifecycleScope.launch {
+            val totalSecs = ((delayMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+            for (sec in totalSecs downTo 1) {
+                if (isDestroyed || isFinishing || hudState.isReviewOpen || currentPrefs.autoNextMatchMode == AutoNextMatchMode.OFF) {
+                    hudState = hudState.copy(autoNextMatchCountdownLabel = null)
+                    return@launch
+                }
+                val countSuffix = if (maxGames > 0) " (${consecutiveAutoGamesPlayed + 1}/$maxGames)" else ""
+                val actionLabel = if (preferRematch) botUiText("Rematch", "রিম্যাচ") else botUiText("New Match", "নতুন ম্যাচ")
+                hudState = hudState.copy(
+                    autoNextMatchCountdownLabel = "$actionLabel ${sec}s$countSuffix · ${botUiText("Tap to cancel", "বাতিল")}"
+                )
+                delay(1000L)
+            }
+            val js = ChessSiteDomBridge.buildAutoNextMatchJs(preferRematch = preferRematch)
+            var clicked = false
+            for (attempt in 0 until 3) {
+                if (isDestroyed || isFinishing || hudState.isReviewOpen) break
+                val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                webView.evaluateJavascript(js) { raw ->
+                    val ok = runCatching {
+                        val clean = raw?.trim()?.removeSurrounding("\"")?.replace("\\\"", "\"")?.replace("\\\\", "\\") ?: "{}"
+                        JSONObject(clean).optBoolean("clicked", false)
+                    }.getOrDefault(false)
+                    deferred.complete(ok)
+                }
+                val clickedNow = withTimeoutOrNull(1200L) { deferred.await() } ?: false
+                if (clickedNow) {
+                    clicked = true
+                    break
+                }
+                delay(1100L)
+            }
+            if (clicked) {
+                consecutiveAutoGamesPlayed++
+                hudState = hudState.copy(
+                    autoNextMatchCountdownLabel = null,
+                    autoGamesPlayedSession = consecutiveAutoGamesPlayed,
+                    botStatusDetail = botUiText("Starting next match...", "পরবর্তী ম্যাচ শুরু হচ্ছে...")
+                )
+            } else {
+                hudState = hudState.copy(autoNextMatchCountdownLabel = null)
+            }
+            autoNextMatchJob = null
+        }
     }
 
     private fun resetStateAndLoad(url: String) {
@@ -2293,11 +2471,21 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun selectSpeedPreset(preset: SpeedPreset) {
+        val nextBucket = when (preset) {
+            SpeedPreset.BULLET -> TimeControlBucket.BULLET
+            SpeedPreset.BLITZ -> TimeControlBucket.BLITZ
+            SpeedPreset.RAPID -> TimeControlBucket.RAPID
+            SpeedPreset.AUTO -> activeTimeControlBucket
+        }
+        activeTimeControlBucket = nextBucket
         currentPrefs = currentPrefs.copy(
             speedPreset = preset,
             pollingIntervalMs = if (preset != SpeedPreset.AUTO) preset.pollingMs else currentPrefs.pollingIntervalMs
         )
-        hudState = hudState.copy(prefs = currentPrefs)
+        hudState = hudState.copy(
+            prefs = currentPrefs,
+            detectedTimeControlBucket = nextBucket
+        )
         lifecycleScope.launch { prefsRepo.setSpeedPreset(preset) }
         reanalyzeCurrentPosition()
     }
@@ -2319,15 +2507,26 @@ class WebChessActivity : ComponentActivity() {
         }
 
         val refClock = gameInitialClockSec.coerceAtLeast(clockSec)
-        val tcName = when {
-            refClock <= 135 -> "Bullet"
-            refClock <= 450 -> "Blitz"
-            else -> "Rapid"
+        val detectedBucket = when {
+            refClock <= 135 -> TimeControlBucket.BULLET
+            refClock <= 450 -> TimeControlBucket.BLITZ
+            else -> TimeControlBucket.RAPID
         }
+        val effectiveBucket = when (currentPrefs.speedPreset) {
+            SpeedPreset.BULLET -> TimeControlBucket.BULLET
+            SpeedPreset.BLITZ -> TimeControlBucket.BLITZ
+            SpeedPreset.RAPID -> TimeControlBucket.RAPID
+            SpeedPreset.AUTO -> detectedBucket
+        }
+        val tcName = effectiveBucket.shortLabel
         val displayTc = if (clockMs in 1..30000) "$tcName ⚡" else tcName
-        val tcChanged = hudState.detectedTimeControl != displayTc
+        val tcChanged = hudState.detectedTimeControl != displayTc || activeTimeControlBucket != effectiveBucket
+        activeTimeControlBucket = effectiveBucket
         if (tcChanged) {
-            hudState = hudState.copy(detectedTimeControl = displayTc)
+            hudState = hudState.copy(
+                detectedTimeControl = displayTc,
+                detectedTimeControlBucket = effectiveBucket
+            )
         }
 
         if (currentPrefs.speedPreset == SpeedPreset.AUTO && (tcChanged || (prevScramble != isTimeScrambleMode && hudState.botEnabled))) {
@@ -3293,14 +3492,12 @@ class WebChessActivity : ComponentActivity() {
 
         val legalMoves = MoveGenerator.generateLegalMoves(board)
         if (legalMoves.isEmpty()) {
-            pauseBot(
-                botUiText("Game finished — no legal moves", "খেলা শেষ — আর কোনো বৈধ চাল নেই"),
-                BotPauseSource.GAME_FINISHED
-            )
+            onLiveGameFinished(positionKey, botUiText("no legal moves", "কোনো বৈধ চাল নেই"))
             return
         }
 
         val fastBullet = isBotBulletFastMode()
+        val tcProfile = currentPrefs.timingProfileFor(activeTimeControlBucket)
         val cooldownMs = if (fastBullet) 420L else 1200L
         val remainingCooldown = botSession.remainingCooldownMs(positionKey, SystemClock.uptimeMillis(), cooldownMs)
         if (remainingCooldown > 0L) {
@@ -3383,9 +3580,16 @@ class WebChessActivity : ComponentActivity() {
                 plyCount = sessionUcis.size,
                 tiltMomentum = tiltMomentum,
                 complexityScore = compScore,
-                realismIntensityPct = currentPrefs.humanRealismIntensityPct
+                realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+                timingProfile = tcProfile,
+                postTankFastFollowup = postTankFastFollowupsRemaining > 0
             )
-            val floorMs = if (fastBullet) 55L else 160L
+            if (timing.triggeredThinkSpike) {
+                postTankFastFollowupsRemaining = 2
+            } else if (postTankFastFollowupsRemaining > 0) {
+                postTankFastFollowupsRemaining--
+            }
+            val floorMs = if (fastBullet) tcProfile.minDelayMs.toLong().coerceAtLeast(35L) else tcProfile.minDelayMs.toLong().coerceAtLeast(120L)
             val remainingDelayMs = if (elapsedOnTurnMs > 0L) {
                 (timing.delayMs - elapsedOnTurnMs).coerceIn(floorMs, maxOf(timing.delayMs, floorMs))
             } else timing.delayMs
@@ -3475,9 +3679,16 @@ class WebChessActivity : ComponentActivity() {
             plyCount = sessionUcis.size,
             tiltMomentum = tiltMomentum,
             complexityScore = compScore,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+            timingProfile = tcProfile,
+            postTankFastFollowup = postTankFastFollowupsRemaining > 0
         )
-        val floorMs = if (fastBullet) 55L else 185L
+        if (timing.triggeredThinkSpike) {
+            postTankFastFollowupsRemaining = 2
+        } else if (postTankFastFollowupsRemaining > 0) {
+            postTankFastFollowupsRemaining--
+        }
+        val floorMs = if (fastBullet) tcProfile.minDelayMs.toLong().coerceAtLeast(35L) else tcProfile.minDelayMs.toLong().coerceAtLeast(120L)
         val remainingDelayMs = if (elapsedOnTurnMs > 0L) {
             (timing.delayMs - elapsedOnTurnMs).coerceIn(floorMs, maxOf(timing.delayMs, floorMs))
         } else timing.delayMs
@@ -3514,7 +3725,7 @@ class WebChessActivity : ComponentActivity() {
     ) {
         val generation = botSession.generation()
         if (!botSession.beginDelay(generation, move.toUci())) return
-        val safeDelay = delayMs.coerceIn(0L, 9000L)
+        val safeDelay = delayMs.coerceIn(0L, 20_000L)
         val fastBullet = isBotBulletFastMode()
         val san = try { BoardInsightsAnalyzer.moveToSan(board, move) } catch (_: Exception) { move.toUci() }
 
@@ -3644,10 +3855,14 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun effectiveBotBaseDelayMs(fastBullet: Boolean): Int {
-        val base = currentPrefs.botMoveDelayMs
-        return if (currentPrefs.bulletTurboMode) (base * 0.65f).toInt().coerceIn(40, 5000)
-        else if (fastBullet && base > 900) (base * 0.75f).toInt().coerceAtLeast(50)
-        else base
+        val profile = currentPrefs.timingProfileFor(activeTimeControlBucket).sanitized()
+        val base = profile.baseDelayMs
+        return if (currentPrefs.bulletTurboMode) (base * 0.65f).toInt().coerceIn(35, 5000)
+        else if (fastBullet && activeTimeControlBucket != TimeControlBucket.BULLET && base > 900) {
+            (base * 0.70f).toInt().coerceAtLeast(45)
+        } else {
+            base
+        }
     }
 
     private fun scheduleCooldownRetry(expectedFen: String, delayMs: Long) {
@@ -4473,6 +4688,12 @@ class WebChessActivity : ComponentActivity() {
             botBlunderGuard = d.botBlunderGuard,
             botHumanVariation = d.botHumanVariation,
             botAutoStartNewGame = d.botAutoStartNewGame,
+            autoNextMatchMode = d.autoNextMatchMode,
+            autoNextMatchDelayMs = d.autoNextMatchDelayMs,
+            maxAutoMatches = d.maxAutoMatches,
+            bulletTiming = d.bulletTiming,
+            blitzTiming = d.blitzTiming,
+            rapidTiming = d.rapidTiming,
             bulletTurboMode = d.bulletTurboMode,
             botHumanEnhance = d.botHumanEnhance,
             botInstantMoveAnim = d.botInstantMoveAnim,
@@ -5492,9 +5713,10 @@ class WebChessActivity : ComponentActivity() {
         ) return
 
         var resetHappened = false
-        val looksLikeNewStartReset = samePiecePlacement(parsedRaw, ChessBoard.startingPosition()) &&
-            parsedRaw.sideToMove == com.maiavision.chess.Color.WHITE &&
-            gameReview.getUciMoves().isNotEmpty() &&
+        val isFreshStartBoard = samePiecePlacement(parsedRaw, ChessBoard.startingPosition()) &&
+            parsedRaw.sideToMove == com.maiavision.chess.Color.WHITE
+        val looksLikeNewStartReset = isFreshStartBoard &&
+            (gameReview.getUciMoves().isNotEmpty() || gameOverHandledForFen != null) &&
             lastBoard != null &&
             !samePiecePlacement(lastBoard!!, ChessBoard.startingPosition())
         if (looksLikeNewStartReset) {
@@ -5503,7 +5725,8 @@ class WebChessActivity : ComponentActivity() {
                 pendingStartResetFirstSeenMs = nowMs
                 return
             }
-            if (!BotPauseGuard.shouldConfirmNewGameReset(pendingStartResetFirstSeenMs, nowMs, debounceMs = 180L)) {
+            val resetDebounce = if (gameOverHandledForFen != null && !p.gameOver) 120L else 180L
+            if (!BotPauseGuard.shouldConfirmNewGameReset(pendingStartResetFirstSeenMs, nowMs, debounceMs = resetDebounce)) {
                 return
             }
             pendingStartResetFirstSeenMs = null
@@ -5532,8 +5755,11 @@ class WebChessActivity : ComponentActivity() {
         }
         pendingTransientPlacement = null
 
-        // Identical tracked position: update only clock/geometry, never touch bot timer or engine.
+        // Identical tracked position: update clock/geometry/gameOver modal without resetting timer.
         if (positionKey == lastFen && prevBoard != null) {
+            if (p.gameOver && gameReview.getUciMoves().size >= 2) {
+                onLiveGameFinished(positionKey, p.gameResultText)
+            }
             if (hudState.site != site || hudState.turnLabel != (if (parsed.sideToMove == com.maiavision.chess.Color.WHITE) "W" else "B")) {
                 hudState = hudState.copy(
                     site = site,
@@ -5727,7 +5953,9 @@ class WebChessActivity : ComponentActivity() {
         pushCanvasState()
         onBotPositionChanged(transitionMove?.toUci(), positionKey)
 
-        if (legalNow.isNotEmpty()) {
+        if (legalNow.isEmpty() || (p.gameOver && gameReview.getUciMoves().size >= 2)) {
+            onLiveGameFinished(positionKey, p.gameResultText)
+        } else {
             if (gameReview.getUciMoves().size <= 10) {
                 fetchLiveOpeningBookStrip(positionKey)
             } else if (hudState.openingBookStrip != null) {
