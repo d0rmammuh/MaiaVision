@@ -542,7 +542,8 @@ internal object AppStrings {
         "Colors" to "রঙ",
         "HUD" to "HUD",
         "Available" to "উপলব্ধ",
-        "Apply Color" to "রঙ বসান"
+        "Apply Color" to "রঙ বসান",
+        "Choose Option · Tap to switch" to "অপশন বেছে নিন · ফিচার বদলাতে ট্যাপ করুন"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */

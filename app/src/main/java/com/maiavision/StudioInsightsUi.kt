@@ -148,8 +148,15 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v27.9",
+                        "v28.0",
                         initiallyOpen = true,
+                        details = "Full-Visibility Category Navigation Fix (v28.0): " +
+                            "1) Fixed Clipped Secondary Category Tabs in Bot & Display: replaced the single-line horizontal-scroll strip (where HUD, Mechanics & Queue could clip or hide off-screen) with a balanced 2-row equal-width grid (3 top + 3 bottom in Bot; 3 top + 2 bottom in Display) so 100% of categories are immediately visible and clickable with zero horizontal scrolling. " +
+                            "2) Clear 'Choose Option' Guidance Prompt: added a crisp helper label ('Choose Option · Tap to switch' / 'অপশন বেছে নিন · ফিচার বদলাতে ট্যাপ করুন') right above the category grid for instant discoverability."
+                    )
+                    ChangelogEntry(
+                        "v27.9",
+                        initiallyOpen = false,
                         details = "Complete UI/UX Design System Reconstruction (v27.9): " +
                             "1) Refined Dark Minimalism & Mature Surface Hierarchy: updated Dark/Light palettes in StudioNeonUi.kt with centralized MvSpace (4/8/12/16dp) & MvRadius (8/10/14/18/20dp) tokens, replacing nested heavy borders with clean tonal surface elevation and hairline dividers. " +
                             "2) Narrow-Panel Typography Reconstruction: tuned MvTypography.kt (Manrope headlines, IBM Plex Sans UI + tabular numbers, Hind Siliguri Bengali with expanded vertical line clearance) and eliminated remaining hardcoded .sp font sizes across Settings, Floating Command HUD, Bot Bar, Candidates Card & Color Picker. " +

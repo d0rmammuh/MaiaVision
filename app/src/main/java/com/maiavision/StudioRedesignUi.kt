@@ -20,7 +20,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
@@ -4346,56 +4345,80 @@ internal fun MvCategoryPillStrip(
 ) {
     val pal = LocalMvPalette.current
     val mvType = LocalMvTypography.current
-    val scrollState = rememberScrollState()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(scrollState),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val bn = LocalAppBn.current
+    val promptTxt = AppStrings.t(bn, "Choose Option · Tap to switch")
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        categories.forEachIndexed { idx, item ->
-            val selected = idx == selectedIndex
-            val chipBg by animateColorAsState(
-                targetValue = if (selected) pal.primary.copy(alpha = 0.16f) else pal.elevatedSurface.copy(alpha = 0.65f),
-                animationSpec = tween(150),
-                label = "catChipBg"
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = promptTxt,
+                style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.Medium), promptTxt),
+                color = pal.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            val chipBorder by animateColorAsState(
-                targetValue = if (selected) pal.primary.copy(alpha = 0.62f) else pal.divider,
-                animationSpec = tween(150),
-                label = "catChipBorder"
-            )
-            val txt = AppStrings.t(LocalAppBn.current, item.label)
+        }
+
+        val rows = categories.withIndex().toList().chunked(3)
+        rows.forEach { rowItems ->
             Row(
-                modifier = Modifier
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(chipBg)
-                    .border(0.9.dp, chipBorder, RoundedCornerShape(8.dp))
-                    .clickable { onSelect(idx) }
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (item.badgeDotColor != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(item.badgeDotColor)
+                rowItems.forEach { (idx, item) ->
+                    val selected = idx == selectedIndex
+                    val chipBg by animateColorAsState(
+                        targetValue = if (selected) pal.primary.copy(alpha = 0.16f) else pal.elevatedSurface.copy(alpha = 0.72f),
+                        animationSpec = tween(150),
+                        label = "catChipBg"
                     )
+                    val chipBorder by animateColorAsState(
+                        targetValue = if (selected) pal.primary.copy(alpha = 0.62f) else pal.divider,
+                        animationSpec = tween(150),
+                        label = "catChipBorder"
+                    )
+                    val txt = AppStrings.t(bn, item.label)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(29.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(chipBg)
+                            .border(0.9.dp, chipBorder, RoundedCornerShape(8.dp))
+                            .clickable { onSelect(idx) }
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                    ) {
+                        if (item.badgeDotColor != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(item.badgeDotColor)
+                            )
+                        }
+                        Text(
+                            text = txt,
+                            style = mvType.forText(
+                                mvType.caption.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                                txt
+                            ),
+                            color = if (selected) pal.primary else pal.textSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Text(
-                    text = txt,
-                    style = mvType.forText(
-                        mvType.secondary.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
-                        txt
-                    ),
-                    color = if (selected) pal.primary else pal.textSecondary,
-                    maxLines = 1,
-                    softWrap = false
-                )
             }
         }
     }
