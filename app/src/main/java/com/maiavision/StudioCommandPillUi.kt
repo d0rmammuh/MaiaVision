@@ -232,8 +232,8 @@ internal fun FloatingPanelDragHandle(
     val pct = (scale * 100f).toInt().coerceIn(50, 125)
     Surface(
         shape = CircleShape,
-        color = pal.pillSurface.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.85f)),
+        color = pal.cardSurface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, pal.divider),
         shadowElevation = 6.dp,
         modifier = modifier
     ) {
@@ -358,8 +358,8 @@ internal fun MaiaCommandPillV2(
             Surface(
                 shape = CircleShape,
                 color = pal.pillSurface.copy(alpha = glassAlpha),
-                border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(pal.primary, pal.secondary))),
-                shadowElevation = 12.dp,
+                border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.82f)),
+                shadowElevation = 10.dp,
                 modifier = Modifier
                     .clickable {
                         onWakeDock()
@@ -381,54 +381,29 @@ internal fun MaiaCommandPillV2(
                 }
             }
         } else {
-            val cardShape = RoundedCornerShape(if (isCompactLayout) 22.dp else 26.dp)
-            val cardSurfaceBg = if (pal.isDark) {
-                Brush.verticalGradient(listOf(Color(0xFF101933).copy(alpha = glassAlpha), Color(0xFF080D1C).copy(alpha = glassAlpha)))
-            } else {
-                Brush.verticalGradient(listOf(Color(0xFFFFFFFF).copy(alpha = glassAlpha), Color(0xFFF1F5F9).copy(alpha = glassAlpha)))
-            }
-            val rowHeight = if (isCompactLayout) 42.dp else 48.dp
+            val cardShape = RoundedCornerShape(if (isCompactLayout) 16.dp else 18.dp)
+            val cardSurfaceBg = Brush.verticalGradient(
+                listOf(pal.cardSurface.copy(alpha = glassAlpha), pal.cardSurfaceBottom.copy(alpha = glassAlpha))
+            )
+            val rowHeight = if (isCompactLayout) 40.dp else 44.dp
 
             Surface(
                 shape = cardShape,
                 color = Color.Transparent,
-                border = BorderStroke(
-                    1.2.dp,
-                    Brush.horizontalGradient(
-                        listOf(
-                            pal.primary.copy(alpha = 0.80f),
-                            pal.subtleBorder.copy(alpha = 0.55f),
-                            pal.secondary.copy(alpha = 0.80f)
-                        )
-                    )
-                ),
-                shadowElevation = 18.dp
+                border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.78f)),
+                shadowElevation = 14.dp
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(cardSurfaceBg)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        pal.primary.copy(alpha = 0.12f),
-                                        Color.Transparent,
-                                        pal.secondary.copy(alpha = 0.10f)
-                                    )
-                                )
-                            )
-                    )
                     Column(
                         modifier = Modifier.padding(
                             horizontal = if (isCompactLayout) 8.dp else 10.dp,
-                            vertical = if (isCompactLayout) 7.dp else 9.dp
+                            vertical = if (isCompactLayout) 7.dp else 8.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(if (isCompactLayout) 6.dp else 8.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (isCompactLayout) 6.dp else 7.dp)
                     ) {
                         // Top Telemetry Row: [Brand + ELO] [Clickable Engine Switcher] [Eval + WDL]
                         Row(
@@ -923,11 +898,11 @@ internal fun BotQuickBar(
                         )
                     }
 
+                    val detTxt = AppStrings.t(uiLanguageBn, detail)
                     Text(
-                        text = AppStrings.t(uiLanguageBn, detail),
+                        text = detTxt,
+                        style = mvType.forText(mvType.captionRegular, detTxt),
                         color = pal.textSecondary,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -937,10 +912,11 @@ internal fun BotQuickBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val cfgTxt = AppStrings.localizeConfig(uiLanguageBn, configLabel)
                         Text(
-                            text = AppStrings.localizeConfig(uiLanguageBn, configLabel),
+                            text = cfgTxt,
+                            style = mvType.forText(mvType.captionRegular, cfgTxt),
                             color = pal.textSecondary,
-                            fontSize = 10.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -951,8 +927,8 @@ internal fun BotQuickBar(
                                 .clip(CircleShape)
                                 .background(if (bulletTurbo) pal.warning.copy(alpha = 0.22f) else pal.elevatedSurface)
                                 .border(
-                                    1.dp,
-                                    if (bulletTurbo) pal.warning.copy(alpha = 0.72f) else pal.subtleBorder,
+                                    0.9.dp,
+                                    if (bulletTurbo) pal.warning.copy(alpha = 0.65f) else pal.divider,
                                     CircleShape
                                 )
                                 .clickable { onToggleBulletTurbo() }
@@ -1002,7 +978,7 @@ private fun BotCircleAction(
             .size(diameter)
             .clip(CircleShape)
             .background(pal.elevatedSurface)
-            .border(0.8.dp, pal.subtleBorder, CircleShape)
+            .border(0.8.dp, pal.divider, CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -1029,10 +1005,10 @@ private fun MiniActionButton(
 ) {
     val pal = LocalMvPalette.current
     val mvType = LocalMvTypography.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(10.dp)
     val buttonAccent = if (label == "Review") pal.secondary else accent
     val borderCol by animateColorAsState(
-        targetValue = if (active) pal.primary else pal.subtleBorder,
+        targetValue = if (active) pal.primary.copy(alpha = 0.58f) else pal.divider,
         animationSpec = tween(160),
         label = "miniActionBorder"
     )
@@ -1044,15 +1020,10 @@ private fun MiniActionButton(
     Column(
         modifier = modifier
             .widthIn(min = 44.dp)
-            .height(if (compact) 46.dp else 52.dp)
+            .height(if (compact) 44.dp else 48.dp)
             .clip(shape)
-            .background(
-                if (active) Brush.verticalGradient(
-                    listOf(pal.primary.copy(alpha = 0.24f), pal.primary.copy(alpha = 0.12f))
-                )
-                else Brush.verticalGradient(listOf(pal.elevatedSurface, pal.cardSurfaceBottom))
-            )
-            .border(1.dp, borderCol, shape)
+            .background(if (active) pal.primary.copy(alpha = 0.16f) else pal.elevatedSurface)
+            .border(0.9.dp, borderCol, shape)
             .clickable { onClick() }
             .padding(vertical = if (compact) 4.dp else 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1062,16 +1033,17 @@ private fun MiniActionButton(
             icon,
             contentDescription = label,
             tint = if (active) pal.primary else fgTint,
-            modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+            modifier = Modifier.size(if (compact) 17.dp else 18.dp)
         )
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         val localized = AppStrings.t(LocalAppBn.current, label)
         Text(
             text = localized,
-            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.Medium, lineHeight = 12.sp), localized),
+            style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.Medium), localized),
             color = if (active) pal.textPrimary else fgTint,
             maxLines = 1,
-            softWrap = false
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1130,11 +1102,8 @@ internal fun VerticalProMoveCard(
             Surface(
                 shape = CircleShape,
                 color = pal.pillSurface.copy(alpha = glassAlpha),
-                border = BorderStroke(
-                    1.dp,
-                    Brush.horizontalGradient(listOf(pal.primary.copy(alpha = 0.85f), pal.secondary.copy(alpha = 0.85f)))
-                ),
-                shadowElevation = 12.dp,
+                border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.82f)),
+                shadowElevation = 10.dp,
                 modifier = modifier
                     .clickable {
                         isMinimized = false
@@ -1183,20 +1152,11 @@ internal fun VerticalProMoveCard(
                 }
             }
         } else {
-            val cardShape = RoundedCornerShape(22.dp)
+            val cardShape = RoundedCornerShape(16.dp)
             Surface(
                 shape = cardShape,
                 color = pal.cardSurfaceBottom.copy(alpha = glassAlpha),
-                border = BorderStroke(
-                    1.1.dp,
-                    Brush.horizontalGradient(
-                        listOf(
-                            pal.primary.copy(alpha = 0.50f),
-                            pal.secondary.copy(alpha = 0.36f),
-                            pal.secondary.copy(alpha = 0.45f)
-                        )
-                    )
-                ),
+                border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.78f)),
                 shadowElevation = 14.dp,
                 modifier = modifier.widthIn(max = CommandDockCardWidth).fillMaxWidth()
             ) {
@@ -1242,12 +1202,8 @@ internal fun VerticalProMoveCard(
                             modifier = Modifier
                                 .height(24.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(pal.primary.copy(alpha = 0.16f), pal.elevatedSurface)
-                                    )
-                                )
-                                .border(0.9.dp, pal.subtleBorder, CircleShape)
+                                .background(pal.elevatedSurface)
+                                .border(0.9.dp, pal.divider, CircleShape)
                                 .clickable {
                                     isMinimized = true
                                     manualExpandDuringCompact = false
@@ -1274,7 +1230,7 @@ internal fun VerticalProMoveCard(
 
                     visibleRows.forEach { row ->
                         val rowAccent = if (row.isBlunder) pal.danger else row.accentColor
-                        val rowShape = CircleShape
+                        val rowShape = if (candidatesPill) CircleShape else RoundedCornerShape(10.dp)
                         val rowHeight = if (panelMode == FloatingPanelMode.COMPACT) 33.dp else 36.dp
                         val animProb by animateFloatAsState(
                             targetValue = row.probFraction.coerceIn(0.06f, 1.0f),
@@ -1297,18 +1253,18 @@ internal fun VerticalProMoveCard(
                                 .clip(rowShape)
                                 .background(
                                     when {
-                                        row.isBlunder -> pal.danger.copy(alpha = 0.16f)
-                                        row.isRecommendedSafe -> pal.success.copy(alpha = 0.14f)
-                                        row.isTopChoice -> pal.primary.copy(alpha = 0.12f)
+                                        row.isBlunder -> pal.danger.copy(alpha = 0.14f)
+                                        row.isRecommendedSafe -> pal.success.copy(alpha = 0.12f)
+                                        row.isTopChoice -> pal.primary.copy(alpha = 0.11f)
                                         else -> pal.elevatedSurface
                                     }
                                 )
                                 .border(
-                                    width = 1.dp,
+                                    width = 0.9.dp,
                                     color = when {
-                                        row.isBlunder -> rowAccent.copy(alpha = 0.48f)
-                                        row.isRecommendedSafe -> pal.success.copy(alpha = 0.48f)
-                                        else -> pal.subtleBorder
+                                        row.isBlunder -> rowAccent.copy(alpha = 0.44f)
+                                        row.isRecommendedSafe -> pal.success.copy(alpha = 0.44f)
+                                        else -> pal.divider
                                     },
                                     shape = rowShape
                                 )
@@ -1320,7 +1276,7 @@ internal fun VerticalProMoveCard(
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(20.dp)
+                                    .height(18.dp)
                                     .clip(CircleShape)
                                     .background(rowAccent)
                             )
@@ -1330,7 +1286,7 @@ internal fun VerticalProMoveCard(
                                     .width(41.dp)
                                     .height(22.dp)
                                     .clip(CircleShape)
-                                    .background(rowAccent.copy(alpha = 0.15f)),
+                                    .background(rowAccent.copy(alpha = 0.14f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -1368,7 +1324,7 @@ internal fun VerticalProMoveCard(
                                         .weight(1f)
                                         .height(5.dp)
                                         .clip(CircleShape)
-                                        .background(pal.subtleBorder.copy(alpha = 0.65f))
+                                        .background(pal.divider)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -1414,6 +1370,7 @@ internal fun VerticalProMoveCard(
                                         )
                                         when {
                                             row.isRecommendedSafe -> {
+                                                val safeLbl = AppStrings.t(LocalAppBn.current, "Safe")
                                                 Row(
                                                     modifier = Modifier
                                                         .height(21.dp)
@@ -1424,7 +1381,7 @@ internal fun VerticalProMoveCard(
                                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
                                                     Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = pal.success, modifier = Modifier.size(10.dp))
-                                                    Text(AppStrings.t(LocalAppBn.current, "Safe"), color = pal.success, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                    Text(safeLbl, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), safeLbl), color = pal.success, maxLines = 1)
                                                 }
                                             }
                                             row.isTopChoice || row.isConsensus -> {

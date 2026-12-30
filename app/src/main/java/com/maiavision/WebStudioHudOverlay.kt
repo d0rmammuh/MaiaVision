@@ -921,14 +921,14 @@ private fun StealthMasterToggleFab(
     }
 
     val safeOpacity = fabOpacity.coerceIn(0.10f, 1.0f)
-    val ringColor = if (isHidden) pal.primary else pal.subtleBorder
-    val bgColor = if (isHidden) pal.pillSurface.copy(alpha = 0.88f) else pal.pillSurface.copy(alpha = 0.94f)
+    val ringColor = if (isHidden) pal.primary else pal.divider
+    val bgColor = pal.cardSurface.copy(alpha = 0.94f)
 
     Surface(
         onClick = onToggle,
         shape = CircleShape,
         color = bgColor,
-        border = BorderStroke(1.25.dp, ringColor),
+        border = BorderStroke(1.dp, ringColor),
         shadowElevation = (10f * safeOpacity).dp,
         modifier = modifier
             .size(40.dp)

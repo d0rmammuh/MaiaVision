@@ -128,6 +128,7 @@ internal fun UniversalColorPickerDialog(
         hexError = false
     }
 
+    val mvType = LocalMvTypography.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -137,9 +138,9 @@ internal fun UniversalColorPickerDialog(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(MvRadius.dialog),
             color = pal.cardSurface,
-            border = BorderStroke(1.2.dp, pal.primary.copy(alpha = 0.50f)),
+            border = BorderStroke(1.dp, pal.subtleBorder),
             shadowElevation = 24.dp,
             modifier = Modifier
                 .padding(horizontal = 16.dp, vertical = 20.dp)
@@ -169,14 +170,13 @@ internal fun UniversalColorPickerDialog(
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(MvRadius.control))
                                 .background(pal.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Rounded.Palette, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
                         }
                         Column {
-                            val mvType = LocalMvTypography.current
                             val titleText = AppStrings.t(LocalAppBn.current, target.title)
                             Text(
                                 text = titleText,
@@ -200,18 +200,16 @@ internal fun UniversalColorPickerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(MvRadius.section))
                         .background(pal.elevatedSurface)
-                        .border(1.dp, pal.subtleBorder, RoundedCornerShape(14.dp))
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Canvas(
                         modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(MvRadius.chip))
                     ) {
                         val half = size.width / 2f
                         drawRect(pal.miniBoardLightSq, Offset(0f, 0f), Size(half, half))
@@ -247,12 +245,12 @@ internal fun UniversalColorPickerDialog(
                         }
                         drawPath(head, color = drawCol)
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        val previewLbl = AppStrings.t(LocalAppBn.current, "Live Preview")
                         Text(
-                            text = AppStrings.t(LocalAppBn.current, "Live Preview"),
-                            color = pal.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                            text = previewLbl,
+                            style = mvType.forText(mvType.cardTitle, previewLbl),
+                            color = pal.textPrimary
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -260,25 +258,22 @@ internal fun UniversalColorPickerDialog(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(18.dp)
                                     .clip(CircleShape)
                                     .background(activeColor.copy(alpha = if (target.showOpacity) opacity else 1f))
                                     .border(1.2.dp, pal.textPrimary.copy(alpha = 0.45f), CircleShape)
                             )
                             Text(
                                 text = colorToHex6(activeColor) + if (target.showOpacity) " · ${(opacity * 100).roundToInt()}%" else "",
-                                color = pal.primary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                style = mvType.numericSecondary.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
+                                color = pal.primary
                             )
                         }
                         val rgbInt = activeColor.toArgb()
                         Text(
                             text = "RGB(${AndroidColor.red(rgbInt)}, ${AndroidColor.green(rgbInt)}, ${AndroidColor.blue(rgbInt)})",
-                            color = pal.textMuted,
-                            fontSize = 10.5.sp,
-                            fontFamily = FontFamily.Monospace
+                            style = mvType.numericCaption.copy(fontFamily = FontFamily.Monospace),
+                            color = pal.textMuted
                         )
                     }
                 }
@@ -289,8 +284,8 @@ internal fun UniversalColorPickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(148.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, pal.subtleBorder, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(MvRadius.control))
+                        .border(0.9.dp, pal.divider, RoundedCornerShape(MvRadius.control))
                         .pointerInput(Unit) {
                             detectTapGestures { pos ->
                                 sat = (pos.x / size.width.toFloat()).coerceIn(0f, 1f)
@@ -321,9 +316,9 @@ internal fun UniversalColorPickerDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(26.dp)
+                        .height(24.dp)
                         .clip(CircleShape)
-                        .border(1.dp, pal.subtleBorder, CircleShape)
+                        .border(0.9.dp, pal.divider, CircleShape)
                         .pointerInput(Unit) {
                             detectTapGestures { pos ->
                                 hue = ((pos.x / size.width.toFloat()).coerceIn(0f, 1f) * 360f)
@@ -355,13 +350,13 @@ internal fun UniversalColorPickerDialog(
                     }
                 }
 
-                // HEX Input + Quick Swatches
+                // HEX Input + Default Restore
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("HEX", color = pal.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text("HEX", style = mvType.secondary.copy(fontWeight = FontWeight.Bold), color = pal.textSecondary)
                     BasicTextField(
                         value = hexInput,
                         onValueChange = { raw ->
@@ -382,47 +377,42 @@ internal fun UniversalColorPickerDialog(
                             }
                         },
                         singleLine = true,
-                        textStyle = TextStyle(
-                            color = pal.textPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
+                        textStyle = mvType.bodyMedium.copy(color = pal.textPrimary, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
                         cursorBrush = SolidColor(pal.primary),
                         modifier = Modifier
                             .weight(1f)
-                            .height(38.dp),
+                            .height(36.dp),
                         decorationBox = { inner ->
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(MvRadius.control))
                                     .background(pal.elevatedSurface)
-                                    .border(1.dp, if (hexError) pal.danger else pal.subtleBorder, RoundedCornerShape(10.dp))
+                                    .border(0.9.dp, if (hexError) pal.danger else pal.divider, RoundedCornerShape(MvRadius.control))
                                     .padding(horizontal = 10.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) { inner() }
                         }
                     )
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(MvRadius.control),
                         color = pal.elevatedSurface,
-                        border = BorderStroke(1.dp, pal.subtleBorder),
                         modifier = Modifier
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(MvRadius.control))
                             .clickable {
                                 syncFromColor(parseHexColorSafe(target.defaultHex))
                                 opacity = target.defaultOpacity.coerceIn(0.25f, 1f)
                             }
                     ) {
+                        val defTxt = AppStrings.t(LocalAppBn.current, "Default")
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.Rounded.RestartAlt, contentDescription = "Default", tint = pal.warning, modifier = Modifier.size(15.dp))
-                            Text(AppStrings.t(LocalAppBn.current, "Default"), color = pal.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(defTxt, style = mvType.forText(mvType.secondary.copy(fontWeight = FontWeight.SemiBold), defTxt), color = pal.textPrimary)
                         }
                     }
                 }
@@ -433,23 +423,24 @@ internal fun UniversalColorPickerDialog(
                 val gVal = AndroidColor.green(rgb)
                 val bVal = AndroidColor.blue(rgb)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    RgbChannelSlider("R", rVal, Color(0xFFEF4444), pal.textSecondary, pal.elevatedSurface) { newR ->
+                    RgbChannelSlider("R", rVal, pal.danger, pal.textSecondary, pal.elevatedSurface, mvType) { newR ->
                         syncFromColor(Color(AndroidColor.rgb(newR, gVal, bVal)))
                     }
-                    RgbChannelSlider("G", gVal, Color(0xFF10B981), pal.textSecondary, pal.elevatedSurface) { newG ->
+                    RgbChannelSlider("G", gVal, pal.success, pal.textSecondary, pal.elevatedSurface, mvType) { newG ->
                         syncFromColor(Color(AndroidColor.rgb(rVal, newG, bVal)))
                     }
-                    RgbChannelSlider("B", bVal, Color(0xFF3B82F6), pal.textSecondary, pal.elevatedSurface) { newB ->
+                    RgbChannelSlider("B", bVal, Color(0xFF3B82F6), pal.textSecondary, pal.elevatedSurface, mvType) { newB ->
                         syncFromColor(Color(AndroidColor.rgb(rVal, gVal, newB)))
                     }
                 }
 
                 // Optional Opacity Slider (e.g., Premove Opacity)
                 if (target.showOpacity) {
+                    val opLbl = AppStrings.t(LocalAppBn.current, "Opacity")
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(AppStrings.t(LocalAppBn.current, "Opacity"), color = pal.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${(opacity * 100f).roundToInt()}%", color = pal.primary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text(opLbl, style = mvType.forText(mvType.secondary, opLbl), color = pal.textSecondary)
+                            Text("${(opacity * 100f).roundToInt()}%", style = mvType.numericSecondary.copy(fontWeight = FontWeight.Bold), color = pal.primary)
                         }
                         Slider(
                             value = opacity,
@@ -478,7 +469,7 @@ internal fun UniversalColorPickerDialog(
                                 .size(28.dp)
                                 .clip(CircleShape)
                                 .background(parseHexColorSafe(hex))
-                                .border(if (isSel) 2.2.dp else 1.dp, if (isSel) pal.textPrimary else pal.subtleBorder, CircleShape)
+                                .border(if (isSel) 2.dp else 1.dp, if (isSel) pal.textPrimary else pal.divider, CircleShape)
                                 .clickable { syncFromColor(parseHexColorSafe(hex)) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -494,27 +485,28 @@ internal fun UniversalColorPickerDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val cancelLbl = AppStrings.t(LocalAppBn.current, "Cancel")
+                    val applyLbl = AppStrings.t(LocalAppBn.current, "Apply Color")
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(MvRadius.control),
                         color = pal.elevatedSurface,
-                        border = BorderStroke(1.dp, pal.subtleBorder),
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(MvRadius.control))
                             .clickable { onDismiss() }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(AppStrings.t(LocalAppBn.current, "Cancel"), color = pal.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(cancelLbl, style = mvType.forText(mvType.button, cancelLbl), color = pal.textSecondary)
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(MvRadius.control),
                         color = pal.primary,
                         modifier = Modifier
                             .weight(1.3f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(MvRadius.control))
                             .clickable {
                                 val finalHex = colorToHex6(activeColor)
                                 target.onApply(finalHex, opacity.coerceIn(0.25f, 1.0f))
@@ -522,10 +514,9 @@ internal fun UniversalColorPickerDialog(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = AppStrings.t(LocalAppBn.current, "Apply Color"),
-                                color = if (pal.isDark) Color(0xFF06101D) else Color.White,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold
+                                text = applyLbl,
+                                style = mvType.forText(mvType.button.copy(fontWeight = FontWeight.Bold), applyLbl),
+                                color = if (pal.isDark) Color(0xFF06101D) else Color.White
                             )
                         }
                     }
@@ -542,6 +533,7 @@ private fun RgbChannelSlider(
     accent: Color,
     labelColor: Color,
     trackBg: Color,
+    mvType: MvTypographyTokens,
     onChange: (Int) -> Unit
 ) {
     Row(
@@ -549,7 +541,7 @@ private fun RgbChannelSlider(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(channel, color = accent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.width(14.dp))
+        Text(channel, style = mvType.numericCaption.copy(fontWeight = FontWeight.Bold), color = accent, modifier = Modifier.width(14.dp))
         Slider(
             value = value.toFloat(),
             onValueChange = { onChange(it.roundToInt().coerceIn(0, 255)) },
@@ -561,6 +553,6 @@ private fun RgbChannelSlider(
                 inactiveTrackColor = trackBg
             )
         )
-        Text(value.toString(), color = labelColor, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.width(26.dp))
+        Text(value.toString(), style = mvType.numericCaption.copy(fontFamily = FontFamily.Monospace), color = labelColor, modifier = Modifier.width(26.dp))
     }
 }

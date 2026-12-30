@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 /**
  * Clean 2-theme architecture (Dark Mode default, Light Mode, or optional System Default).
@@ -23,6 +24,21 @@ internal enum class AppThemeMode(val label: String) {
             else -> DARK
         }
     }
+}
+
+internal object MvSpace {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+}
+
+internal object MvRadius {
+    val chip = 8.dp
+    val control = 10.dp
+    val section = 14.dp
+    val panel = 18.dp
+    val dialog = 20.dp
 }
 
 internal data class MvThemePalette(
@@ -54,12 +70,12 @@ internal data class MvThemePalette(
 internal val DarkMvPalette = MvThemePalette(
     isDark = true,
     background = Color(0xFF080D1B),
-    cardSurface = Color(0xFF141F36),
-    cardSurfaceBottom = Color(0xFF0E1629),
+    cardSurface = Color(0xFF121C32),
+    cardSurfaceBottom = Color(0xFF0D1526),
     elevatedSurface = Color(0xFF18243E),
-    subtleBorder = Color(0xFF283858),
-    divider = Color(0xFF1E2B45),
-    glassBackdropTop = Color(0xFA111A30),
+    subtleBorder = Color(0xFF243452),
+    divider = Color(0xFF1C2942),
+    glassBackdropTop = Color(0xFA10192E),
     glassBackdropBottom = Color(0xFC070B18),
     primary = Color(0xFF22D3EE),
     secondary = Color(0xFFA855F7),
@@ -69,7 +85,7 @@ internal val DarkMvPalette = MvThemePalette(
     textPrimary = Color(0xFFF8FAFC),
     textSecondary = Color(0xFFA3B3C9),
     textMuted = Color(0xFF7B8CA6),
-    switchTrackOff = Color(0xFF1E2942),
+    switchTrackOff = Color(0xFF1E2B44),
     scrim = Color(0xC2030712),
     pillSurface = Color(0xF50B1326),
     pillInactive = Color(0xFF131D35),
@@ -82,8 +98,8 @@ internal val LightMvPalette = MvThemePalette(
     background = Color(0xFFF4F7FB),
     cardSurface = Color(0xFFFFFFFF),
     cardSurfaceBottom = Color(0xFFF8FAFC),
-    elevatedSurface = Color(0xFFEEF2F8),
-    subtleBorder = Color(0xFFCBD5E1),
+    elevatedSurface = Color(0xFFEDF2F8),
+    subtleBorder = Color(0xFFCFD9E6),
     divider = Color(0xFFE2E8F0),
     glassBackdropTop = Color(0xFCFFFFFF),
     glassBackdropBottom = Color(0xFCF1F5F9),

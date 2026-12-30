@@ -84,10 +84,14 @@ internal data class MvTypographyTokens(
     val numericCaption: TextStyle,
     val materialTypography: Typography
 ) {
-    /** Guarantees mixed Bengali/English strings always use Hind Siliguri even when global UI is English. */
+    /** Guarantees mixed Bengali/English strings always use Hind Siliguri with safe vertical clearance. */
     fun forText(base: TextStyle, text: String): TextStyle {
         return if (isBn || text.containsBengaliScript()) {
-            base.copy(fontFamily = bengaliFont)
+            base.copy(
+                fontFamily = bengaliFont,
+                letterSpacing = 0.sp,
+                lineHeight = if (base.lineHeight.isSp) (base.lineHeight.value + 1.5f).sp else base.lineHeight
+            )
         } else {
             base
         }
@@ -98,87 +102,87 @@ internal fun createMvTypography(isBn: Boolean, isTablet: Boolean): MvTypographyT
     val headlineFont = if (isBn) HindSiliguriFontFamily else ManropeFontFamily
     val uiFont = if (isBn) HindSiliguriFontFamily else IbmPlexSansFontFamily
 
-    // Tight, balanced metrics tuned specifically for IBM Plex Sans + Hind Siliguri so cards stay compact
+    // Narrow side-panel hierarchy (312dp/336dp) using Manrope + IBM Plex Sans + Hind Siliguri
     val screenTitle = TextStyle(
         fontFamily = headlineFont,
         fontWeight = FontWeight.Bold,
-        fontSize = if (isTablet) 19.sp else 18.sp,
-        lineHeight = if (isTablet) 24.sp else 22.sp,
+        fontSize = if (isTablet) 18.sp else 17.sp,
+        lineHeight = if (isTablet) 23.sp else 21.5.sp,
         letterSpacing = if (isBn) 0.sp else (-0.25).sp
     )
     val sectionHeading = TextStyle(
         fontFamily = headlineFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = if (isTablet) 15.5.sp else 15.sp,
-        lineHeight = if (isTablet) 20.sp else 19.sp,
+        fontSize = if (isTablet) 15.sp else 14.sp,
+        lineHeight = if (isTablet) 19.5.sp else 18.5.sp,
         letterSpacing = if (isBn) 0.sp else (-0.15).sp
     )
     val cardTitle = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = if (isTablet) 14.5.sp else 14.sp,
+        fontSize = if (isTablet) 14.sp else 13.5.sp,
         lineHeight = if (isTablet) 18.5.sp else 17.5.sp,
-        letterSpacing = if (isBn) 0.sp else (-0.15).sp
+        letterSpacing = if (isBn) 0.sp else (-0.1).sp
     )
     val body = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.Normal,
-        fontSize = if (isTablet) 13.5.sp else 13.sp,
-        lineHeight = if (isTablet) 18.5.sp else 17.sp,
-        letterSpacing = if (isBn) 0.sp else (-0.1).sp
+        fontSize = if (isTablet) 13.sp else 12.5.sp,
+        lineHeight = if (isTablet) 18.sp else 17.sp,
+        letterSpacing = if (isBn) 0.sp else (-0.05).sp
     )
     val bodyMedium = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.Medium,
-        fontSize = if (isTablet) 13.5.sp else 13.sp,
-        lineHeight = if (isTablet) 18.5.sp else 17.sp,
-        letterSpacing = if (isBn) 0.sp else (-0.1).sp
+        fontSize = if (isTablet) 13.sp else 12.5.sp,
+        lineHeight = if (isTablet) 18.sp else 17.sp,
+        letterSpacing = if (isBn) 0.sp else (-0.05).sp
     )
     val button = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = if (isTablet) 13.5.sp else 13.sp,
+        fontSize = if (isTablet) 13.sp else 12.5.sp,
         lineHeight = 16.sp,
-        letterSpacing = if (isBn) 0.sp else (-0.1).sp
+        letterSpacing = if (isBn) 0.sp else (-0.05).sp
     )
     val navigation = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 15.sp,
-        letterSpacing = if (isBn) 0.sp else (-0.15).sp
+        letterSpacing = if (isBn) 0.sp else (-0.1).sp
     )
     val secondary = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
+        fontSize = if (isTablet) 12.sp else 11.5.sp,
         lineHeight = 15.5.sp,
         letterSpacing = if (isBn) 0.sp else (-0.05).sp
     )
     val secondaryRegular = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
+        fontSize = if (isTablet) 12.sp else 11.5.sp,
         lineHeight = 15.5.sp,
         letterSpacing = if (isBn) 0.sp else (-0.05).sp
     )
     val caption = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.Medium,
-        fontSize = if (isTablet) 11.5.sp else 11.sp,
+        fontSize = 11.sp,
         lineHeight = 14.sp
     )
     val captionRegular = TextStyle(
         fontFamily = uiFont,
         fontWeight = FontWeight.Normal,
-        fontSize = if (isTablet) 11.5.sp else 11.sp,
+        fontSize = 11.sp,
         lineHeight = 14.sp
     )
 
     val numericTitle = TextStyle(
         fontFamily = IbmPlexSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = if (isTablet) 19.sp else 18.sp,
+        fontSize = if (isTablet) 19.sp else 17.5.sp,
         lineHeight = 22.sp,
         fontFeatureSettings = "tnum"
     )
@@ -186,7 +190,7 @@ internal fun createMvTypography(isBn: Boolean, isTablet: Boolean): MvTypographyT
         fontFamily = IbmPlexSansFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = if (isTablet) 14.5.sp else 14.sp,
-        lineHeight = 17.sp,
+        lineHeight = 17.5.sp,
         fontFeatureSettings = "tnum"
     )
     val numericSecondary = TextStyle(
@@ -199,7 +203,7 @@ internal fun createMvTypography(isBn: Boolean, isTablet: Boolean): MvTypographyT
     val numericCaption = TextStyle(
         fontFamily = IbmPlexSansFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = if (isTablet) 11.5.sp else 11.sp,
+        fontSize = 11.sp,
         lineHeight = 14.sp,
         fontFeatureSettings = "tnum"
     )

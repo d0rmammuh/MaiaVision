@@ -148,8 +148,17 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v27.8",
+                        "v27.9",
                         initiallyOpen = true,
+                        details = "Complete UI/UX Design System Reconstruction (v27.9): " +
+                            "1) Refined Dark Minimalism & Mature Surface Hierarchy: updated Dark/Light palettes in StudioNeonUi.kt with centralized MvSpace (4/8/12/16dp) & MvRadius (8/10/14/18/20dp) tokens, replacing nested heavy borders with clean tonal surface elevation and hairline dividers. " +
+                            "2) Narrow-Panel Typography Reconstruction: tuned MvTypography.kt (Manrope headlines, IBM Plex Sans UI + tabular numbers, Hind Siliguri Bengali with expanded vertical line clearance) and eliminated remaining hardcoded .sp font sizes across Settings, Floating Command HUD, Bot Bar, Candidates Card & Color Picker. " +
+                            "3) Sticky Secondary Category Navigation: kept Play (Live Match / Setup) sticky under the primary tabs and introduced horizontally scrollable category strips inside Bot (Overview, Human, Timing, Premove, Mechanics, Queue) and Display (Appearance, Arrows, Overlays, Colors, HUD) with independent scroll preservation and zero removed features. " +
+                            "4) Preserved Side-Panel & Floating HUD: kept 312dp/336dp vertical side-panel proportions, compact portrait sheet, drag handle, pinch resize, WebView touch isolation, and full Bengali/English localization."
+                    )
+                    ChangelogEntry(
+                        "v27.8",
+                        initiallyOpen = false,
                         details = "UI Deduplication, Unified Timing Studio & 2000+ ELO Tactical Discipline: " +
                             "1) Eliminated Engine vs Bot Tab Overlap: unified Board Blunder Shield and Bot Blunder Guard into a single 'Blunder Shield & Bot Guard' switch in the Engine Tab; removed duplicate Lookahead/Value Blend and Blunder Guard toggles from Bot Tab Fine-Tune Mechanics with a direct Engine Tab shortcut. " +
                             "2) Smart Human Timing Relocated to Timing Studio: moved 'Smart Human Timing' and 'No-Animation Instant Move' directly below the Bullet / Blitz / Rapid customizer so all pacing & delay controls live in one clean section. " +

@@ -188,13 +188,11 @@ internal fun MovableBookIndicatorBar(
     }
 
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = pal.pillSurface.copy(alpha = hudGlassOpacity.coerceIn(0.60f, 1.0f)),
+        shape = RoundedCornerShape(MvRadius.control),
+        color = pal.cardSurface.copy(alpha = hudGlassOpacity.coerceIn(0.60f, 1.0f)),
         border = BorderStroke(
-            1.1.dp,
-            Brush.horizontalGradient(
-                listOf(phaseColor.copy(alpha = 0.72f), pal.subtleBorder.copy(alpha = 0.85f), pal.primary.copy(alpha = 0.55f))
-            )
+            1.dp,
+            phaseColor.copy(alpha = 0.45f)
         ),
         shadowElevation = 10.dp,
         modifier = Modifier

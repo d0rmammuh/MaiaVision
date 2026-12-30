@@ -532,7 +532,17 @@ internal object AppStrings {
         "Re-Analyze" to "পুনরায় এনালাইজ",
         "Game Rating" to "গেম রেটিং",
         "Analysis Pending" to "এনালাইসিস বাকি আছে",
-        "Analyzing game..." to "গেম এনালাইজ হচ্ছে..."
+        "Analyzing game..." to "গেম এনালাইজ হচ্ছে...",
+        "Timing" to "টাইমিং",
+        "Premove" to "প্রিমুভ",
+        "Mechanics" to "মেকানিক্স",
+        "Queue" to "কিউ",
+        "Appearance" to "চেহারা",
+        "Overlays" to "ওভারলে",
+        "Colors" to "রঙ",
+        "HUD" to "HUD",
+        "Available" to "উপলব্ধ",
+        "Apply Color" to "রঙ বসান"
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */
