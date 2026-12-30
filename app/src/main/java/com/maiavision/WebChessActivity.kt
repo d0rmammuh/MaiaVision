@@ -811,7 +811,13 @@ class WebChessActivity : ComponentActivity() {
                                 before.maiaLookaheadPolicyPct != updated.maiaLookaheadPolicyPct ||
                                 before.maiaValueScoring != updated.maiaValueScoring ||
                                 before.blunderShieldEnabled != updated.blunderShieldEnabled ||
+                                before.botBlunderGuard != updated.botBlunderGuard ||
                                 before.dualEloConsensusEnabled != updated.dualEloConsensusEnabled
+                            if (before.botBlunderGuard != updated.botBlunderGuard) {
+                                lifecycleScope.launch {
+                                    prefsRepo.setBotConfig(botBlunderGuard = updated.botBlunderGuard)
+                                }
+                            }
                             if (engineChanged) {
                                 val sliderChanged = before.maiaLookaheadCandidates != updated.maiaLookaheadCandidates ||
                                     before.maiaLookaheadPolicyPct != updated.maiaLookaheadPolicyPct
@@ -3414,7 +3420,9 @@ class WebChessActivity : ComponentActivity() {
                 temperatureScale = gov.temperatureScale,
                 softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
                 policyBoostWeight = gov.policyBoostWeight,
-                maxSampleCandidates = gov.maxSampleCandidates
+                maxSampleCandidates = gov.maxSampleCandidates,
+                targetElo = currentPrefs.maiaElo1,
+                ownClockMs = myClockMs
             ) ?: return false
             val selected = decision.move
             cancelBotTimerOnly()
@@ -3637,7 +3645,9 @@ class WebChessActivity : ComponentActivity() {
             temperatureScale = gov.temperatureScale,
             softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
             policyBoostWeight = gov.policyBoostWeight,
-            maxSampleCandidates = gov.maxSampleCandidates
+            maxSampleCandidates = gov.maxSampleCandidates,
+            targetElo = currentPrefs.maiaElo1,
+            ownClockMs = myClockMs
         )
         val move = decision?.move
         if (move == null) {
@@ -4370,7 +4380,7 @@ class WebChessActivity : ComponentActivity() {
             currentPrefs.copy(
                 blunderShieldEnabled = currentPrefs.blunderShieldEnabled || currentPrefs.botBlunderGuard,
                 botActiveForEngine = true,
-                bulletBotFastPath = isBotBulletFastMode()
+                bulletBotFastPath = currentPrefs.bulletTurboMode || isTimeScrambleMode
             )
         } else {
             currentPrefs

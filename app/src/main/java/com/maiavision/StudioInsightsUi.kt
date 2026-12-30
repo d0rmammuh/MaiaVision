@@ -148,8 +148,16 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v27.7",
+                        "v27.8",
                         initiallyOpen = true,
+                        details = "UI Deduplication, Unified Timing Studio & 2000+ ELO Tactical Discipline: " +
+                            "1) Eliminated Engine vs Bot Tab Overlap: unified Board Blunder Shield and Bot Blunder Guard into a single 'Blunder Shield & Bot Guard' switch in the Engine Tab; removed duplicate Lookahead/Value Blend and Blunder Guard toggles from Bot Tab Fine-Tune Mechanics with a direct Engine Tab shortcut. " +
+                            "2) Smart Human Timing Relocated to Timing Studio: moved 'Smart Human Timing' and 'No-Animation Instant Move' directly below the Bullet / Blitz / Rapid customizer so all pacing & delay controls live in one clean section. " +
+                            "3) 2000+ ELO Anti-Silly-Mistake Discipline: at 1950+ ELO with healthy clock time (>=14s), zero soft inaccuracies are permitted, Bullet keeps full 5-candidate 2-ply Lookahead unless Bullet Turbo or <20s scramble is active, Blunder Shield tightens win-drop thresholds and blocks -2 Exchange/piece hangs, and the Value Integrity Gate prevents picking weak off-candidates when plenty of time remains."
+                    )
+                    ChangelogEntry(
+                        "v27.7",
+                        initiallyOpen = false,
                         details = "Auto Next Match, New-Match Pause Fix, Bullet/Blitz/Rapid Timing Profiles & Refined Human Variation: " +
                             "1) Fixed New-Match Bot Pause Bug: BotPauseGuard now auto-resumes from GAME_FINISHED, NEW_GAME, and MOVE_UNCONFIRMED pauses when Auto-Play Bot on New Match is ON (now enabled by default while preserving manual user & review pauses), and resets stale cooldown/turn/analysis state cleanly on every rematch or new game. " +
                             "2) Auto Next Match / Rematch Queue: added DOM game-over detection (checkmate, stalemate, resign, timeout, draw) across Chess.com, Lichess & Lumichess plus a configurable Off / New Game / Rematch scheduler with Delay slider, Max Auto Games limit, and tap-to-cancel HUD countdown pill. " +

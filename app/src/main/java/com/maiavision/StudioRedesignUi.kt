@@ -1981,17 +1981,23 @@ private fun LazyListScope.proEngineTabItems(
             )
             HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
             ProSettingRow(
-                title = "Tactical Blunder Shield (Board)",
-                description = "Board warning pills + flags hanging pieces & Mate-in-1 blunders.",
+                title = if (bn) "ব্লান্ডার শিল্ড ও বট গার্ড" else "Blunder Shield & Bot Guard",
+                description = if (bn) "বোর্ড ও বট উভয়ের জন্য হ্যাং পিস, মেট-ইন-১ ও অযথা ভুল চাল আটকায়।"
+                    else "Unified shield: flags Mate-in-1 & hanging pieces on arrows and blocks bot blunders.",
                 icon = Icons.Rounded.Shield,
                 iconTint = MvColors.SuccessGreen,
                 checked = state.prefs.blunderShieldEnabled,
                 guide = SettingGuideInfo(
-                    howItWorks = "Maia Value-তে বড় পড়তি, পিস হ্যাং বা Mate-in-1 ধরলে লাল সতর্কতা দেখায়; ELO অনুযায়ী থ্রেশহোল্ড স্কেল হয়।",
-                    bestSetting = "সাধারণ খেলায় ON রাখুন।",
+                    howItWorks = "Maia Value-তে বড় পড়তি, পিস হ্যাং বা Mate-in-1 ধরলে লাল সতর্কতা দেখায় এবং বটকেও ভুল চাল খেলা থেকে আটকায়।",
+                    bestSetting = "সাধারণ ও বুলেট খেলায় ON রাখুন (বিশেষত ২০০০+ ELO-তে)।",
                     avoidSetting = "সতর্কতা ছাড়া কাঁচা Maia ranking দেখতে চাইলে OFF করুন।"
                 ),
-                onToggle = { onTogglePref { it.copy(blunderShieldEnabled = !it.blunderShieldEnabled) } }
+                onToggle = {
+                    onTogglePref { p ->
+                        val next = !p.blunderShieldEnabled
+                        p.copy(blunderShieldEnabled = next, botBlunderGuard = next)
+                    }
+                }
             )
         }
     }
@@ -3665,6 +3671,23 @@ private fun LazyListScope.proBotTabItems(
                     }
                 }
             )
+            HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+            ProSettingRow(
+                title = if (bn) "স্মার্ট মানুষী টাইমিং" else "Smart Human Timing",
+                description = if (bn) "ঘড়ি ও পজিশন অনুযায়ী বিরতি; OFF করলে নির্ধারিত Base Delay-ই থাকবে।" else "Clock and position aware pacing; OFF keeps each bucket's exact Base Delay.",
+                icon = Icons.Rounded.Schedule,
+                iconTint = MvColors.PrimaryCyan,
+                checked = state.prefs.botHumanTimeManagement,
+                onToggle = onToggleBotHumanTimeManagement
+            )
+            ProSettingRow(
+                title = if (bn) "ইনস্ট্যান্ট মুভ (অ্যানিমেশন ছাড়া)" else "No-Animation Instant Move",
+                description = if (bn) "চাল পাঠানোর সময় ১৫০–২০০ms বাঁচায়।" else "Saves 150–200ms per move by skipping slide animation.",
+                icon = Icons.Rounded.Speed,
+                iconTint = MvColors.PrimaryCyan,
+                checked = state.prefs.botInstantMoveAnim,
+                onToggle = onToggleBotInstantAnim
+            )
         }
 
         ProMiniLabel(if (bn) "স্ক্রিন অন রাখুন (Keep Screen On)" else "Keep Screen On")
@@ -3982,7 +4005,7 @@ private fun LazyListScope.proBotTabItems(
         ProSettingRow(
             title = if (bn) "মানুষী অ্যাকুরেসি গভর্নর" else "Human Accuracy Governor",
             description = if (bn) "ELO ব্যান্ড (${realism.targetBandLabel}) অনুযায়ী চাল ও হালকা ভুল ব্যালেন্স করে।"
-                else "Calibrates temperature, soft inaccuracies & 5-move spread to match ELO ${state.prefs.maiaElo1}.",
+                else "Calibrates temperature, soft inaccuracies & spread to match ELO ${state.prefs.maiaElo1}.",
             icon = Icons.Rounded.VerifiedUser,
             iconTint = MvColors.SuccessGreen,
             checked = state.prefs.humanAccuracyGovernor,
@@ -3993,14 +4016,6 @@ private fun LazyListScope.proBotTabItems(
             options = listOf("Balanced", "Human", "Value"),
             selectedIndex = BotEngineStyle.entries.indexOf(state.prefs.botEngineStyle).coerceAtLeast(0),
             onSelect = { idx -> BotEngineStyle.entries.getOrNull(idx)?.let(onSelectBotEngineStyle) }
-        )
-        ProSettingRow(
-            title = "Bot Value / Lookahead Blend",
-            description = "Bot uses Lookahead + Value scores; OFF plays pure Maia Policy order.",
-            icon = Icons.Rounded.AutoAwesome,
-            iconTint = MvColors.PrimaryCyan,
-            checked = state.prefs.botHumanEnhance,
-            onToggle = onToggleBotHumanEnhance
         )
 
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
@@ -4047,22 +4062,15 @@ private fun LazyListScope.proBotTabItems(
         }
 
         HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
-        ProMiniLabel(if (bn) "টাইমিং, টাচ ও সেফটি" else "Timing, Touch & Safety")
+        ProMiniLabel(if (bn) "মানুষী আচরণ ও টাচ" else "Human Behavior & Touch")
         ProSettingRow(
             title = "Human Variation",
-            description = if (bn) "শীর্ষ Maia ক্যান্ডিডেট থেকে সামান্য বৈচিত্র্য রাখে।" else "Varies among top Maia candidates and humanizes delay.",
+            description = if (bn) "শীর্ষ Maia ক্যান্ডিডেট থেকে প্রাকৃতিক বৈচিত্র্য রাখে (২০০০+ ELO-তে সময় থাকলে ভুল এড়িয়ে চলে)।"
+                else "Varies among verified Maia candidates while protecting 2000+ ELO when clock is healthy.",
             icon = Icons.Rounded.Psychology,
             iconTint = MvColors.SecondaryPurple,
             checked = state.prefs.botHumanVariation,
             onToggle = onToggleBotHumanVariation
-        )
-        ProSettingRow(
-            title = if (bn) "স্মার্ট মানুষী টাইমিং" else "Smart Human Timing",
-            description = if (bn) "ঘড়ি ও পজিশন অনুযায়ী বিরতি; OFF করলে নির্ধারিত Base Delay-ই থাকে।" else "Clock and position aware pacing; OFF keeps your exact Base Delay.",
-            icon = Icons.Rounded.Schedule,
-            iconTint = MvColors.PrimaryCyan,
-            checked = state.prefs.botHumanTimeManagement,
-            onToggle = onToggleBotHumanTimeManagement
         )
         ProSettingRow(
             title = if (bn) "মানুষী টাচ ও কার্ভড ড্র্যাগ" else "Human Touch & Curved Drag",
@@ -4072,21 +4080,14 @@ private fun LazyListScope.proBotTabItems(
             checked = state.prefs.humanTouchPhysics,
             onToggle = onToggleHumanTouchPhysics
         )
-        ProSettingRow(
-            title = "Bot Blunder Guard",
-            description = "Bot rejects flagged moves when a safe Maia alternative exists.",
-            icon = Icons.Rounded.Shield,
-            iconTint = MvColors.SuccessGreen,
-            checked = state.prefs.botBlunderGuard,
-            onToggle = onToggleBotBlunderGuard
-        )
-        ProSettingRow(
-            title = "No-Animation Instant Move",
-            description = if (bn) "চাল পাঠানোর সময় ১৫০–২০০ms বাঁচায়।" else "Saves 150–200ms per move by skipping slide animation.",
-            icon = Icons.Rounded.Speed,
-            iconTint = MvColors.PrimaryCyan,
-            checked = state.prefs.botInstantMoveAnim,
-            onToggle = onToggleBotInstantAnim
+        HorizontalDivider(color = MvColors.Divider, thickness = 1.dp)
+        ProButton(
+            label = if (bn) "Lookahead, Policy % ও Blunder Shield → Engine ট্যাবে দেখুন"
+                else "Lookahead, Policy % & Blunder Shield → Engine Tab",
+            modifier = Modifier.fillMaxWidth(),
+            icon = Icons.Rounded.Tune,
+            accent = MvColors.PrimaryCyan,
+            onClick = onOpenEngineTab
         )
         }
     }

@@ -456,21 +456,23 @@ class EngineCoordinator(
         val evalForDrop = if (res.maiaLookaheadTwoPly.isNotEmpty()) res.maiaLookaheadTwoPly else res.maiaMoveWinProbs
         val bestWin = evalForDrop.values.maxOrNull()
         val totalPieces = (0..63).count { board.pieceAtIndex(it) != null }
-        val baseDrop = if (totalPieces <= 10) 0.105f else 0.145f
-        val eloSlack = if (prefs.humanAccuracyGovernor && prefs.maiaElo1 <= 1700) {
-            ((1700 - prefs.maiaElo1.coerceIn(700, 1700)) / 1000f) * 0.055f
-        } else 0f
-        val intensitySlack = if (prefs.humanAccuracyGovernor) {
-            ((prefs.humanRealismIntensityPct.coerceIn(50, 150) - 100) / 100f) * 0.04f -
+        val baseDrop = if (totalPieces <= 10) 0.095f else 0.130f
+        val eloSlack = when {
+            prefs.maiaElo1 >= 1900 -> -(((prefs.maiaElo1.coerceIn(1900, 2400) - 1900) / 500f) * 0.045f + 0.020f)
+            prefs.humanAccuracyGovernor && prefs.maiaElo1 <= 1700 -> ((1700 - prefs.maiaElo1.coerceIn(700, 1700)) / 1000f) * 0.055f
+            else -> 0f
+        }
+        val intensitySlack = if (prefs.humanAccuracyGovernor && prefs.maiaElo1 < 1950) {
+            ((prefs.humanRealismIntensityPct.coerceIn(50, 150) - 100) / 100f) * 0.035f -
                 (prefs.humanAccuracyBiasPct.coerceIn(-12, 12) / 100f) * 0.35f
         } else 0f
-        val dropThreshold = (baseDrop + eloSlack + intensitySlack).coerceIn(0.085f, 0.23f)
+        val dropThreshold = (baseDrop + eloSlack + intensitySlack).coerceIn(0.060f, 0.21f)
 
         val originalTop = res.maiaTopMoves.first().move
         val blunderMap = LinkedHashMap<Move, String>(5)
 
         res.maiaTopMoves.forEach { rec ->
-            val reason = evaluateMaiaMoveRisk(board, rec.move, evalForDrop[rec.move] ?: res.maiaMoveWinProbs[rec.move], bestWin, dropThreshold)
+            val reason = evaluateMaiaMoveRisk(board, rec.move, evalForDrop[rec.move] ?: res.maiaMoveWinProbs[rec.move], bestWin, dropThreshold, prefs.maiaElo1)
             if (reason != null) blunderMap[rec.move] = reason
         }
         if (blunderMap.isEmpty()) return res
@@ -501,7 +503,8 @@ class EngineCoordinator(
         move: Move,
         moveWin: Float?,
         bestWin: Float?,
-        dropThreshold: Float
+        dropThreshold: Float,
+        targetElo: Int = 1500
     ): String? {
         val afterMove = try {
             board.applyMove(move)
@@ -516,7 +519,10 @@ class EngineCoordinator(
         if (allowsMateIn1) return "Mate in 1!"
 
         val netSeeLoss = computeNetHangingLoss(board, afterMove, move)
-        if (netSeeLoss >= 3) return "Hangs -$netSeeLoss"
+        if (netSeeLoss >= 2) return "Hangs -$netSeeLoss"
+        if (targetElo >= 1950 && netSeeLoss >= 1 && !afterMove.isInCheck(afterMove.sideToMove)) {
+            return "Drops -1"
+        }
 
         if (moveWin != null && bestWin != null) {
             val drop = bestWin - moveWin
@@ -531,14 +537,19 @@ class EngineCoordinator(
     private fun computeNetHangingLoss(board: ChessBoard, afterMove: ChessBoard, move: Move): Int {
         if (afterMove.isInCheck(afterMove.sideToMove)) return 0
         val rawSeeLoss = TacticalScanner.computeStaticExchangeGain(afterMove, move.to, afterMove.sideToMove)
-        if (rawSeeLoss <= 0) return 0
         val capturedPiece = board.pieceAt(move.to)
         val capturedVal = when {
             capturedPiece != null -> pieceValPawns(capturedPiece.type)
             board.pieceAt(move.from)?.type == PieceType.PAWN && move.to == board.enPassantSquare -> 1
             else -> 0
         }
-        return (rawSeeLoss - capturedVal).coerceAtLeast(0)
+        val movedPieceNet = (rawSeeLoss - capturedVal).coerceAtLeast(0)
+        // Also check if moving uncovered/left a higher friendly minor/major piece hanging for free
+        val toSqIdx = move.to.rank * 8 + move.to.file
+        val maxExposedOther = TacticalScanner.findDangerFriendlyPieces(afterMove, board.sideToMove)
+            .filter { it.squareIdx != toSqIdx }
+            .maxOfOrNull { (it.netGainPawns - capturedVal).coerceAtLeast(0) } ?: 0
+        return maxOf(movedPieceNet, maxExposedOther)
     }
 
     private fun pieceValPawns(type: PieceType): Int = when (type) {

@@ -54,7 +54,9 @@ internal object BotMoveSelector {
         temperatureScale: Float = 1.0f,
         softInaccuracyDropAllowance: Float = 0.0f,
         policyBoostWeight: Float = 0f,
-        maxSampleCandidates: Int = 4
+        maxSampleCandidates: Int = 4,
+        targetElo: Int = 1500,
+        ownClockMs: Long = 60_000L
     ): Move? = selectMoveDetailed(
         board = board,
         analysis = analysis,
@@ -70,7 +72,9 @@ internal object BotMoveSelector {
         temperatureScale = temperatureScale,
         softInaccuracyDropAllowance = softInaccuracyDropAllowance,
         policyBoostWeight = policyBoostWeight,
-        maxSampleCandidates = maxSampleCandidates
+        maxSampleCandidates = maxSampleCandidates,
+        targetElo = targetElo,
+        ownClockMs = ownClockMs
     )?.move
 
     fun selectMoveDetailed(
@@ -88,7 +92,9 @@ internal object BotMoveSelector {
         temperatureScale: Float = 1.0f,
         softInaccuracyDropAllowance: Float = 0.0f,
         policyBoostWeight: Float = 0f,
-        maxSampleCandidates: Int = 4
+        maxSampleCandidates: Int = 4,
+        targetElo: Int = 1500,
+        ownClockMs: Long = 60_000L
     ): BotMoveDecision? {
         val legalMoves = MoveGenerator.generateLegalMoves(board)
         if (legalMoves.isEmpty()) return null
@@ -115,6 +121,10 @@ internal object BotMoveSelector {
         val maxPol = pool.maxOf { (it.probability ?: 0.01f).coerceAtLeast(0.005f) }.coerceAtLeast(0.005f)
         val hasLookahead = humanEnhance && analysis.maiaLookaheadScores.isNotEmpty()
         val extraPolShift = policyBoostWeight.coerceIn(0f, 0.35f)
+        val highEloMaster = targetElo >= 1950
+        val healthyClock = ownClockMs <= 0L || ownClockMs >= 14_000L
+        val masterDiscipline = highEloMaster && healthyClock
+        val masterBlendScale = if (masterDiscipline) ((2400 - targetElo.coerceIn(1950, 2400)) / 900f).coerceIn(0.15f, 0.50f) else 1.0f
         val fallbackPolicyWeight = when {
             !humanEnhance -> 1.0f
             style == BotEngineStyle.MAIA_HUMAN -> (0.72f + extraPolShift * 0.5f).coerceAtMost(0.92f)
@@ -147,9 +157,9 @@ internal object BotMoveSelector {
             val lookScore = analysis.maiaLookaheadScores[rec.move] ?: (bestLookahead - 0.10f)
             val naturalHumanPolicyBlend = when {
                 !humanVariation -> 0f
-                style == BotEngineStyle.MAIA_HUMAN -> 0.32f
-                style == BotEngineStyle.MAIA_BALANCED -> 0.18f
-                else -> 0.06f
+                style == BotEngineStyle.MAIA_HUMAN -> 0.32f * masterBlendScale
+                style == BotEngineStyle.MAIA_BALANCED -> 0.18f * masterBlendScale
+                else -> 0.06f * masterBlendScale
             }
             val effectivePolShift = (extraPolShift * 0.65f + naturalHumanPolicyBlend).coerceIn(0f, 0.55f)
             val baseScore = when {
@@ -229,7 +239,8 @@ internal object BotMoveSelector {
             unsafeCache[mv]?.let { return it }
             val res = runCatching {
                 val after = board.applyMove(mv)
-                val rawSee = if (after.isInCheck(after.sideToMove)) 0 else {
+                val givesCheck = after.isInCheck(after.sideToMove)
+                val rawSee = if (givesCheck) 0 else {
                     TacticalScanner.computeStaticExchangeGain(after, mv.to, after.sideToMove)
                 }
                 val cap = board.pieceAt(mv.to)
@@ -239,7 +250,16 @@ internal object BotMoveSelector {
                     else -> 0
                 }
                 val netLoss = (rawSee - capVal).coerceAtLeast(0)
-                if (netLoss >= 3) return@runCatching true
+                if (netLoss >= 2) return@runCatching true
+                if (masterDiscipline && !givesCheck && netLoss >= 1) return@runCatching true
+
+                if (masterDiscipline && !givesCheck) {
+                    val toSqIdx = mv.to.rank * 8 + mv.to.file
+                    val leftExposed = TacticalScanner.findDangerFriendlyPieces(after, board.sideToMove)
+                        .filter { it.squareIdx != toSqIdx }
+                        .maxOfOrNull { (it.netGainPawns - capVal).coerceAtLeast(0) } ?: 0
+                    if (leftExposed >= 2) return@runCatching true
+                }
 
                 val oppMoves = MoveGenerator.generateLegalMoves(after)
                 for (om in oppMoves) {
@@ -278,8 +298,23 @@ internal object BotMoveSelector {
             scored
         }
 
-        val sampleCap = if (humanVariation) maxSampleCandidates.coerceIn(3, 5) else 3
-        val pickPool = guardPool.take(sampleCap)
+        // At 1950+ ELO with healthy clock time, filter out candidates that lose meaningful win probability vs the best line.
+        val valueDisciplinedPool = if (masterDiscipline && bestVWin != null) {
+            val maxMasterDrop = if (targetElo >= 2150) 0.030f else 0.045f
+            val crisp = guardPool.filter { (_, mv) ->
+                val vWin = analysis.maiaMoveWinProbs[mv] ?: return@filter true
+                (bestVWin - vWin).coerceAtLeast(0f) <= maxMasterDrop
+            }
+            if (crisp.isNotEmpty()) crisp else guardPool
+        } else {
+            guardPool
+        }
+
+        val sampleCap = if (humanVariation) {
+            val cap = maxSampleCandidates.coerceIn(3, 5)
+            if (masterDiscipline) cap.coerceAtMost(3) else cap
+        } else 3
+        val pickPool = valueDisciplinedPool.take(sampleCap)
         if (!humanVariation || pickPool.size == 1) {
             val mv = pickPool.first().second
             val rankIdx = (pool.indexOfFirst { it.move == mv } + 1).coerceAtLeast(1)
@@ -289,30 +324,30 @@ internal object BotMoveSelector {
         // Calibrated human plausibility sampling with close-contender gap compression so rank #2/#3 flow naturally.
         val bestScore = pickPool.first().first
         val baseTemp = when {
-            style == BotEngineStyle.MAIA_HUMAN -> 0.155
-            style == BotEngineStyle.MAIA_VALUE -> 0.068
-            hasLookahead -> 0.118
-            else -> 0.128
+            style == BotEngineStyle.MAIA_HUMAN -> 0.155 * (if (masterDiscipline) 0.65 else 1.0)
+            style == BotEngineStyle.MAIA_VALUE -> 0.068 * (if (masterDiscipline) 0.70 else 1.0)
+            hasLookahead -> 0.118 * (if (masterDiscipline) 0.68 else 1.0)
+            else -> 0.128 * (if (masterDiscipline) 0.68 else 1.0)
         }
-        val temp = (baseTemp * temperatureScale.coerceIn(0.60f, 2.25f)).coerceIn(0.038, 0.30)
+        val temp = (baseTemp * temperatureScale.coerceIn(0.60f, 2.25f)).coerceIn(0.032, 0.30)
         val policyTemp = (0.82f * temperatureScale.coerceIn(0.60f, 2.25f)).coerceIn(0.50f, 1.95f).toDouble()
         val policyMix = when {
             style == BotEngineStyle.MAIA_HUMAN -> (0.68f + extraPolShift * 0.65f).coerceIn(0.58f, 0.90f)
             style == BotEngineStyle.MAIA_VALUE -> (0.26f + extraPolShift * 0.35f).coerceIn(0.20f, 0.50f)
             else -> (0.52f + extraPolShift * 0.55f).coerceIn(0.42f, 0.80f)
-        }
-        val tacticalBlindBoost = policyBoostWeight > 0.08f && softInaccuracyDropAllowance >= 0.07f
+        } * (if (masterDiscipline) 0.80f else 1.0f)
+        val tacticalBlindBoost = !masterDiscipline && policyBoostWeight > 0.08f && softInaccuracyDropAllowance >= 0.07f
         val weights = pickPool.map { (score, mv) ->
             val priorProb = (pool.firstOrNull { it.move == mv }?.probability ?: 0.08f).coerceAtLeast(0.02f)
             val polRatio = (priorProb / maxPol).coerceIn(0.08f, 1.0f).toDouble()
             val polComponent = polRatio.pow(1.0 / policyTemp).toFloat()
             val rawDiff = (score - bestScore).toDouble()
-            val effectiveDiff = if (rawDiff > -0.045) rawDiff * 0.55 else rawDiff
+            val effectiveDiff = if (!masterDiscipline && rawDiff > -0.045) rawDiff * 0.55 else rawDiff
             val valComponent = exp((effectiveDiff / temp).coerceIn(-6.0, 0.0)).toFloat()
             val isSoftInacc = analysis.blunderMoves[mv]?.startsWith("Value -") == true
             val naturalAppealBoost = when {
                 tacticalBlindBoost && isSoftInacc && priorProb >= 0.15f -> 1.18f
-                priorProb >= 0.18f && rawDiff > -0.04 -> 1.10f
+                !masterDiscipline && priorProb >= 0.18f && rawDiff > -0.04 -> 1.10f
                 else -> 1.0f
             }
             ((policyMix * polComponent + (1f - policyMix) * valComponent) * naturalAppealBoost).coerceAtLeast(0.002f)

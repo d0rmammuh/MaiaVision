@@ -262,4 +262,65 @@ class MatchLifecycleAndTimingV277Test {
         assertTrue("Expected at least 3 distinct natural candidate moves across 80 picks, got $distinctCount ($picks)", distinctCount >= 3)
         assertTrue("Expected non-robotic Top-1 rate (<75%), got $top1Count/80", top1Count < 60)
     }
+
+    @Test
+    fun highEloHealthyClockBlocksSillyMistakesWhileLowClockAllowsInstinct() {
+        val healthyGov = HumanRealismEngine.calibrateAccuracyGovernor(
+            targetElo = 2150,
+            liveAccuracyPct = 90,
+            ownReviewedMoves = 6,
+            complexityScore = 55,
+            plyCount = 14,
+            ownClockMs = 45_000L,
+            enabled = true,
+            realismIntensityPct = 135
+        )
+        assertEquals("2150 ELO with 45s clock must disallow soft inaccuracies", 0f, healthyGov.softInaccuracyDropAllowance, 0.001f)
+        assertTrue("2150 ELO with healthy clock should keep candidate cap tight (<=3)", healthyGov.maxSampleCandidates <= 3)
+
+        val scrambleGov = HumanRealismEngine.calibrateAccuracyGovernor(
+            targetElo = 2000,
+            liveAccuracyPct = 92,
+            ownReviewedMoves = 12,
+            complexityScore = 60,
+            plyCount = 30,
+            ownClockMs = 7_000L,
+            enabled = true,
+            realismIntensityPct = 120
+        )
+        assertTrue("Under 7s scramble, governor may widen temperature (${scrambleGov.temperatureScale} > ${healthyGov.temperatureScale})", scrambleGov.temperatureScale > healthyGov.temperatureScale)
+
+        val board = ChessBoard.fromFen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3")
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val best = legal.first { it.toUci() == "f1b5" }
+        val sloppy = legal.first { it.toUci() == "a2a3" }
+        val analysis = AnalysisResult(
+            fen = board.toFen(),
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, best, "Bb5", probability = 0.45f),
+            maiaTopMoves = listOf(
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, best, "Bb5", probability = 0.45f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, sloppy, "a3", probability = 0.25f)
+            ),
+            maiaLookaheadScores = mapOf(best to 0.54f, sloppy to 0.44f),
+            maiaMoveWinProbs = mapOf(best to 0.54f, sloppy to 0.45f) // -9% drop = silly mistake
+        )
+        repeat(60) { seed ->
+            val picked = BotMoveSelector.selectMoveDetailed(
+                board = board,
+                analysis = analysis,
+                style = BotEngineStyle.MAIA_BALANCED,
+                blunderGuard = true,
+                humanVariation = true,
+                random = Random(seed),
+                humanEnhance = true,
+                temperatureScale = healthyGov.temperatureScale,
+                softInaccuracyDropAllowance = healthyGov.softInaccuracyDropAllowance,
+                policyBoostWeight = healthyGov.policyBoostWeight,
+                maxSampleCandidates = healthyGov.maxSampleCandidates,
+                targetElo = 2150,
+                ownClockMs = 45_000L
+            )?.move
+            assertEquals("2150 ELO with 45s clock must never pick -9% weak move a3", best, picked)
+        }
+    }
 }

@@ -170,22 +170,32 @@ internal object HumanRealismEngine {
         }
 
         val eloFactor = ((2000 - targetElo.coerceIn(600, 2400)) / 1400f).coerceIn(0f, 1f)
+        val highEloMaster = targetElo >= 1950
+        val lowClockPressure = ownClockMs in 1L..15_000L
         var tempScale = (0.98f + eloFactor * 0.42f) * (0.68f + 0.32f * intensityNorm)
+        if (highEloMaster && !lowClockPressure) {
+            tempScale = (tempScale * 0.78f).coerceIn(0.60f, 1.05f)
+        }
         var policyBoost = (0.04f + eloFactor * 0.14f) * (0.75f + 0.25f * intensityNorm)
-        var maxSample = if (targetElo <= 1700 || intensityNorm >= 1.05f) 5 else 4
+        if (highEloMaster && !lowClockPressure) policyBoost *= 0.45f
+        var maxSample = when {
+            highEloMaster && !lowClockPressure -> 3
+            targetElo <= 1700 || intensityNorm >= 1.05f -> 5
+            else -> 4
+        }
 
-        // Complexity variance: easy positions stay sharp, sharp tactics allow more human spread
+        // Complexity variance: easy positions stay sharp, sharp tactics allow more human spread at sub-master ELOs
         if (complexityScore >= 55) {
-            tempScale += 0.16f * intensityNorm
-            policyBoost += 0.04f
+            tempScale += if (highEloMaster && !lowClockPressure) 0.05f else 0.16f * intensityNorm
+            if (!highEloMaster || lowClockPressure) policyBoost += 0.04f
         } else if (complexityScore <= 22) {
             tempScale -= 0.08f
         }
 
         // Fatigue & time-trouble natural drift
         if (plyCount >= 56) {
-            tempScale += 0.14f * intensityNorm
-            policyBoost += 0.04f
+            tempScale += if (highEloMaster && !lowClockPressure) 0.06f else 0.14f * intensityNorm
+            if (!highEloMaster || lowClockPressure) policyBoost += 0.04f
         }
         if (ownClockMs in 1L..25_000L) {
             tempScale += 0.18f
@@ -195,6 +205,9 @@ internal object HumanRealismEngine {
         val bandCenter = (band.first + band.last) / 2
         val statusLabel: String
         var softDropAllowance = when {
+            highEloMaster && !lowClockPressure -> {
+                if (targetElo >= 2100) 0.0f else if (clampedBias < -2) 0.025f else 0.0f
+            }
             clampedBias < 0 || realismIntensityPct >= 110 -> ((0.06f + eloFactor * 0.085f) * intensityNorm).coerceIn(0f, 0.16f)
             targetElo <= 1950 && realismIntensityPct >= 85 -> ((0.035f + eloFactor * 0.075f) * intensityNorm).coerceIn(0f, 0.14f)
             else -> 0.0f
@@ -204,11 +217,16 @@ internal object HumanRealismEngine {
             val delta = liveAccuracyPct - bandCenter
             when {
                 liveAccuracyPct > band.last + 2 || delta >= 4 -> {
-                    // Playing too strong/robotic for target ELO -> ease softmax, boost raw human policy & permit soft inaccuracies
-                    tempScale += 0.36f * intensityNorm
-                    softDropAllowance = (softDropAllowance + 0.06f * intensityNorm).coerceAtMost(0.20f)
-                    policyBoost = (policyBoost + 0.16f * intensityNorm).coerceAtMost(0.35f)
-                    maxSample = 5
+                    // Playing too strong/robotic for target ELO -> ease softmax, but keep 2000+ master floor strict when time remains
+                    if (highEloMaster && !lowClockPressure) {
+                        tempScale += 0.12f
+                        maxSample = 4
+                    } else {
+                        tempScale += 0.36f * intensityNorm
+                        softDropAllowance = (softDropAllowance + 0.06f * intensityNorm).coerceAtMost(0.20f)
+                        policyBoost = (policyBoost + 0.16f * intensityNorm).coerceAtMost(0.35f)
+                        maxSample = 5
+                    }
                     statusLabel = "Above Target (${liveAccuracyPct}% vs ${band.first}-${band.last}%) · Easing"
                 }
                 liveAccuracyPct < band.first - 2 || delta <= -6 -> {
@@ -224,9 +242,11 @@ internal object HumanRealismEngine {
                 }
             }
         } else {
-            // Early game anti-robotic human spread
-            tempScale += 0.10f * intensityNorm
-            policyBoost = (policyBoost + 0.04f * intensityNorm).coerceAtMost(0.32f)
+            if (!highEloMaster || lowClockPressure) {
+                // Early game anti-robotic human spread for sub-2000 ELOs
+                tempScale += 0.10f * intensityNorm
+                policyBoost = (policyBoost + 0.04f * intensityNorm).coerceAtMost(0.32f)
+            }
             statusLabel = "Early Active (${band.first}-${band.last}% target)"
         }
 
