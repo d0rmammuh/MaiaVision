@@ -513,9 +513,12 @@ class WebChessActivity : ComponentActivity() {
                 }
                 false
             }
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                cacheMode = WebSettings.LOAD_DEFAULT
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -565,6 +568,11 @@ class WebChessActivity : ComponentActivity() {
                     handleUrlContextChange(url)
                     injectDomObserverJs()
                     injectCleanCssJs()
+                    if ((rootAntiKillRam || rootCpuBoost) && hudState.rootAvailable == true) {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            RootTurboManager.applyWebViewRendererLock(true)
+                        }
+                    }
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -1139,6 +1147,11 @@ class WebChessActivity : ComponentActivity() {
                     )
                     updateHudFromAnalysis(lastAnalysis)
                     applyKeepScreenOn()
+                }
+            }
+            if (hasAnyInstalled && !prevPendingOnnx) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    engineCoordinator.prewarmSecondaryModelSlot(engineCoordinator.activeModelSlot)
                 }
             }
         }

@@ -231,6 +231,7 @@ class Maia3Engine : AutoCloseable {
             if (!forceReload && loadedModelPath == modelFile.absolutePath && session != null) return@withLock true
 
             closeInternal()
+            RootTurboManager.prewarmModelFilePageCache(modelFile)
             val isLargeModel = modelFile.length() > 100L * 1024L * 1024L
             val maxThreads = preferredThreads.coerceIn(2, 6)
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, maxThreads)

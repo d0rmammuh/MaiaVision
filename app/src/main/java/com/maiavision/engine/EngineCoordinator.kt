@@ -133,6 +133,21 @@ class EngineCoordinator(
         return maiaOk
     }
 
+    /**
+     * Streams the fallback FAST/BALANCED ONNX file into Linux page cache after boot so
+     * mid-game auto-switching by time control loads near-instantly without heap bloat.
+     */
+    suspend fun prewarmSecondaryModelSlot(activeSlot: MaiaModelSlot?) {
+        val candidateSlot = when (activeSlot) {
+            MaiaModelSlot.BALANCED -> MaiaModelSlot.FAST
+            MaiaModelSlot.FAST -> MaiaModelSlot.BALANCED
+            MaiaModelSlot.PRO -> MaiaModelSlot.BALANCED
+            null -> return
+        }
+        val file = modelManager.getSlotFile(candidateSlot) ?: return
+        RootTurboManager.prewarmModelFilePageCache(file)
+    }
+
     internal fun buildCacheKey(
         fen: String,
         prefs: OverlayPreferences,

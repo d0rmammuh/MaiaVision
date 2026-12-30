@@ -8,8 +8,17 @@ import android.view.Window
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+internal data class PrewarmStats(
+    val fileName: String,
+    val bytesWarmed: Long,
+    val durationMs: Long,
+    val skippedCooldown: Boolean
+)
 
 internal data class RootTelemetrySnapshot(
     val isRootAvailable: Boolean = false,
@@ -63,6 +72,12 @@ object RootTurboManager {
 
     @Volatile
     private var appliedRefreshHz: Float = 0f
+
+    @Volatile
+    var isWebViewRendererLocked: Boolean = false
+        private set
+
+    private val lastPrewarmAtMs = ConcurrentHashMap<String, Long>()
 
     fun thermalGuardShouldThrottle(tempC: Float): Boolean {
         return tempC >= THERMAL_THROTTLE_THRESHOLD_C
@@ -229,6 +244,7 @@ object RootTurboManager {
         val score = if (enabled) -500 else 0
         val res = runSuCommand("echo $score > /proc/$pid/oom_score_adj && cat /proc/$pid/oom_score_adj")
         val ok = res != null
+        applyWebViewRendererLock(enabled)
         Log.i(TAG, "Anti-Kill RAM lock ($enabled, score=$score): ok=$ok")
         ok
     }
@@ -369,9 +385,91 @@ object RootTurboManager {
         ok
     }
 
+    /**
+     * Root-boosts active Chromium/WebView sandboxed renderer child processes (`oom_score_adj = -300`, `renice -6`)
+     * so chess site boards stay responsive and avoid background renderer kills.
+     */
+    suspend fun applyWebViewRendererLock(
+        enabled: Boolean,
+        appPackage: String = "com.maiavision"
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!checkRootAvailable()) return@withContext false
+        val selfPid = Process.myPid()
+        val oomScore = if (enabled) -300 else 0
+        val niceVal = if (enabled) -6 else 0
+        val cmd = """
+            for f in /proc/[0-9]*/cmdline; do
+              c=${'$'}(tr '\0' ' ' < "${'$'}f" 2>/dev/null)
+              case "${'$'}c" in
+                *"$appPackage"*|*":sandboxed_process"*)
+                  p=${'$'}{f#/proc/}; p=${'$'}{p%/cmdline}
+                  if [ "${'$'}p" != "$selfPid" ]; then
+                    renice -n $niceVal -p "${'$'}p" 2>/dev/null
+                    echo "$oomScore" > "/proc/${'$'}p/oom_score_adj" 2>/dev/null
+                  fi
+                  ;;
+              esac
+            done
+            echo ok
+        """.trimIndent()
+        val res = runSuCommand(cmd, timeoutMs = 2000L)
+        val ok = res != null && res.contains("ok")
+        isWebViewRendererLocked = enabled && ok
+        Log.i(TAG, "WebView Renderer Root Lock ($enabled, oom=$oomScore, nice=$niceVal): ok=$ok")
+        ok
+    }
+
+    internal fun shouldSkipPrewarm(
+        lastTickMs: Long?,
+        nowMs: Long,
+        cooldownMs: Long = 60_000L
+    ): Boolean = lastTickMs != null && (nowMs - lastTickMs) in 0L until cooldownMs
+
+    /**
+     * Streams up to [maxBytesToWarm] bytes sequentially with a single 1MB buffer so Linux page cache
+     * holds the Maia-3 ONNX file blocks in RAM without heap spikes prior to OrtSession creation.
+     */
+    internal suspend fun prewarmModelFilePageCache(
+        modelFile: File,
+        maxBytesToWarm: Long = 128L * 1024L * 1024L,
+        force: Boolean = false
+    ): PrewarmStats = withContext(Dispatchers.IO) {
+        if (!modelFile.exists() || modelFile.length() < 1024L) {
+            return@withContext PrewarmStats(modelFile.name, 0L, 0L, skippedCooldown = false)
+        }
+        val path = modelFile.absolutePath
+        val nowMs = System.currentTimeMillis()
+        if (!force && shouldSkipPrewarm(lastPrewarmAtMs[path], nowMs)) {
+            return@withContext PrewarmStats(modelFile.name, 0L, 0L, skippedCooldown = true)
+        }
+        val startMs = nowMs
+        var totalRead = 0L
+        val targetBytes = modelFile.length().coerceAtMost(maxBytesToWarm)
+        val buf = ByteArray(1024 * 1024)
+        try {
+            FileInputStream(modelFile).use { fis ->
+                while (totalRead < targetBytes) {
+                    val toRead = (targetBytes - totalRead).coerceAtMost(buf.size.toLong()).toInt()
+                    val n = fis.read(buf, 0, toRead)
+                    if (n <= 0) break
+                    totalRead += n
+                }
+            }
+            lastPrewarmAtMs[path] = System.currentTimeMillis()
+        } catch (e: Exception) {
+            runCatching { Log.d(TAG, "ONNX prewarm skipped for ${modelFile.name}: ${e.message}") }
+        }
+        val dur = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+        runCatching { Log.i(TAG, "ONNX Page-Cache Prewarm (${modelFile.name}): ${totalRead / (1024L * 1024L)}MB in ${dur}ms") }
+        PrewarmStats(modelFile.name, totalRead, dur, skippedCooldown = false)
+    }
+
     suspend fun revertAllBoosts() = withContext(Dispatchers.IO) {
         if (isCpuBoostCurrentlyApplied && isRootAvailable == true) {
             revertCpuBoostInternal()
+        }
+        if (isWebViewRendererLocked && isRootAvailable == true) {
+            applyWebViewRendererLock(false)
         }
         restoreRefreshRateIfLocked()
     }

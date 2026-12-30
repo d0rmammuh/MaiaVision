@@ -339,5 +339,25 @@ class GameReviewAndTrapV238Test {
         assertEquals(-500f, midX, 0.01f)
         assertEquals(-350f, midY, 0.01f)
     }
+
+    @Test
+    fun v272OnnxPageCachePrewarmAndCooldownWork() = kotlinx.coroutines.runBlocking {
+        assertTrue(com.maiavision.engine.RootTurboManager.shouldSkipPrewarm(10_000L, 40_000L, cooldownMs = 60_000L))
+        assertTrue(!com.maiavision.engine.RootTurboManager.shouldSkipPrewarm(10_000L, 80_000L, cooldownMs = 60_000L))
+        assertTrue(!com.maiavision.engine.RootTurboManager.shouldSkipPrewarm(null, 40_000L, cooldownMs = 60_000L))
+
+        val tmp = kotlin.io.path.createTempFile("maia_prewarm_test", ".onnx").toFile()
+        try {
+            tmp.writeBytes(ByteArray(4096) { 0x5A })
+            val first = com.maiavision.engine.RootTurboManager.prewarmModelFilePageCache(tmp, force = true)
+            assertEquals(4096L, first.bytesWarmed)
+            assertTrue(!first.skippedCooldown)
+
+            val second = com.maiavision.engine.RootTurboManager.prewarmModelFilePageCache(tmp, force = false)
+            assertTrue(second.skippedCooldown)
+        } finally {
+            tmp.delete()
+        }
+    }
 }
 
