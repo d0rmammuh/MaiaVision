@@ -205,7 +205,8 @@ internal fun WebStudioHudOverlay(
     onShowReviewArrows: (String?, String?) -> Unit = { _, _ -> },
     onCopyExplainPrompt: (String) -> Unit = {},
     onImportPgnOrFen: (String) -> Unit = {},
-    onClearFenOrResetLive: () -> Unit = {}
+    onClearFenOrResetLive: () -> Unit = {},
+    onSaveReviewSettings: (ReviewEngineSettings) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -839,7 +840,9 @@ internal fun WebStudioHudOverlay(
                         customImportActive = state.customReviewImportActive,
                         importError = state.reviewImportError,
                         onImportPgnOrFen = onImportPgnOrFen,
-                        onClearFenOrResetLive = onClearFenOrResetLive
+                        onClearFenOrResetLive = onClearFenOrResetLive,
+                        reviewSettings = state.reviewSettings,
+                        onSaveReviewSettings = onSaveReviewSettings
                     )
                 }
 

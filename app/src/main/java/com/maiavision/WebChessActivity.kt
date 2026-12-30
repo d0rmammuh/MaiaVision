@@ -401,6 +401,16 @@ class WebChessActivity : ComponentActivity() {
         val savedMasterFabX = studioSp.getFloat("master_fab_x", 0f)
         val savedMasterFabY = studioSp.getFloat("master_fab_y", 0f)
         val savedReviewDepth = studioSp.getInt("review_depth", 3).coerceIn(2, 4)
+        val savedReviewEngine = runCatching {
+            ReviewEngineKind.valueOf(studioSp.getString("review_engine_kind", ReviewEngineKind.HYBRID.name) ?: ReviewEngineKind.HYBRID.name)
+        }.getOrDefault(ReviewEngineKind.HYBRID)
+        val savedReviewSettings = ReviewEngineSettings(
+            reviewEngine = savedReviewEngine,
+            reviewStrength = savedReviewDepth,
+            analysisUseStockfish = studioSp.getBoolean("analysis_use_stockfish", true),
+            analysisMaxTimeSec = studioSp.getInt("analysis_max_time_sec", 5).coerceIn(1, 10),
+            analysisNumLines = studioSp.getInt("analysis_num_lines", 3).coerceIn(1, 3)
+        )
         dockedPanelMode = false
         autoSwitchModelByTc = studioSp.getBoolean("auto_switch_model_tc", true)
         showOnBoardTelemetryHud = studioSp.getBoolean("show_onboard_telemetry_hud", true)
@@ -429,6 +439,7 @@ class WebChessActivity : ComponentActivity() {
             savedMasterFabX = savedMasterFabX,
             savedMasterFabY = savedMasterFabY,
             reviewDepth = savedReviewDepth,
+            reviewSettings = savedReviewSettings,
             themeMode = savedThemeMode,
             soundAlertsEnabled = soundAlertsEnabled,
             showPassedPawns = showPassedPawns,
@@ -1025,7 +1036,8 @@ class WebChessActivity : ComponentActivity() {
                         onShowReviewArrows = { bestUci, refUci -> showReviewArrowsOnBoard(bestUci, refUci) },
                         onCopyExplainPrompt = { prompt -> copyExplainPromptToClipboard(prompt) },
                         onImportPgnOrFen = { raw -> importPgnOrFenForReview(raw) },
-                        onClearFenOrResetLive = { clearCustomOrFenReview() }
+                        onClearFenOrResetLive = { clearCustomOrFenReview() },
+                        onSaveReviewSettings = { updated -> saveReviewSettings(updated) }
                     )
                 }
             }
@@ -1443,6 +1455,32 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
+    private fun saveReviewSettings(updated: ReviewEngineSettings) {
+        val cleanStrength = updated.reviewStrength.coerceIn(2, 4)
+        val cleanSettings = updated.copy(
+            reviewStrength = cleanStrength,
+            analysisMaxTimeSec = updated.analysisMaxTimeSec.coerceIn(1, 10),
+            analysisNumLines = updated.analysisNumLines.coerceIn(1, 3)
+        )
+        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+            .putString("review_engine_kind", cleanSettings.reviewEngine.name)
+            .putInt("review_depth", cleanStrength)
+            .putBoolean("analysis_use_stockfish", cleanSettings.analysisUseStockfish)
+            .putInt("analysis_max_time_sec", cleanSettings.analysisMaxTimeSec)
+            .putInt("analysis_num_lines", cleanSettings.analysisNumLines)
+            .apply()
+        hudState = hudState.copy(
+            reviewDepth = cleanStrength,
+            reviewSettings = cleanSettings
+        )
+        val activeFen = hudState.fenReviewSnapshot?.fen
+        if (activeFen != null) {
+            importPgnOrFenForReview(activeFen)
+        } else if (hudState.reviewSummary.moveCount > 0 && !hudState.isAnalyzingFullGame) {
+            runFullGameReviewAnalysis(cleanStrength)
+        }
+    }
+
     private fun importPgnOrFenForReview(rawInput: String) {
         when (val parsed = GameReviewImporter.parseInput(rawInput)) {
             is ImportedReviewSource.Invalid -> {
@@ -1452,6 +1490,7 @@ class WebChessActivity : ComponentActivity() {
             is ImportedReviewSource.FenPosition -> {
                 fullReviewJob?.cancel()
                 fenReviewJob?.cancel()
+                val cfg = hudState.reviewSettings
                 hudState = hudState.copy(
                     isAnalyzingFullGame = true,
                     fullReviewProgressPct = 35,
@@ -1461,7 +1500,10 @@ class WebChessActivity : ComponentActivity() {
                 fenReviewJob = lifecycleScope.launch(Dispatchers.Default) {
                     val snap = engineCoordinator.evaluateSingleFenForReview(
                         board = parsed.board,
-                        searchDepth = hudState.reviewDepth
+                        searchDepth = cfg.reviewStrength,
+                        useStockfish = cfg.analysisUseStockfish,
+                        maxTimeSec = cfg.analysisMaxTimeSec,
+                        numLines = cfg.analysisNumLines
                     )
                     runOnUiThread {
                         if (!isDestroyed) {
@@ -1491,7 +1533,7 @@ class WebChessActivity : ComponentActivity() {
                     reviewImportError = null,
                     reviewSummary = initialSnap
                 )
-                runFullGameReviewAnalysis(hudState.reviewDepth)
+                runFullGameReviewAnalysis(hudState.reviewSettings.reviewStrength)
             }
         }
     }
@@ -1510,7 +1552,7 @@ class WebChessActivity : ComponentActivity() {
         openGameReviewWithRecovery()
     }
 
-    private fun runFullGameReviewAnalysis(searchDepth: Int = hudState.reviewDepth.coerceIn(2, 4)) {
+    private fun runFullGameReviewAnalysis(searchDepth: Int = hudState.reviewSettings.reviewStrength.coerceIn(2, 4)) {
         val useCustom = hudState.customReviewImportActive && customReviewTracker.getUciMoves().isNotEmpty()
         val targetTracker = if (useCustom) customReviewTracker else gameReview
         val snapshot = targetTracker.getUciMoves()
@@ -1523,6 +1565,7 @@ class WebChessActivity : ComponentActivity() {
         val oppEloRef = hudState.opponentRating
         val startBoard = targetTracker.getStartBoard()
         val title = if (useCustom) customReviewSourceTitle else lastOpeningName
+        val engineKind = hudState.reviewSettings.reviewEngine
 
         fullReviewJob = lifecycleScope.launch(Dispatchers.Default) {
             val boards = ArrayList<ChessBoard>(snapshot.size + 1).apply {
@@ -1540,7 +1583,7 @@ class WebChessActivity : ComponentActivity() {
             var lastReportedPct = -1
             fun reportPct(pctRaw: Int) {
                 val pct = pctRaw.coerceIn(0, 99)
-                if (pct - lastReportedPct >= 4) {
+                if (pct - lastReportedPct >= 3) {
                     lastReportedPct = pct
                     runOnUiThread {
                         if (!isDestroyed) hudState = hudState.copy(fullReviewProgressPct = pct)
@@ -1548,21 +1591,73 @@ class WebChessActivity : ComponentActivity() {
                 }
             }
 
-            val maiaAvailable = engineCoordinator.isMaiaLoaded
-            val maiaEvals = if (maiaAvailable) {
+            val sfDepth = when (searchDepth) {
+                2 -> 10
+                4 -> 15
+                else -> 12
+            }
+            val sfMoveTimeMs = when (searchDepth) {
+                2 -> 150
+                4 -> 650
+                else -> 320
+            }
+
+            val wantStockfish = engineKind == ReviewEngineKind.STOCKFISH_19 || engineKind == ReviewEngineKind.HYBRID
+            val wantMaia = (engineKind == ReviewEngineKind.MAIA_TORCH || engineKind == ReviewEngineKind.HYBRID) &&
+                engineCoordinator.isMaiaLoaded
+
+            val sfResults = if (wantStockfish) {
                 runCatching {
-                    engineCoordinator.evaluateBoardsForReview(
+                    engineCoordinator.evaluateGameWithStockfish(
                         boards = boards,
-                        targetElo = 2600,
+                        depth = sfDepth,
+                        moveTimeMs = sfMoveTimeMs,
+                        multiPv = 3,
                         onProgress = { done, total ->
-                            val p = if (total > 0) ((done * 40f) / total).roundToInt() else 40
+                            val span = if (wantMaia) 60f else 85f
+                            val p = if (total > 0) ((done * span) / total).roundToInt() else 60
                             reportPct(p)
                         }
                     )
                 }.getOrNull()
             } else null
 
-            val engineLabel = if (maiaEvals != null) "Maia Torch • 2600" else "Tactical D$searchDepth"
+            val sfAvailable = sfResults != null && sfResults.any { it != null && it.multiPvResult.lines.isNotEmpty() }
+            val effectiveWantMaia = wantMaia || (!sfAvailable && engineCoordinator.isMaiaLoaded)
+
+            val maiaEvals = if (effectiveWantMaia) {
+                val maiaBase = if (sfAvailable) 60 else 0
+                val maiaSpan = if (sfAvailable) 25f else 40f
+                runCatching {
+                    engineCoordinator.evaluateBoardsForReview(
+                        boards = boards,
+                        targetElo = 2600,
+                        onProgress = { done, total ->
+                            val p = if (total > 0) maiaBase + ((done * maiaSpan) / total).roundToInt() else (maiaBase + maiaSpan.toInt())
+                            reportPct(p)
+                        }
+                    )
+                }.getOrNull()
+            } else null
+
+            val effectiveMode = when {
+                sfAvailable && maiaEvals != null && engineKind == ReviewEngineKind.HYBRID -> "HYBRID"
+                sfAvailable -> "STOCKFISH"
+                else -> "MAIA_TORCH"
+            }
+            val engineLabel = when (effectiveMode) {
+                "HYBRID" -> "SF19 + Maia Torch"
+                "STOCKFISH" -> "Stockfish 19 Lite"
+                else -> if (maiaEvals != null) "Maia Torch • 2600" else "Tactical D$searchDepth"
+            }
+
+            val finalBase = when {
+                sfAvailable && maiaEvals != null -> 85
+                sfAvailable -> 85
+                maiaEvals != null -> 40
+                else -> 0
+            }
+
             val built = targetTracker.computeFullGameAnalysis(
                 movesSnapshot = snapshot,
                 searchDepth = searchDepth,
@@ -1570,11 +1665,12 @@ class WebChessActivity : ComponentActivity() {
                 startBoard = startBoard,
                 sourceTitle = title,
                 maiaEvals = maiaEvals,
+                precomputedMultiPv = sfResults?.map { it?.multiPvResult },
+                engineMode = effectiveMode,
                 reviewEngineLabel = engineLabel,
                 onProgress = { done, total ->
-                    val base = if (maiaEvals != null) 40 else 0
-                    val span = 100 - base
-                    val p = if (total > 0) base + ((done * span.toFloat()) / total).roundToInt() else 99
+                    val span = 100 - finalBase
+                    val p = if (total > 0) finalBase + ((done * span.toFloat()) / total).roundToInt() else 99
                     reportPct(p)
                 }
             )

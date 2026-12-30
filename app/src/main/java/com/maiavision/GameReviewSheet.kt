@@ -43,10 +43,12 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -194,7 +196,9 @@ internal fun GameReviewModal(
     customImportActive: Boolean = false,
     importError: String? = null,
     onImportPgnOrFen: (String) -> Unit = {},
-    onClearFenOrResetLive: () -> Unit = {}
+    onClearFenOrResetLive: () -> Unit = {},
+    reviewSettings: ReviewEngineSettings = ReviewEngineSettings(),
+    onSaveReviewSettings: (ReviewEngineSettings) -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     val config = LocalConfiguration.current
@@ -207,10 +211,11 @@ internal fun GameReviewModal(
     var showImportDrawer by remember(summary.moveCount, fenSnapshot) {
         mutableStateOf(summary.moveCount == 0 && fenSnapshot == null)
     }
+    var showReviewSettings by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
 
-    val modalShape = RoundedCornerShape(26.dp)
+    val modalShape = RoundedCornerShape(24.dp)
     val outerNeonBorder = Brush.linearGradient(
         colors = listOf(
             pal.primary.copy(alpha = 0.78f),
@@ -224,14 +229,14 @@ internal fun GameReviewModal(
             .fillMaxSize()
             .background(pal.scrim)
             .clickable(onClick = onClose)
-            .padding(horizontal = if (isTablet) 24.dp else 10.dp, vertical = if (isTablet) 20.dp else 12.dp),
+            .padding(horizontal = if (isTablet) 20.dp else 10.dp, vertical = if (isTablet) 16.dp else 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(max = 580.dp)
+                .widthIn(max = if (isTablet) 368.dp else 348.dp)
                 .fillMaxWidth()
-                .fillMaxHeight(if (isTablet) 0.92f else 0.94f)
+                .fillMaxHeight(if (isTablet) 0.93f else 0.94f)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .isolateOverlayTouches()
                 .border(width = 1.25.dp, brush = outerNeonBorder, shape = modalShape),
@@ -240,7 +245,7 @@ internal fun GameReviewModal(
             shadowElevation = 24.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // ── Top Header: Game Report + Speed Chips + PGN/FEN Import + Close ──
+                // ── Slim Top Header: Game Report + PGN + Settings Gear + Close ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -252,82 +257,57 @@ internal fun GameReviewModal(
                                 )
                             )
                         )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(pal.primary.copy(alpha = 0.16f))
-                            .border(1.dp, pal.primary.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                            .border(1.dp, pal.primary.copy(alpha = 0.45f), RoundedCornerShape(9.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Search,
+                            imageVector = if (showReviewSettings) Icons.Rounded.Settings else Icons.Rounded.Search,
                             contentDescription = null,
                             tint = pal.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
-                    Spacer(Modifier.width(9.dp))
+                    Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = tr("Game Report", "গেম রিপোর্ট", uiLanguageBn),
+                            text = if (showReviewSettings) {
+                                tr("Review Settings", "রিভিউ সেটিংস", uiLanguageBn)
+                            } else {
+                                tr("Game Report", "গেম রিপোর্ট", uiLanguageBn)
+                            },
                             color = pal.textPrimary,
-                            fontSize = 15.5.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1
                         )
                         val titleMeta = summary.sourceTitle?.takeIf { it.isNotBlank() }
                             ?: openingName.takeIf { it.isNotBlank() && it != "—" && it != "Live Game" && it != "Starting Position" }
                             ?: if (summary.moveCount > 0) "${summary.moveCount} plies" else tr("Ready to review", "রিভিউয়ের জন্য প্রস্তুত", uiLanguageBn)
-                        val engineTag = (fenSnapshot?.engineLabel ?: summary.reviewEngineLabel).ifBlank { "Maia Torch" }
+                        val engineTag = (fenSnapshot?.engineLabel ?: summary.reviewEngineLabel).ifBlank {
+                            reviewSettings.reviewEngine.label
+                        }
                         Text(
-                            text = "$titleMeta • $engineTag",
+                            text = if (showReviewSettings) {
+                                tr("Chess Engine & Analysis", "ইঞ্জিন ও অ্যানালাইসিস", uiLanguageBn)
+                            } else {
+                                "$titleMeta • $engineTag"
+                            },
                             color = pal.textSecondary,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Friendly Speed/Strength selector chips (Fast / Balanced / Deep)
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(pal.cardSurface)
-                            .border(1.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        listOf(
-                            2 to tr("Fast", "দ্রুত", uiLanguageBn),
-                            3 to tr("Bal", "সাধারণ", uiLanguageBn),
-                            4 to tr("Deep", "গভীর", uiLanguageBn)
-                        ).forEach { (d, label) ->
-                            val active = selectedDepth == d
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (active) pal.primary else Color.Transparent)
-                                    .clickable(enabled = !isAnalyzingFullGame) { onSelectDepth(d) }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (active) Color.White else pal.textMuted,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.width(5.dp))
                     // Paste PGN / FEN toggle pill
                     Box(
                         modifier = Modifier
@@ -338,7 +318,10 @@ internal fun GameReviewModal(
                                 if (showImportDrawer) pal.secondary.copy(alpha = 0.65f) else pal.subtleBorder,
                                 RoundedCornerShape(9.dp)
                             )
-                            .clickable { showImportDrawer = !showImportDrawer }
+                            .clickable {
+                                showReviewSettings = false
+                                showImportDrawer = !showImportDrawer
+                            }
                             .padding(horizontal = 7.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -361,22 +344,48 @@ internal fun GameReviewModal(
                         }
                     }
 
+                    Spacer(Modifier.width(5.dp))
+                    // Engine Settings Gear button (replaces top Fast/Bal/Deep pills)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (showReviewSettings) pal.primary.copy(alpha = 0.22f) else pal.cardSurface)
+                            .border(
+                                1.dp,
+                                if (showReviewSettings) pal.primary.copy(alpha = 0.65f) else pal.subtleBorder,
+                                RoundedCornerShape(9.dp)
+                            )
+                            .clickable {
+                                showImportDrawer = false
+                                showReviewSettings = !showReviewSettings
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = tr("Engine Settings", "ইঞ্জিন সেটিংস", uiLanguageBn),
+                            tint = if (showReviewSettings) pal.primary else pal.textPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+
                     Spacer(Modifier.width(4.dp))
                     IconButton(
                         onClick = onClose,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close",
                             tint = pal.textSecondary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
                 // ── Collapsible PGN / FEN Paste & Review Drawer ──
-                AnimatedVisibility(visible = showImportDrawer) {
+                AnimatedVisibility(visible = showImportDrawer && !showReviewSettings) {
                     PgnFenImportCard(
                         text = importText,
                         onTextChange = { importText = it },
@@ -395,6 +404,7 @@ internal fun GameReviewModal(
                             val clean = importText.trim()
                             if (clean.isNotEmpty()) {
                                 onImportPgnOrFen(clean)
+                                showImportDrawer = false
                             }
                         },
                         onResetToLive = {
@@ -405,13 +415,13 @@ internal fun GameReviewModal(
                     )
                 }
 
-                // Progress ribbon while Maia Torch + Tactical MultiPV pass runs
-                AnimatedVisibility(visible = isAnalyzingFullGame) {
+                // Progress ribbon while Stockfish 19 Lite / Maia Torch pass runs
+                AnimatedVisibility(visible = isAnalyzingFullGame && !showReviewSettings) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(pal.primary.copy(alpha = 0.14f))
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(
@@ -419,25 +429,21 @@ internal fun GameReviewModal(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val strengthName = when (selectedDepth) {
+                            val strengthName = when (reviewSettings.reviewStrength) {
                                 2 -> tr("Fast", "দ্রুত", uiLanguageBn)
                                 4 -> tr("Deep", "গভীর", uiLanguageBn)
                                 else -> tr("Balanced", "সাধারণ", uiLanguageBn)
                             }
                             Text(
-                                text = tr(
-                                    "Maia Torch Review ($strengthName)…",
-                                    "Maia Torch বিশ্লেষণ চলছে ($strengthName)…",
-                                    uiLanguageBn
-                                ),
+                                text = "${reviewSettings.reviewEngine.label} ($strengthName)…",
                                 color = pal.primary,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "${fullReviewProgressPct.coerceIn(0, 100)}%",
                                 color = pal.textPrimary,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -453,13 +459,25 @@ internal fun GameReviewModal(
                     }
                 }
 
+                if (showReviewSettings) {
+                    ReviewEngineSettingsPanel(
+                        initial = reviewSettings,
+                        uiLanguageBn = uiLanguageBn,
+                        modifier = Modifier.weight(1f),
+                        onApply = { updated ->
+                            onSaveReviewSettings(updated)
+                            showReviewSettings = false
+                        },
+                        onCancel = { showReviewSettings = false }
+                    )
+                } else {
                 // ── Main Scrollable Chess.com / Lumichess Game Report Body ──
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     if (fenSnapshot != null) {
                         FenPositionReviewCard(
@@ -618,6 +636,221 @@ internal fun GameReviewModal(
                             )
                         }
                     }
+                }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewEngineSettingsPanel(
+    initial: ReviewEngineSettings,
+    uiLanguageBn: Boolean,
+    modifier: Modifier = Modifier,
+    onApply: (ReviewEngineSettings) -> Unit,
+    onCancel: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    var draft by remember(initial) { mutableStateOf(initial) }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // ── GAME REVIEW SECTION (Matches Chess.com Engine Settings screenshot) ──
+            Text(
+                text = "GAME REVIEW",
+                color = pal.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF0284C7).copy(alpha = 0.22f),
+                border = BorderStroke(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = tr(
+                        "Choose Maia Torch, Stockfish 19 Lite, or Hybrid for Game Review",
+                        "গেম রিভিউয়ের জন্য Maia Torch, Stockfish 19 Lite বা Hybrid বাছুন",
+                        uiLanguageBn
+                    ),
+                    color = Color(0xFFE0F2FE),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+
+            ReviewSettingBlock(
+                label = tr("Chess Engine", "চেস ইঞ্জিন", uiLanguageBn),
+                options = listOf(
+                    ReviewEngineKind.MAIA_TORCH to "Maia Torch",
+                    ReviewEngineKind.STOCKFISH_19 to "Stockfish 19",
+                    ReviewEngineKind.HYBRID to tr("Hybrid", "হাইব্রিড", uiLanguageBn)
+                ),
+                selected = draft.reviewEngine,
+                onSelect = { draft = draft.copy(reviewEngine = it) }
+            )
+
+            ReviewSettingBlock(
+                label = tr("Strength", "শক্তি / গভীরতা", uiLanguageBn),
+                options = listOf(
+                    2 to tr("Fast (~0.2s)", "দ্রুত", uiLanguageBn),
+                    3 to tr("Balanced (~0.5s)", "সাধারণ", uiLanguageBn),
+                    4 to tr("Deep (~1.0s)", "গভীর", uiLanguageBn)
+                ),
+                selected = draft.reviewStrength,
+                onSelect = { draft = draft.copy(reviewStrength = it) }
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(pal.divider)
+            )
+
+            // ── ANALYSIS SECTION (FEN / Position Review) ──
+            Text(
+                text = "ANALYSIS",
+                color = pal.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp
+            )
+
+            ReviewSettingBlock(
+                label = tr("Chess Engine", "অ্যানালাইসিস ইঞ্জিন", uiLanguageBn),
+                options = listOf(
+                    true to "Stockfish 19 Lite (1.8MB)",
+                    false to "Maia Torch (2600)"
+                ),
+                selected = draft.analysisUseStockfish,
+                onSelect = { draft = draft.copy(analysisUseStockfish = it) }
+            )
+
+            ReviewSettingBlock(
+                label = tr("Maximum Time", "সর্বোচ্চ সময়", uiLanguageBn),
+                options = listOf(
+                    1 to "1 sec",
+                    3 to "3 sec",
+                    5 to "5 sec"
+                ),
+                selected = draft.analysisMaxTimeSec,
+                onSelect = { draft = draft.copy(analysisMaxTimeSec = it) }
+            )
+
+            ReviewSettingBlock(
+                label = tr("Number of Lines", "লাইনের সংখ্যা", uiLanguageBn),
+                options = listOf(
+                    1 to "1",
+                    2 to "2",
+                    3 to "3"
+                ),
+                selected = draft.analysisNumLines,
+                onSelect = { draft = draft.copy(analysisNumLines = it) }
+            )
+        }
+
+        // Bottom Apply / Cancel bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(pal.elevatedSurface)
+                .border(width = 0.75.dp, color = pal.divider, shape = RoundedCornerShape(0.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = onCancel,
+                shape = RoundedCornerShape(12.dp),
+                color = pal.cardSurface,
+                border = BorderStroke(1.dp, pal.subtleBorder)
+            ) {
+                Text(
+                    text = tr("Back", "ফিরুন", uiLanguageBn),
+                    color = pal.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                )
+            }
+            val goldBg = Color(0xFFE7C568)
+            val goldInk = Color(0xFF111827)
+            Surface(
+                onClick = { onApply(draft) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                color = goldBg
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 11.dp, horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("Save & Analyze", "সেভ ও বিশ্লেষণ", uiLanguageBn),
+                        color = goldInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> ReviewSettingBlock(
+    label: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            color = pal.textPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            options.forEach { (value, title) ->
+                val isSelected = value == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSelected) pal.primary.copy(alpha = 0.22f) else pal.cardSurface)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSelected) pal.primary else pal.subtleBorder,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onSelect(value) }
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = title,
+                        color = if (isSelected) pal.primary else pal.textSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

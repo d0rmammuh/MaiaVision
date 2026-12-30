@@ -447,13 +447,30 @@ class GameReviewAndTrapV238Test {
         assertEquals(19000, mateCp)
         assertEquals(2, mateN)
 
-        val (quietCp, quietMate) = com.maiavision.chess.MaiaReviewFusion.blendEvalForPosition(
+        val (hybridCp, quietMate) = com.maiavision.chess.MaiaReviewFusion.blendEvalForPosition(
             tacticalWhiteCp = 40,
             tacticalWhiteMate = null,
-            maiaEval = maiaSample
+            maiaEval = maiaSample,
+            engineMode = "HYBRID"
         )
         assertEquals(null, quietMate)
-        assertTrue("Quiet blend should lean toward Maia Master (98cp)", quietCp in 90..105)
+        assertEquals(52, hybridCp)
+
+        val (maiaTorchCp, _) = com.maiavision.chess.MaiaReviewFusion.blendEvalForPosition(
+            tacticalWhiteCp = 40,
+            tacticalWhiteMate = null,
+            maiaEval = maiaSample,
+            engineMode = "MAIA_TORCH"
+        )
+        assertEquals(84, maiaTorchCp)
+
+        val (sfCp, _) = com.maiavision.chess.MaiaReviewFusion.blendEvalForPosition(
+            tacticalWhiteCp = 40,
+            tacticalWhiteMate = null,
+            maiaEval = maiaSample,
+            engineMode = "STOCKFISH"
+        )
+        assertEquals(40, sfCp)
 
         // 5. Full game analysis from imported UCI moves completes cleanly
         val tracker = GameReviewTracker()
@@ -466,6 +483,52 @@ class GameReviewAndTrapV238Test {
         assertTrue(summary.fullGameAnalyzed)
         assertEquals(7, summary.moveCount)
         assertEquals("Maia Torch • 2600", summary.reviewEngineLabel)
+    }
+
+    @Test
+    fun v275StockfishUciParserAndCaps2CalibrationWork() {
+        // 1. Parse Stockfish 19 Lite MultiPV + WDL info lines from Black-to-move perspective
+        val blackToMoveBoard = ChessBoard.fromFen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1")!!
+        val lines = listOf(
+            "info depth 10 seldepth 14 multipv 1 score cp -35 wdl 120 760 120 pv c7c5 g1f3 d7d6",
+            "info depth 10 seldepth 12 multipv 2 score cp -45 wdl 100 740 160 pv e7e5 g1f3 b8c6",
+            "info depth 10 seldepth 11 multipv 3 score cp -55 wdl 90 730 180 pv e7e6 d2d4 d7d5"
+        )
+        val parsed = com.maiavision.engine.StockfishUciParser.buildPositionEval(
+            board = blackToMoveBoard,
+            legalMoveCount = 20,
+            infoLines = lines,
+            bestMoveLine = "bestmove c7c5 ponder g1f3"
+        )
+        assertEquals(3, parsed.multiPvResult.lines.size)
+        // Black score -35cp => White score +35cp!
+        assertEquals(35, parsed.multiPvResult.lines[0].whiteCp)
+        assertEquals("c7c5", parsed.multiPvResult.lines[0].pvUci.first())
+        assertEquals(12, parsed.whiteWdl?.whitePct)
+        assertEquals(76, parsed.whiteWdl?.drawPct)
+        assertEquals(12, parsed.whiteWdl?.blackPct)
+
+        // 2. Non-best minor win drops (e.g. 0.4%) must classify as EXCELLENT, NOT inflated to BEST
+        val tracker = GameReviewTracker()
+        tracker.recordMove("e2e4")
+        val cls0 = tracker.classifyAndRecordMove(newEvalWhiteCp = 30, movedBy = Color.WHITE, playedUci = "e2e4", bestUci = "e2e4")
+        assertEquals(com.maiavision.chess.MoveClassification.BEST, cls0)
+
+        tracker.recordMove("e7e5")
+        val clsNonBestTinyDrop = tracker.classifyAndRecordMove(
+            newEvalWhiteCp = 35,
+            movedBy = Color.BLACK,
+            playedUci = "e7e5",
+            bestUci = "c7c5",
+            previousEvalWhiteCp = 30
+        )
+        assertEquals(com.maiavision.chess.MoveClassification.EXCELLENT, clsNonBestTinyDrop)
+
+        // 3. Chess.com CAPS2 accuracy curve is realistically calibrated (< 75% on a mixed blunder game)
+        val accDrops = listOf(0f, 0f, 1.5f, 3.5f, 7.5f, 14.0f, 24.0f).map { tracker.moveAccuracyFromWinLoss(it) }
+        val agg = com.maiavision.chess.GameReviewSummary(0, 0, 0, 0, 0, 0, 0, null, null)
+        assertTrue("Mixed blunder sample should stay realistic (<75%), got ${accDrops.average()}", accDrops.average() < 75.0)
+        assertEquals(0, agg.moveCount)
     }
 }
 

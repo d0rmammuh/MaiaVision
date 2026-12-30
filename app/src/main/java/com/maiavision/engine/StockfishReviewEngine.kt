@@ -1,0 +1,464 @@
+package com.maiavision.engine
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.maiavision.chess.ChessBoard
+import com.maiavision.chess.Color
+import com.maiavision.chess.LocalTacticalEvaluator
+import com.maiavision.chess.MoveGenerator
+import com.maiavision.chess.WdlProbs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
+
+data class StockfishPositionEval(
+    val multiPvResult: LocalTacticalEvaluator.PositionMultiPvResult,
+    val whiteWdl: WdlProbs? = null
+)
+
+/**
+ * Pure-Kotlin UCI output parser for Stockfish 19 Lite (handles MultiPV 1..5, cp/mate,
+ * Stockfish UCI_ShowWDL, and STM-to-White perspective normalization).
+ */
+internal object StockfishUciParser {
+
+    data class ParsedInfoLine(
+        val depth: Int,
+        val multipv: Int,
+        val stmCp: Int?,
+        val stmMate: Int?,
+        val isBound: Boolean,
+        val wdlWin: Int?,
+        val wdlDraw: Int?,
+        val wdlLoss: Int?,
+        val pvMoves: List<String>
+    )
+
+    fun parseInfoLine(line: String): ParsedInfoLine? {
+        if (!line.startsWith("info ") || !line.contains(" pv ")) return null
+        val tokens = line.trim().split(Regex("""\s+"""))
+        var depth = 0
+        var multipv = 1
+        var stmCp: Int? = null
+        var stmMate: Int? = null
+        var isBound = false
+        var wdlW: Int? = null
+        var wdlD: Int? = null
+        var wdlL: Int? = null
+        val pv = ArrayList<String>()
+
+        var i = 1
+        while (i < tokens.size) {
+            when (tokens[i]) {
+                "depth" -> {
+                    depth = tokens.getOrNull(i + 1)?.toIntOrNull() ?: depth
+                    i += 2
+                }
+                "multipv" -> {
+                    multipv = tokens.getOrNull(i + 1)?.toIntOrNull() ?: 1
+                    i += 2
+                }
+                "score" -> {
+                    val kind = tokens.getOrNull(i + 1)
+                    val value = tokens.getOrNull(i + 2)?.toIntOrNull()
+                    if (kind == "cp" && value != null) stmCp = value
+                    else if (kind == "mate" && value != null) stmMate = value
+                    i += 3
+                }
+                "upperbound", "lowerbound" -> {
+                    isBound = true
+                    i++
+                }
+                "wdl" -> {
+                    wdlW = tokens.getOrNull(i + 1)?.toIntOrNull()
+                    wdlD = tokens.getOrNull(i + 2)?.toIntOrNull()
+                    wdlL = tokens.getOrNull(i + 3)?.toIntOrNull()
+                    i += 4
+                }
+                "pv" -> {
+                    for (j in (i + 1) until tokens.size) {
+                        val m = tokens[j]
+                        if (m.length in 4..5) pv.add(m)
+                    }
+                    break
+                }
+                else -> i++
+            }
+        }
+        if (pv.isEmpty() || (stmCp == null && stmMate == null)) return null
+        return ParsedInfoLine(
+            depth = depth,
+            multipv = multipv.coerceIn(1, 5),
+            stmCp = stmCp,
+            stmMate = stmMate,
+            isBound = isBound,
+            wdlWin = wdlW,
+            wdlDraw = wdlD,
+            wdlLoss = wdlL,
+            pvMoves = pv
+        )
+    }
+
+    fun buildPositionEval(
+        board: ChessBoard,
+        legalMoveCount: Int,
+        infoLines: List<String>,
+        bestMoveLine: String? = null
+    ): StockfishPositionEval {
+        val fen = board.toFen()
+        val whiteToMove = board.sideToMove == Color.WHITE
+        val sign = if (whiteToMove) 1 else -1
+
+        val bestByPv = LinkedHashMap<Int, ParsedInfoLine>()
+        for (raw in infoLines) {
+            val parsed = parseInfoLine(raw) ?: continue
+            val existing = bestByPv[parsed.multipv]
+            val replace = when {
+                existing == null -> true
+                parsed.depth > existing.depth -> true
+                parsed.depth == existing.depth && existing.isBound && !parsed.isBound -> true
+                parsed.depth == existing.depth && !parsed.isBound -> true
+                else -> false
+            }
+            if (replace) bestByPv[parsed.multipv] = parsed
+        }
+
+        val sortedPvs = bestByPv.entries
+            .sortedBy { it.key }
+            .map { (_, info) ->
+                val whiteMate = info.stmMate?.let { m ->
+                    if (m == 0) {
+                        if (whiteToMove) -1 else 1
+                    } else {
+                        m * sign
+                    }
+                }
+                val whiteCp = when {
+                    whiteMate != null -> if (whiteMate > 0) 20_000 - kotlin.math.abs(whiteMate) else -20_000 + kotlin.math.abs(whiteMate)
+                    info.stmCp != null -> info.stmCp * sign
+                    else -> 0
+                }
+                LocalTacticalEvaluator.MultiPvLine(
+                    multipv = info.multipv,
+                    depth = info.depth,
+                    whiteCp = whiteCp,
+                    whiteMate = whiteMate,
+                    pvUci = info.pvMoves
+                )
+            }
+            .toMutableList()
+
+        // Ensure bestmove fallback if terminal or minimal search
+        if (sortedPvs.isEmpty() && !bestMoveLine.isNullOrBlank()) {
+            val bm = bestMoveLine.removePrefix("bestmove ").trim().split(' ').firstOrNull()
+            if (!bm.isNullOrBlank() && bm != "(none)") {
+                sortedPvs.add(
+                    LocalTacticalEvaluator.MultiPvLine(
+                        multipv = 1,
+                        depth = 1,
+                        whiteCp = 0,
+                        whiteMate = null,
+                        pvUci = listOf(bm)
+                    )
+                )
+            }
+        }
+
+        val primaryInfo = bestByPv[1]
+        val whiteWdl = if (primaryInfo?.wdlWin != null && primaryInfo.wdlDraw != null && primaryInfo.wdlLoss != null) {
+            val wMille = if (whiteToMove) primaryInfo.wdlWin else primaryInfo.wdlLoss
+            val lMille = if (whiteToMove) primaryInfo.wdlLoss else primaryInfo.wdlWin
+            val dMille = primaryInfo.wdlDraw
+            val sum = (wMille + dMille + lMille).coerceAtLeast(1)
+            val wPct = ((wMille * 100.0) / sum).roundToInt().coerceIn(0, 100)
+            val dPct = ((dMille * 100.0) / sum).roundToInt().coerceIn(0, 100 - wPct)
+            val bPct = (100 - wPct - dPct).coerceAtLeast(0)
+            WdlProbs(whitePct = wPct, drawPct = dPct, blackPct = bPct)
+        } else null
+
+        return StockfishPositionEval(
+            multiPvResult = LocalTacticalEvaluator.PositionMultiPvResult(
+                fen = fen,
+                depth = sortedPvs.firstOrNull()?.depth ?: 0,
+                legalMoveCount = legalMoveCount,
+                lines = sortedPvs
+            ),
+            whiteWdl = whiteWdl
+        )
+    }
+}
+
+/**
+ * Isolated headless WebView host running official Stockfish 19 Lite NNUE WASM in a background
+ * Web Worker strictly for post-game Review and Analysis (never active during live bot/play).
+ */
+class StockfishReviewEngine(private val context: Context) : AutoCloseable {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val evalMutex = Mutex()
+    private val initMutex = Mutex()
+
+    @Volatile private var webView: WebView? = null
+    @Volatile private var isDisposed = false
+    @Volatile private var readyDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile private var searchDeferred: CompletableDeferred<List<String>>? = null
+
+    private val searchLinesBuffer = ArrayList<String>(64)
+    private val bufferLock = Any()
+
+    @Volatile var isEngineReady: Boolean = false
+        private set
+
+    suspend fun ensureReady(): Boolean = initMutex.withLock {
+        if (isDisposed) return false
+        if (isEngineReady && webView != null) return true
+
+        val deferred = CompletableDeferred<Boolean>()
+        readyDeferred = deferred
+
+        mainHandler.post {
+            if (isDisposed) {
+                deferred.complete(false)
+                return@post
+            }
+            try {
+                createWorkerWebView()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to initialize Stockfish 19 Lite WebView: ${e.message}")
+                deferred.complete(false)
+            }
+        }
+
+        val ok = withTimeoutOrNull(8_000L) { deferred.await() } ?: false
+        isEngineReady = ok
+        if (!ok) {
+            destroyWebViewOnMain()
+        }
+        ok
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+    private fun createWorkerWebView() {
+        destroyWebViewOnMain()
+        val wv = WebView(context.applicationContext).apply {
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = false
+                allowFileAccess = false
+                allowContentAccess = false
+                cacheMode = WebSettings.LOAD_NO_CACHE
+            }
+            addJavascriptInterface(object {
+                @JavascriptInterface
+                fun onUciLine(line: String?) {
+                    val clean = line?.trim() ?: return
+                    if (clean.startsWith("error ")) {
+                        Log.w(TAG, "Stockfish worker error: $clean")
+                        readyDeferred?.complete(false)
+                        return
+                    }
+                    if (clean == "uciok") {
+                        sendCommandRaw("setoption name Hash value 32")
+                        sendCommandRaw("setoption name UCI_ShowWDL value true")
+                        sendCommandRaw("isready")
+                        return
+                    }
+                    if (clean == "readyok") {
+                        readyDeferred?.complete(true)
+                        return
+                    }
+                    if (clean.startsWith("info ")) {
+                        synchronized(bufferLock) {
+                            searchLinesBuffer.add(clean)
+                        }
+                    } else if (clean.startsWith("bestmove")) {
+                        val snapshot = synchronized(bufferLock) {
+                            searchLinesBuffer.add(clean)
+                            searchLinesBuffer.toList().also { searchLinesBuffer.clear() }
+                        }
+                        searchDeferred?.complete(snapshot)
+                    }
+                }
+            }, "SfBridge")
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    val url = request?.url ?: return null
+                    if (url.host != "stockfish.local") return null
+                    val rawPath = url.path?.trimStart('/') ?: return null
+                    val fileName = rawPath.substringAfterLast('/')
+                    if (fileName !in ALLOWED_ASSETS) return null
+                    val mime = when {
+                        fileName.endsWith(".wasm") -> "application/wasm"
+                        fileName.endsWith(".js") -> "application/javascript"
+                        fileName.endsWith(".html") -> "text/html"
+                        else -> "application/octet-stream"
+                    }
+                    return try {
+                        val stream = context.applicationContext.assets.open("stockfish/$fileName")
+                        WebResourceResponse(
+                            mime,
+                            if (mime == "application/wasm") null else "UTF-8",
+                            200,
+                            "OK",
+                            mapOf("Access-Control-Allow-Origin" to "*"),
+                            stream
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Missing Stockfish asset $fileName: ${e.message}")
+                        null
+                    }
+                }
+            }
+        }
+        webView = wv
+        wv.loadUrl("https://stockfish.local/sf_worker.html")
+    }
+
+    private fun sendCommandRaw(cmd: String) {
+        val escaped = cmd.replace("\\", "\\\\").replace("'", "\\'")
+        mainHandler.post {
+            webView?.evaluateJavascript("window.__sfSend && window.__sfSend('$escaped');", null)
+        }
+    }
+
+    suspend fun evaluateSingleBoard(
+        board: ChessBoard,
+        depth: Int,
+        moveTimeMs: Int,
+        multiPv: Int = 3
+    ): StockfishPositionEval? {
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val fen = board.toFen()
+        if (legal.isEmpty()) {
+            val mateWhite = if (board.isInCheck(board.sideToMove)) {
+                if (board.sideToMove == Color.WHITE) -1 else 1
+            } else null
+            val cpWhite = if (mateWhite != null) {
+                if (mateWhite > 0) 20_000 else -20_000
+            } else 0
+            return StockfishPositionEval(
+                multiPvResult = LocalTacticalEvaluator.PositionMultiPvResult(
+                    fen = fen,
+                    depth = 1,
+                    legalMoveCount = 0,
+                    lines = listOf(
+                        LocalTacticalEvaluator.MultiPvLine(
+                            multipv = 1,
+                            depth = 1,
+                            whiteCp = cpWhite,
+                            whiteMate = mateWhite,
+                            pvUci = emptyList()
+                        )
+                    )
+                ),
+                whiteWdl = when {
+                    mateWhite == null -> WdlProbs(0, 100, 0)
+                    mateWhite > 0 -> WdlProbs(100, 0, 0)
+                    else -> WdlProbs(0, 0, 100)
+                }
+            )
+        }
+
+        if (!ensureReady()) return null
+        return evalMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            val pv = multiPv.coerceIn(1, minOf(3, legal.size))
+            val d = depth.coerceIn(6, 20)
+            val ms = moveTimeMs.coerceIn(80, 6_000)
+
+            synchronized(bufferLock) { searchLinesBuffer.clear() }
+            val resultDef = CompletableDeferred<List<String>>()
+            searchDeferred = resultDef
+
+            sendCommandRaw("stop")
+            sendCommandRaw("setoption name MultiPV value $pv")
+            sendCommandRaw("position fen $fen")
+            sendCommandRaw("go depth $d movetime $ms")
+
+            val lines = withTimeoutOrNull((ms + 2_500L)) { resultDef.await() }
+            searchDeferred = null
+            if (lines == null) {
+                sendCommandRaw("stop")
+                return@withLock null
+            }
+            val infoLines = lines.filter { it.startsWith("info ") }
+            val bestLine = lines.lastOrNull { it.startsWith("bestmove") }
+            StockfishUciParser.buildPositionEval(
+                board = board,
+                legalMoveCount = legal.size,
+                infoLines = infoLines,
+                bestMoveLine = bestLine
+            )
+        }
+    }
+
+    suspend fun evaluateGameBoards(
+        boards: List<ChessBoard>,
+        depth: Int,
+        moveTimeMs: Int,
+        multiPv: Int = 3,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): List<StockfishPositionEval?>? {
+        if (boards.isEmpty() || !ensureReady()) return null
+        sendCommandRaw("ucinewgame")
+        val out = ArrayList<StockfishPositionEval?>(boards.size)
+        for (idx in boards.indices) {
+            currentCoroutineContext().ensureActive()
+            val ev = evaluateSingleBoard(
+                board = boards[idx],
+                depth = depth,
+                moveTimeMs = moveTimeMs,
+                multiPv = multiPv
+            )
+            out.add(ev)
+            onProgress?.invoke(idx + 1, boards.size)
+        }
+        return out
+    }
+
+    private fun destroyWebViewOnMain() {
+        val current = webView
+        webView = null
+        if (current != null) {
+            runCatching {
+                current.stopLoading()
+                current.destroy()
+            }
+        }
+    }
+
+    override fun close() {
+        isDisposed = true
+        isEngineReady = false
+        readyDeferred?.cancel()
+        searchDeferred?.cancel()
+        sendCommandRaw("quit")
+        mainHandler.post { destroyWebViewOnMain() }
+    }
+
+    companion object {
+        private const val TAG = "StockfishReviewEngine"
+        private val ALLOWED_ASSETS = setOf(
+            "sf_worker.html",
+            "stockfish-19-lite-single.js",
+            "stockfish-19-lite-single.wasm"
+        )
+    }
+}

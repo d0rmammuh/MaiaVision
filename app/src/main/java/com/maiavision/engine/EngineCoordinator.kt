@@ -46,12 +46,13 @@ import kotlin.random.Random
  * the ranking, and local chess rules provide exact checkmate / hanging-piece safety checks.
  */
 class EngineCoordinator(
-    @Suppress("UNUSED_PARAMETER") context: Context,
+    context: Context,
     private val modelManager: ModelManager,
     private val scope: CoroutineScope
 ) : AutoCloseable {
 
     private val maiaEngine = Maia3Engine()
+    private val stockfishReviewEngine = StockfishReviewEngine(context.applicationContext)
     private val ponderCache = LruCache<String, AnalysisResult>(96)
 
     private val _analysisResult = MutableStateFlow(AnalysisResult())
@@ -810,14 +811,48 @@ class EngineCoordinator(
         )
     }
 
+    suspend fun evaluateGameWithStockfish(
+        boards: List<ChessBoard>,
+        depth: Int = 11,
+        moveTimeMs: Int = 220,
+        multiPv: Int = 3,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): List<StockfishPositionEval?>? {
+        if (boards.isEmpty()) return null
+        return stockfishReviewEngine.evaluateGameBoards(
+            boards = boards,
+            depth = depth,
+            moveTimeMs = moveTimeMs,
+            multiPv = multiPv,
+            onProgress = onProgress
+        )
+    }
+
     suspend fun evaluateSingleFenForReview(
         board: ChessBoard,
-        searchDepth: Int = 3
+        searchDepth: Int = 3,
+        useStockfish: Boolean = true,
+        maxTimeSec: Int = 5,
+        numLines: Int = 3
     ): FenReviewSnapshot = withContext(Dispatchers.Default) {
-        val tactical = LocalTacticalEvaluator.evaluatePositionMultiPv(
+        val pvCount = numLines.coerceIn(1, 3)
+        val sfEval = if (useStockfish) {
+            stockfishReviewEngine.evaluateSingleBoard(
+                board = board,
+                depth = when (searchDepth) {
+                    2 -> 12
+                    4 -> 18
+                    else -> 15
+                },
+                moveTimeMs = (maxTimeSec.coerceIn(1, 10) * 1000),
+                multiPv = pvCount
+            )
+        } else null
+
+        val tactical = sfEval?.multiPvResult ?: LocalTacticalEvaluator.evaluatePositionMultiPv(
             board = board,
             depth = searchDepth.coerceIn(2, 4),
-            multiPv = 3
+            multiPv = pvCount
         )
         val legal = MoveGenerator.generateLegalMoves(board)
         val maiaDual = if (maiaEngine.isLoaded && legal.isNotEmpty()) {
@@ -851,13 +886,15 @@ class EngineCoordinator(
         }
 
         val bestTact = tactical.lines.firstOrNull()
+        val fusionMode = if (sfEval != null) "STOCKFISH" else "MAIA_TORCH"
         val (blendedCp, blendedMate) = MaiaReviewFusion.blendEvalForPosition(
             tacticalWhiteCp = bestTact?.whiteCp ?: 0,
             tacticalWhiteMate = bestTact?.whiteMate,
-            maiaEval = maiaEval
+            maiaEval = maiaEval,
+            engineMode = fusionMode
         )
 
-        val wdl = maiaDual?.maiaWdl ?: run {
+        val wdl = sfEval?.whiteWdl ?: maiaDual?.maiaWdl ?: run {
             val wWin = (100.0 / (1.0 + kotlin.math.exp(-0.00368208 * blendedCp))).roundToInt().coerceIn(1, 98)
             val dPct = (28 - (kotlin.math.abs(blendedCp) / 25)).coerceIn(4, 28)
             val adjW = wWin.coerceAtMost(100 - dPct)
@@ -870,8 +907,8 @@ class EngineCoordinator(
         }
 
         val mergedMoves = LinkedHashMap<String, FenReviewCandidate>()
-        // Prioritize Maia-3 Master candidates unless forced mate dictates tactical line first
-        if (blendedMate == null) {
+        // Prioritize Stockfish 19 Lite PV lines when active; otherwise Maia-3 Master candidates first
+        if (sfEval == null && blendedMate == null) {
             for (rec in (maiaDual?.maia1Top3 ?: emptyList())) {
                 val uci = rec.move.toUci()
                 val san = BoardInsightsAnalyzer.moveToSan(board, rec.move)
@@ -905,7 +942,7 @@ class EngineCoordinator(
             )
         }
 
-        val topList = mergedMoves.values.take(3)
+        val topList = mergedMoves.values.take(pvCount)
         val topCand = topList.firstOrNull()
         val sideStr = if (board.sideToMove == Color.WHITE) "White" else "Black"
         val evalStr = when {
@@ -913,10 +950,14 @@ class EngineCoordinator(
             blendedCp >= 0 -> String.format(java.util.Locale.US, "+%.1f", blendedCp / 100.0)
             else -> String.format(java.util.Locale.US, "%.1f", blendedCp / 100.0)
         }
-        val engineLabel = if (maiaDual != null) "Maia Torch • 2600" else "Tactical D$searchDepth"
+        val engineLabel = when {
+            sfEval != null -> "Stockfish 19 Lite • D${tactical.depth}"
+            maiaDual != null -> "Maia Torch • 2600"
+            else -> "Tactical D$searchDepth"
+        }
         val coachNote = when {
             legal.isEmpty() -> if (board.isInCheck(board.sideToMove)) "Checkmate — game over." else "Stalemate — drawn position."
-            topCand != null -> "$sideStr to move ($evalStr). Recommended: ${topCand.san} (${topCand.pvSan})."
+            topCand != null -> "$sideStr to move ($evalStr). Best: ${topCand.san} (${topCand.pvSan})."
             else -> "$sideStr to move ($evalStr)."
         }
 
@@ -941,5 +982,6 @@ class EngineCoordinator(
     override fun close() {
         clearAnalysis()
         maiaEngine.close()
+        stockfishReviewEngine.close()
     }
 }

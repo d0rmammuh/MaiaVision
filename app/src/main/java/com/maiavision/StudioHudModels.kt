@@ -296,7 +296,22 @@ internal data class WebHudUiState(
     val reviewDepth: Int = 3,
     val fenReviewSnapshot: FenReviewSnapshot? = null,
     val customReviewImportActive: Boolean = false,
-    val reviewImportError: String? = null
+    val reviewImportError: String? = null,
+    val reviewSettings: ReviewEngineSettings = ReviewEngineSettings()
+)
+
+internal enum class ReviewEngineKind(val label: String) {
+    MAIA_TORCH("Maia Torch"),
+    STOCKFISH_19("Stockfish 19 Lite"),
+    HYBRID("Hybrid (SF19 + Maia)")
+}
+
+internal data class ReviewEngineSettings(
+    val reviewEngine: ReviewEngineKind = ReviewEngineKind.HYBRID,
+    val reviewStrength: Int = 3, // 2 = Fast, 3 = Balanced, 4 = Deep
+    val analysisUseStockfish: Boolean = true,
+    val analysisMaxTimeSec: Int = 5,
+    val analysisNumLines: Int = 3
 )
 
 internal data class BotClockUiState(
