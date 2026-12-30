@@ -361,6 +361,7 @@ internal object AppStrings {
         "Bot stopped" to "বট বন্ধ আছে",
         "Preparing board and engine..." to "বোর্ড ও ইঞ্জিন প্রস্তুত হচ্ছে...",
         "Resuming..." to "আবার শুরু হচ্ছে...",
+        "Resumed automatically" to "স্বয়ংক্রিয়ভাবে আবার চালু",
         "Paused by user" to "ব্যবহারকারী বিরতি দিয়েছেন",
         "Bot settings reset to defaults" to "বট সেটিংস ডিফল্টে ফিরেছে",
         "Bot defaults restored" to "বট সেটিংস ডিফল্টে ফিরেছে",

@@ -891,6 +891,12 @@ internal fun BotQuickBar(
                                 diameter = 38.dp,
                                 onClick = onTogglePause
                             )
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .size(width = 1.dp, height = 22.dp)
+                                    .background(pal.subtleBorder.copy(alpha = 0.7f))
+                            )
                         }
                         BotCircleAction(
                             icon = Icons.Rounded.Settings,

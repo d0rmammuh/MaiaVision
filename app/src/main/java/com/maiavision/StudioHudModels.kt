@@ -324,3 +324,53 @@ internal data class BoardBridgePayload(
     val oppClockRight: Double = 0.0,
     val oppClockBottom: Double = 0.0
 )
+
+internal enum class BotPauseSource {
+    NONE,
+    USER_MANUAL,
+    GAME_REVIEW,
+    MOVE_HISTORY,
+    NEW_GAME,
+    SITE_CHANGED,
+    MOVE_UNCONFIRMED,
+    BACKGROUND,
+    GAME_FINISHED
+}
+
+internal enum class UnconfirmedMoveAction {
+    RETRY_ONCE,
+    PAUSE
+}
+
+internal object BotPauseGuard {
+    fun shouldAutoResumeOnOverlayDismiss(
+        botEnabled: Boolean,
+        botPaused: Boolean,
+        pauseSource: BotPauseSource,
+        reviewStillOpen: Boolean,
+        manualTurnOverrideActive: Boolean
+    ): Boolean {
+        return botEnabled &&
+            botPaused &&
+            pauseSource == BotPauseSource.GAME_REVIEW &&
+            !reviewStillOpen &&
+            !manualTurnOverrideActive
+    }
+
+    fun decideUnconfirmedMoveAction(consecutiveAttemptsForSameFen: Int): UnconfirmedMoveAction {
+        return if (consecutiveAttemptsForSameFen <= 1) {
+            UnconfirmedMoveAction.RETRY_ONCE
+        } else {
+            UnconfirmedMoveAction.PAUSE
+        }
+    }
+
+    fun shouldConfirmNewGameReset(
+        firstSeenMs: Long?,
+        nowMs: Long,
+        debounceMs: Long = 180L
+    ): Boolean {
+        return firstSeenMs != null && (nowMs - firstSeenMs) >= debounceMs
+    }
+}
+

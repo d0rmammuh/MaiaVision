@@ -193,6 +193,8 @@ class WebChessActivity : ComponentActivity() {
     private val appSessionStartUptimeMs = SystemClock.uptimeMillis()
     private var unconfirmedRecoveryFen: String? = null
     private var unconfirmedRecoveryCount: Int = 0
+    private var botPauseSource: BotPauseSource = BotPauseSource.NONE
+    private var pendingStartResetFirstSeenMs: Long? = null
     private val botSession = BotGameSession()
     private val premoveSession = PremoveSession()
     private var smartPremoveJob: Job? = null
@@ -642,11 +644,15 @@ class WebChessActivity : ComponentActivity() {
                             updateArrowCanvasVisibility()
                         },
                         onTogglePanel = {
-                            hudState = hudState.copy(isPanelOpen = !hudState.isPanelOpen, isReviewOpen = false)
+                            val opening = !hudState.isPanelOpen
+                            hudState = hudState.copy(isPanelOpen = opening, isReviewOpen = false)
+                            if (opening) autoResumeIfModalPaused()
                         },
                         onSelectSpeed = { selectSpeedPreset(it) },
                         onToggleTurnOverride = {
-                            if (hudState.botEnabled) pauseBot("Paused: Manual turn override")
+                            if (hudState.botEnabled) {
+                                pauseBot("Paused: Manual turn override", BotPauseSource.USER_MANUAL)
+                            }
                             cycleTurnOverride()
                         },
                         onToggleMyTurn = {
@@ -777,7 +783,12 @@ class WebChessActivity : ComponentActivity() {
                             pushCanvasState()
                         },
                         onOpenReview = {
-                            if (hudState.botEnabled) pauseBot(botUiText("Paused: Game Review open", "গেম রিভিউ খোলা — বট বিরতি"))
+                            if (hudState.botEnabled && !hudState.botPaused) {
+                                pauseBot(
+                                    botUiText("Paused: Game Review open", "গেম রিভিউ খোলা — বট বিরতি"),
+                                    BotPauseSource.GAME_REVIEW
+                                )
+                            }
                             val snap = gameReview.summary()
                             hudState = hudState.copy(
                                 isReviewOpen = true,
@@ -790,6 +801,7 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onCloseReview = {
                             hudState = hudState.copy(isReviewOpen = false)
+                            autoResumeIfModalPaused()
                         },
                         onJumpToPly = { plyIdx ->
                             jumpToMoveOnWebSite(plyIdx)
@@ -1820,8 +1832,11 @@ class WebChessActivity : ComponentActivity() {
         playNowJob = null
         botSession.cancelPendingTurn()
         botDelayProgressFlow.value = 0f
-        if (hudState.botEnabled && !currentPrefs.botAutoStartNewGame) {
-            pauseBot(botUiText("Paused: New game detected", "নতুন খেলা শুরু হয়েছে — বট বিরতি"))
+        if (hudState.botEnabled && !currentPrefs.botAutoStartNewGame && !hudState.botPaused) {
+            pauseBot(
+                botUiText("Paused: New game detected", "নতুন খেলা শুরু হয়েছে — বট বিরতি"),
+                BotPauseSource.NEW_GAME
+            )
         }
         lastOpeningName = null
         lastMoveToSquare = null
@@ -1889,7 +1904,8 @@ class WebChessActivity : ComponentActivity() {
     private fun resetStateAndLoad(url: String) {
         forceResetPremoveTracking()
         val safeUrl = sanitizeChessUrl(url)
-        if (hudState.botEnabled) pauseBot("Paused: Site changed")
+        pendingStartResetFirstSeenMs = null
+        if (hudState.botEnabled) pauseBot("Paused: Site changed", BotPauseSource.SITE_CHANGED)
         botSession.clearDispatchCooldown()
         lastFen = ""
         lastBoard = null
@@ -2286,7 +2302,12 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun jumpToMoveOnWebSite(plyIndex: Int) {
-        if (hudState.botEnabled) pauseBot(botUiText("Paused: Browsing move history", "মুভ হিস্ট্রি দেখা হচ্ছে — বট বিরতি"))
+        if (hudState.botEnabled && !hudState.botPaused) {
+            pauseBot(
+                botUiText("Paused: Browsing move history", "মুভ হিস্ট্রি দেখা হচ্ছে — বট বিরতি"),
+                BotPauseSource.MOVE_HISTORY
+            )
+        }
         val js = ChessSiteDomBridge.buildJumpToPlyJs(plyIndex)
         webView.evaluateJavascript(js) { res ->
             if (res?.contains("ok") == true) {
@@ -2718,6 +2739,7 @@ class WebChessActivity : ComponentActivity() {
             smartPremoveJob?.cancel()
             lastPremovePlanSummary = ""
             botSession.invalidateTurn(clearPendingMove = true)
+            botPauseSource = BotPauseSource.NONE
             botDelayProgressFlow.value = 0f
             hudState = hudState.copy(
                 botEnabled = false,
@@ -2730,6 +2752,7 @@ class WebChessActivity : ComponentActivity() {
             return
         }
         botSession.startTurn(now, analyzing = true)
+        botPauseSource = BotPauseSource.NONE
         botDelayProgressFlow.value = 0f
         hudState = hudState.copy(
             botEnabled = true,
@@ -2751,7 +2774,10 @@ class WebChessActivity : ComponentActivity() {
         botDelayProgressFlow.value = 0f
     }
 
-    private fun pauseBot(reason: String) {
+    private fun pauseBot(reason: String, source: BotPauseSource = BotPauseSource.USER_MANUAL) {
+        if (hudState.botPaused && botPauseSource == BotPauseSource.USER_MANUAL && source != BotPauseSource.USER_MANUAL) {
+            return
+        }
         botJob?.cancel()
         botJob = null
         cooldownRetryJob?.cancel()
@@ -2762,6 +2788,7 @@ class WebChessActivity : ComponentActivity() {
         botSession.invalidateTurn(clearPendingMove = true)
         botDelayProgressFlow.value = 0f
         if (hudState.botEnabled) {
+            botPauseSource = source
             hudState = hudState.copy(
                 botPaused = true,
                 botStatus = "PAUSED",
@@ -2772,26 +2799,49 @@ class WebChessActivity : ComponentActivity() {
         syncPremoveUi(force = true)
     }
 
+    private fun resumeBotInternal(detail: String) {
+        if (!hudState.botEnabled || !hudState.botPaused) return
+        botJob?.cancel()
+        botJob = null
+        cooldownRetryJob?.cancel()
+        cooldownRetryJob = null
+        unconfirmedRecoveryFen = null
+        unconfirmedRecoveryCount = 0
+        botPauseSource = BotPauseSource.NONE
+        botSession.startTurn(SystemClock.uptimeMillis(), analyzing = true)
+        botDelayProgressFlow.value = 0f
+        hudState = hudState.copy(
+            botPaused = false,
+            botStatus = "ANALYZING",
+            botStatusDetail = detail
+        )
+        applyKeepScreenOn()
+        reanalyzeCurrentPosition()
+        maybeAutoPlay(lastAnalysis)
+    }
+
+    private fun autoResumeIfModalPaused() {
+        if (BotPauseGuard.shouldAutoResumeOnOverlayDismiss(
+                botEnabled = hudState.botEnabled,
+                botPaused = hudState.botPaused,
+                pauseSource = botPauseSource,
+                reviewStillOpen = hudState.isReviewOpen,
+                manualTurnOverrideActive = hudState.manualTurnOverride != null
+            )
+        ) {
+            resumeBotInternal(botUiText("Resumed automatically", "স্বয়ংক্রিয়ভাবে আবার চালু"))
+        }
+    }
+
     private fun toggleBotPause() {
         if (!hudState.botEnabled) {
             setBotEnabled(true)
             return
         }
         if (hudState.botPaused) {
-            botJob?.cancel()
-            botJob = null
-            botSession.startTurn(SystemClock.uptimeMillis(), analyzing = true)
-            botDelayProgressFlow.value = 0f
-            hudState = hudState.copy(
-                botPaused = false,
-                botStatus = "ANALYZING",
-                botStatusDetail = botUiText("Resuming...", "আবার শুরু হচ্ছে...")
-            )
-            applyKeepScreenOn()
-            reanalyzeCurrentPosition()
-            maybeAutoPlay(lastAnalysis)
+            resumeBotInternal(botUiText("Resuming...", "আবার শুরু হচ্ছে..."))
         } else {
-            pauseBot(botUiText("Paused by user", "ব্যবহারকারী বিরতি দিয়েছেন"))
+            pauseBot(botUiText("Paused by user", "ব্যবহারকারী বিরতি দিয়েছেন"), BotPauseSource.USER_MANUAL)
         }
     }
 
@@ -2801,6 +2851,7 @@ class WebChessActivity : ComponentActivity() {
             isReviewOpen = false,
             botSettingsRequestTick = hudState.botSettingsRequestTick + 1
         )
+        autoResumeIfModalPaused()
     }
 
     private fun analysisHasSourceForStyle(board: ChessBoard, res: AnalysisResult): Boolean {
@@ -2942,7 +2993,10 @@ class WebChessActivity : ComponentActivity() {
 
         val legalMoves = MoveGenerator.generateLegalMoves(board)
         if (legalMoves.isEmpty()) {
-            pauseBot(botUiText("Game finished — no legal moves", "খেলা শেষ — আর কোনো বৈধ চাল নেই"))
+            pauseBot(
+                botUiText("Game finished — no legal moves", "খেলা শেষ — আর কোনো বৈধ চাল নেই"),
+                BotPauseSource.GAME_FINISHED
+            )
             return
         }
 
@@ -3245,28 +3299,46 @@ class WebChessActivity : ComponentActivity() {
                 webView.evaluateJavascript("window.__maiaForceTick && window.__maiaForceTick();", null)
             }
 
-            if (!lichessTurn && isBotSessionValid(generation, positionKey)) {
-                if (unconfirmedRecoveryFen != positionKey) {
-                    unconfirmedRecoveryFen = positionKey
-                    unconfirmedRecoveryCount = 0
-                }
-                if (unconfirmedRecoveryCount < 1) {
-                    unconfirmedRecoveryCount++
-                    delay(if (fastBullet) 320L else 600L)
-                    if (isBotSessionValid(generation, positionKey)) {
-                        executeMoveOnWebBoard(move, BotMoveOrigin.BOT, forceNative = true)
-                        delay(550L)
-                    }
+            if (unconfirmedRecoveryFen != positionKey) {
+                unconfirmedRecoveryFen = positionKey
+                unconfirmedRecoveryCount = 0
+            }
+
+            if (!lichessTurn && unconfirmedRecoveryCount == 0 && isBotSessionValid(generation, positionKey)) {
+                delay(if (fastBullet) 320L else 600L)
+                if (isBotSessionValid(generation, positionKey)) {
+                    executeMoveOnWebBoard(move, BotMoveOrigin.BOT, forceNative = true)
+                    delay(550L)
                 }
             }
 
             if (isBotSessionValid(generation, positionKey)) {
+                webView.evaluateJavascript("window.__maiaForceTick && window.__maiaForceTick();", null)
+                delay(160L)
+            }
+
+            if (isBotSessionValid(generation, positionKey)) {
+                unconfirmedRecoveryCount++
                 val label = if (dispatchedAny) "site sync" else "touch unavailable"
                 botDelayProgressFlow.value = 0f
-                hudState = hudState.copy(
-                    botRecentMoves = (hudState.botRecentMoves + "✕ ${move.toUci()} ($label)").takeLast(5)
-                )
-                pauseBot(botUiText("Move not confirmed — tap Resume", "চালটি নিশ্চিত হয়নি — আবার শুরু চাপুন"))
+                if (BotPauseGuard.decideUnconfirmedMoveAction(unconfirmedRecoveryCount) == UnconfirmedMoveAction.RETRY_ONCE) {
+                    hudState = hudState.copy(
+                        botStatus = "ANALYZING",
+                        botStatusDetail = botUiText("Waiting for board sync...", "বোর্ড সিঙ্কের অপেক্ষা"),
+                        botRecentMoves = (hudState.botRecentMoves + "⟳ ${move.toUci()} (retry)").takeLast(5)
+                    )
+                    botJob = null
+                    botSession.cancelPendingTurn()
+                    scheduleCooldownRetry(positionKey, if (fastBullet) 220L else 380L)
+                } else {
+                    hudState = hudState.copy(
+                        botRecentMoves = (hudState.botRecentMoves + "✕ ${move.toUci()} ($label)").takeLast(5)
+                    )
+                    pauseBot(
+                        botUiText("Move not confirmed — tap Resume", "চালটি নিশ্চিত হয়নি — আবার শুরু চাপুন"),
+                        BotPauseSource.MOVE_UNCONFIRMED
+                    )
+                }
             }
         }
     }
@@ -5115,14 +5187,25 @@ class WebChessActivity : ComponentActivity() {
         ) return
 
         var resetHappened = false
-        if (samePiecePlacement(parsedRaw, ChessBoard.startingPosition()) &&
+        val looksLikeNewStartReset = samePiecePlacement(parsedRaw, ChessBoard.startingPosition()) &&
             parsedRaw.sideToMove == com.maiavision.chess.Color.WHITE &&
             gameReview.getUciMoves().isNotEmpty() &&
             lastBoard != null &&
             !samePiecePlacement(lastBoard!!, ChessBoard.startingPosition())
-        ) {
+        if (looksLikeNewStartReset) {
+            val nowMs = SystemClock.uptimeMillis()
+            if (pendingStartResetFirstSeenMs == null) {
+                pendingStartResetFirstSeenMs = nowMs
+                return
+            }
+            if (!BotPauseGuard.shouldConfirmNewGameReset(pendingStartResetFirstSeenMs, nowMs, debounceMs = 180L)) {
+                return
+            }
+            pendingStartResetFirstSeenMs = null
             resetForNewGame()
             resetHappened = true
+        } else {
+            pendingStartResetFirstSeenMs = null
         }
         val prevBoard = if (resetHappened) null else lastBoard
         val resolution = TrackedBoardResolver.resolve(prevBoard, parsedRaw, hudState.manualTurnOverride)
@@ -5378,7 +5461,7 @@ class WebChessActivity : ComponentActivity() {
 
     override fun onPause() {
         if (hudState.botEnabled && !hudState.botPaused) {
-            pauseBot("Paused: App went to background")
+            pauseBot("Paused: App went to background", BotPauseSource.BACKGROUND)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }

@@ -359,5 +359,47 @@ class GameReviewAndTrapV238Test {
             tmp.delete()
         }
     }
+
+    @Test
+    fun v273BotPauseGuardAndDebounceWork() {
+        // Review auto-pause resumes automatically when Review is dismissed (e.g. opening Full Panel),
+        // whereas manual pause must NEVER be overridden automatically.
+        assertTrue(
+            BotPauseGuard.shouldAutoResumeOnOverlayDismiss(
+                botEnabled = true,
+                botPaused = true,
+                pauseSource = BotPauseSource.GAME_REVIEW,
+                reviewStillOpen = false,
+                manualTurnOverrideActive = false
+            )
+        )
+        assertTrue(
+            !BotPauseGuard.shouldAutoResumeOnOverlayDismiss(
+                botEnabled = true,
+                botPaused = true,
+                pauseSource = BotPauseSource.USER_MANUAL,
+                reviewStillOpen = false,
+                manualTurnOverrideActive = false
+            )
+        )
+        assertTrue(
+            !BotPauseGuard.shouldAutoResumeOnOverlayDismiss(
+                botEnabled = true,
+                botPaused = true,
+                pauseSource = BotPauseSource.GAME_REVIEW,
+                reviewStillOpen = true,
+                manualTurnOverrideActive = false
+            )
+        )
+
+        // First transient unconfirmed move retries cleanly instead of permanently pausing; second pauses.
+        assertEquals(UnconfirmedMoveAction.RETRY_ONCE, BotPauseGuard.decideUnconfirmedMoveAction(1))
+        assertEquals(UnconfirmedMoveAction.PAUSE, BotPauseGuard.decideUnconfirmedMoveAction(2))
+
+        // Transient starting-position DOM flicker (< 180ms) must not trigger reset/pause.
+        assertTrue(!BotPauseGuard.shouldConfirmNewGameReset(firstSeenMs = null, nowMs = 1000L))
+        assertTrue(!BotPauseGuard.shouldConfirmNewGameReset(firstSeenMs = 1000L, nowMs = 1120L, debounceMs = 180L))
+        assertTrue(BotPauseGuard.shouldConfirmNewGameReset(firstSeenMs = 1000L, nowMs = 1190L, debounceMs = 180L))
+    }
 }
 
