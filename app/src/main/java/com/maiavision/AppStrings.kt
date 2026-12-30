@@ -526,7 +526,13 @@ internal object AppStrings {
         "Eye Button Transparency" to "আই বাটন স্বচ্ছতা",
         "Opacity of the floating Eye hide/show button" to "ভাসমান আই বাটনের স্বচ্ছতা (১০%-১০০%)",
         "Tap a move or graph dot to inspect details" to "বিস্তারিত দেখতে গ্রাফের ডট বা চালে ট্যাপ করুন",
-        "Close details" to "বিস্তারিত বন্ধ করুন"
+        "Close details" to "বিস্তারিত বন্ধ করুন",
+        "Move Classification" to "মুভ ক্লাসিফিকেশন",
+        "DECISIVE MOMENT" to "গেমের নির্ধারক মুহূর্ত",
+        "Re-Analyze" to "পুনরায় এনালাইজ",
+        "Game Rating" to "গেম রেটিং",
+        "Analysis Pending" to "এনালাইসিস বাকি আছে",
+        "Analyzing game..." to "গেম এনালাইজ হচ্ছে..."
     )
 
     /** Bengali strings that were hardcoded in source so English mode can also render them in English. */

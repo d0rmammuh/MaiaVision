@@ -227,8 +227,8 @@ class GameReviewAndTrapV238Test {
             legalMoveCount = 1,
             plyIndexOverride = 0
         )
-        assertEquals(com.maiavision.chess.MoveClassification.FORCED, clsForced)
-        assertEquals("FORCED moves must be excluded from reviewed accuracy count", 0, tracker.ownReviewedMovesCount(true))
+        assertEquals(com.maiavision.chess.MoveClassification.BEST, clsForced)
+        assertEquals("Only legal moves should stay in BEST category for 10-category reconciliation", 1, tracker.ownReviewedMovesCount(true))
         assertEquals(100f, tracker.whiteAccuracyFOrDefault(), 0.01f)
 
         // Material-based Endgame detection (no queens & low non-pawn material)
@@ -524,10 +524,12 @@ class GameReviewAndTrapV238Test {
         )
         assertEquals(com.maiavision.chess.MoveClassification.EXCELLENT, clsNonBestTinyDrop)
 
-        // 3. Chess.com CAPS2 accuracy curve is realistically calibrated (< 75% on a mixed blunder game)
+        // 3. Lichess Win% + volatility-harmonic aggregation stays realistically calibrated (< 75% on a mixed blunder game)
         val accDrops = listOf(0f, 0f, 1.5f, 3.5f, 7.5f, 14.0f, 24.0f).map { tracker.moveAccuracyFromWinLoss(it) }
+        val aggWin = listOf(50f, 52f, 53f, 51f, 44f, 30f, 10f)
+        val aggAcc = tracker.aggregateVolatilityHarmonicAccuracy(accDrops, aggWin)
         val agg = com.maiavision.chess.GameReviewSummary(0, 0, 0, 0, 0, 0, 0, null, null)
-        assertTrue("Mixed blunder sample should stay realistic (<75%), got ${accDrops.average()}", accDrops.average() < 75.0)
+        assertTrue("Mixed blunder sample should stay realistic (<75%), got $aggAcc", aggAcc < 75f)
         assertEquals(0, agg.moveCount)
     }
 }

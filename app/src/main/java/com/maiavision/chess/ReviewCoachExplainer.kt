@@ -4,9 +4,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Deterministic, engine-grounded move commentary and AI prompt builder (Lumichess-style).
+ * Deterministic, engine-grounded move commentary and AI prompt builder.
  * Zero hallucinated moves: every move, threat, and continuation is derived directly from
- * [ChessBoard], [TacticalScanner], [OpeningBook], and MultiPV PV lines.
+ * [ChessBoard], [TacticalScanner], [OpeningBook], and tactical MultiPV PV lines.
  */
 object ReviewCoachExplainer {
 
@@ -32,8 +32,12 @@ object ReviewCoachExplainer {
         refutationLineSan: List<String>,
         winProbBefore: Float,
         winProbAfter: Float,
-        openingMatch: OpeningBook.OpeningBookMatch?
+        openingMatch: OpeningBook.OpeningBookMatch?,
+        isForced: Boolean = false
     ): String {
+        if (isForced) {
+            return "$playedSan is the only legal move in the position."
+        }
         val drop = (winProbBefore - winProbAfter).coerceAtLeast(0f)
         val bestHint = bestSan?.takeIf { it.isNotBlank() && it != playedSan }
         val refHint = refutationLineSan.firstOrNull()?.let { " after $it" }.orEmpty()
@@ -43,9 +47,6 @@ object ReviewCoachExplainer {
             MoveClassification.BOOK -> {
                 val bookName = openingMatch?.fullName ?: "opening theory"
                 "$playedSan follows established $bookName."
-            }
-            MoveClassification.FORCED -> {
-                "$playedSan is the only legal move in the position."
             }
             MoveClassification.BRILLIANT -> {
                 "$playedSan is a sound tactical sacrifice creating concrete attacking chances."
@@ -105,7 +106,8 @@ object ReviewCoachExplainer {
                 refutationLineSan = refutationSan,
                 winProbBefore = reviewMove.winProbBefore,
                 winProbAfter = reviewMove.winProbAfter,
-                openingMatch = openingMatch
+                openingMatch = openingMatch,
+                isForced = reviewMove.isForced
             )
         )
 
@@ -113,10 +115,9 @@ object ReviewCoachExplainer {
         val evalAfterStr = formatWhiteCp(reviewMove.evalAfterCp)
         parts.add(
             "Win probability shifted ${reviewMove.winProbBefore.roundToInt()}% -> ${reviewMove.winProbAfter.roundToInt()}% " +
-                "(${if (deltaWin >= 0f) "+${deltaWin.roundToInt()}" else "${deltaWin.roundToInt()}"}%, board eval $evalAfterStr)."
+                "(${if (deltaWin >= 0f) "+${deltaWin.roundToInt()}" else "${deltaWin.roundToInt()}"}%, eval $evalAfterStr)."
         )
 
-        // Grounded tactical check after the played move
         val dangerPieces = TacticalScanner.findDangerFriendlyPieces(boardAfter, mover)
         val motifs = TacticalScanner.findTacticalMotifs(boardAfter, mover)
         val enemyMotif = motifs.firstOrNull { it.isEnemyThreat }
@@ -145,15 +146,20 @@ object ReviewCoachExplainer {
         return parts.joinToString("\n\n")
     }
 
+    fun findDecisiveMoment(moves: List<ReviewedMove>): ReviewedMove? {
+        if (moves.isEmpty()) return null
+        return moves
+            .filter { it.classification != MoveClassification.BOOK && !it.isForced }
+            .maxByOrNull { abs(it.winLossPct) }
+            ?: moves.maxByOrNull { abs(it.winLossPct) }
+    }
+
     fun buildCoachSummary(summary: GameReviewSummary): String {
         val moves = summary.reviewedMoves
-        if (moves.isEmpty()) {
-            return "Play or load moves and tap Start Review for a MultiPV Chess Report."
+        if (summary.moveCount == 0 || moves.isEmpty()) {
+            return "Play moves or paste a PGN and run Re-Analyze to generate a full Game Report."
         }
-        val turningPoint = moves
-            .filter { it.classification != MoveClassification.BOOK && it.classification != MoveClassification.FORCED }
-            .maxByOrNull { abs(it.winLossPct) }
-
+        val turningPoint = findDecisiveMoment(moves)
         val wAcc = String.format(java.util.Locale.US, "%.1f", summary.whiteAccuracyF)
         val bAcc = String.format(java.util.Locale.US, "%.1f", summary.blackAccuracyF)
 

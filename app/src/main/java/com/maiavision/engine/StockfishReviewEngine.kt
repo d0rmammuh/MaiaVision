@@ -381,7 +381,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
             currentCoroutineContext().ensureActive()
             val pv = multiPv.coerceIn(1, minOf(3, legal.size))
             val d = depth.coerceIn(6, 20)
-            val ms = moveTimeMs.coerceIn(80, 6_000)
+            val ms = moveTimeMs.coerceIn(300, 12_000)
 
             synchronized(bufferLock) { searchLinesBuffer.clear() }
             val resultDef = CompletableDeferred<List<String>>()

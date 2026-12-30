@@ -96,7 +96,6 @@ internal enum class MoveBadgeTier(
             MoveClassification.MISTAKE -> MISTAKE
             MoveClassification.MISS -> MISS
             MoveClassification.BLUNDER -> BLUNDER
-            MoveClassification.FORCED -> GOOD
         }
     }
 }
@@ -307,7 +306,7 @@ internal enum class ReviewEngineKind(val label: String) {
 }
 
 internal data class ReviewEngineSettings(
-    val reviewEngine: ReviewEngineKind = ReviewEngineKind.HYBRID,
+    val reviewEngine: ReviewEngineKind = ReviewEngineKind.STOCKFISH_19,
     val reviewStrength: Int = 3, // 2 = Fast, 3 = Balanced, 4 = Deep
     val analysisUseStockfish: Boolean = true,
     val analysisMaxTimeSec: Int = 5,

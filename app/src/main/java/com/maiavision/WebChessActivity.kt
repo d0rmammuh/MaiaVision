@@ -1593,19 +1593,16 @@ class WebChessActivity : ComponentActivity() {
 
             val sfDepth = when (searchDepth) {
                 2 -> 10
-                4 -> 15
+                4 -> 14
                 else -> 12
             }
             val sfMoveTimeMs = when (searchDepth) {
-                2 -> 150
-                4 -> 650
-                else -> 320
+                2 -> 800
+                4 -> 3200
+                else -> 1600
             }
 
-            val wantStockfish = engineKind == ReviewEngineKind.STOCKFISH_19 || engineKind == ReviewEngineKind.HYBRID
-            val wantMaia = (engineKind == ReviewEngineKind.MAIA_TORCH || engineKind == ReviewEngineKind.HYBRID) &&
-                engineCoordinator.isMaiaLoaded
-
+            val wantStockfish = engineKind != ReviewEngineKind.MAIA_TORCH
             val sfResults = if (wantStockfish) {
                 runCatching {
                     engineCoordinator.evaluateGameWithStockfish(
@@ -1614,26 +1611,23 @@ class WebChessActivity : ComponentActivity() {
                         moveTimeMs = sfMoveTimeMs,
                         multiPv = 3,
                         onProgress = { done, total ->
-                            val span = if (wantMaia) 60f else 85f
-                            val p = if (total > 0) ((done * span) / total).roundToInt() else 60
+                            val p = if (total > 0) ((done * 85f) / total).roundToInt() else 85
                             reportPct(p)
                         }
                     )
                 }.getOrNull()
             } else null
 
-            val sfAvailable = sfResults != null && sfResults.any { it != null && it.multiPvResult.lines.isNotEmpty() }
-            val effectiveWantMaia = wantMaia || (!sfAvailable && engineCoordinator.isMaiaLoaded)
+            val sfAvailable = sfResults != null && sfResults.all { it != null && (it.multiPvResult.lines.isNotEmpty() || it.multiPvResult.legalMoveCount == 0) }
+            val effectiveWantMaia = !sfAvailable && engineKind == ReviewEngineKind.MAIA_TORCH && engineCoordinator.isMaiaLoaded
 
             val maiaEvals = if (effectiveWantMaia) {
-                val maiaBase = if (sfAvailable) 60 else 0
-                val maiaSpan = if (sfAvailable) 25f else 40f
                 runCatching {
                     engineCoordinator.evaluateBoardsForReview(
                         boards = boards,
                         targetElo = 2600,
                         onProgress = { done, total ->
-                            val p = if (total > 0) maiaBase + ((done * maiaSpan) / total).roundToInt() else (maiaBase + maiaSpan.toInt())
+                            val p = if (total > 0) ((done * 40f) / total).roundToInt() else 40
                             reportPct(p)
                         }
                     )
@@ -1641,18 +1635,17 @@ class WebChessActivity : ComponentActivity() {
             } else null
 
             val effectiveMode = when {
-                sfAvailable && maiaEvals != null && engineKind == ReviewEngineKind.HYBRID -> "HYBRID"
                 sfAvailable -> "STOCKFISH"
-                else -> "MAIA_TORCH"
+                effectiveWantMaia && maiaEvals != null -> "MAIA_TORCH"
+                else -> "STOCKFISH"
             }
-            val engineLabel = when (effectiveMode) {
-                "HYBRID" -> "SF19 + Maia Torch"
-                "STOCKFISH" -> "Stockfish 19 Lite"
-                else -> if (maiaEvals != null) "Maia Torch • 2600" else "Tactical D$searchDepth"
+            val engineLabel = when {
+                sfAvailable -> "Stockfish 19 (D$sfDepth)"
+                effectiveWantMaia && maiaEvals != null -> "Maia Torch • 2600"
+                else -> "Tactical MultiPV (D$searchDepth)"
             }
 
             val finalBase = when {
-                sfAvailable && maiaEvals != null -> 85
                 sfAvailable -> 85
                 maiaEvals != null -> 40
                 else -> 0
