@@ -327,7 +327,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
             nativeReaderThread = reader
 
             sendCommandRaw("uci")
-            val ok = withTimeoutOrNull(5_000L) { deferred.await() } ?: false
+            val ok = withTimeoutOrNull(10_000L) { deferred.await() } ?: false
             if (!ok) {
                 destroyNativeProcess()
                 usingNativeBackend = false

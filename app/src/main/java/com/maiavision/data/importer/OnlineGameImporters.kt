@@ -18,7 +18,7 @@ import java.security.MessageDigest
  * (`src/import/chesscom.ts` and `src/import/lichess.ts`).
  */
 object OnlineGameImporters {
-    private const val USER_AGENT = "MaiaVision/29.0 (Android; github.com/d0rmammuh/MaiaVision)"
+    private const val USER_AGENT = "MaiaVision/30.1 (Android; github.com/d0rmammuh/MaiaVision)"
 
     suspend fun fetchChessComGames(
         username: String,

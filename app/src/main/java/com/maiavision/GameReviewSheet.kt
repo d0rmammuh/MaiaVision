@@ -300,12 +300,44 @@ internal fun GameReviewModal(
         reloadLibrary()
     }
 
-    // Persist completed analysis digest permanently into local phone SQLite library
+    // Persist completed analysis digest (both library games AND live reviewed games) into local SQLite
     LaunchedEffect(summary.fullGameAnalyzed, summary.moveCount, activeLibraryGameId) {
-        val targetId = activeLibraryGameId
-        if (targetId != null && summary.fullGameAnalyzed && summary.moveCount > 0) {
+        if (summary.fullGameAnalyzed && summary.moveCount > 0) {
+            val resolvedGameId = activeLibraryGameId ?: run {
+                if (summary.moveCount < 4) return@LaunchedEffect
+                val sanList = summary.reviewedMoves.mapNotNull { it.san.takeIf { s -> s.isNotBlank() } }
+                val moveTokens = if (sanList.isNotEmpty()) sanList else summary.uciMoves
+                if (moveTokens.isEmpty()) return@LaunchedEffect
+                val pgnBody = buildString {
+                    moveTokens.forEachIndexed { idx, mv ->
+                        if (idx % 2 == 0) append("${idx / 2 + 1}. ")
+                        append(mv).append(' ')
+                    }
+                }.trim()
+                val wName = summary.whitePlayerName?.takeIf { it.isNotBlank() } ?: "White"
+                val bName = summary.blackPlayerName?.takeIf { it.isNotBlank() } ?: "Black"
+                val synthPgn = buildString {
+                    append("[Event \"Live Game Review\"]\n")
+                    append("[White \"$wName\"]\n")
+                    append("[Black \"$bName\"]\n")
+                    append("[Result \"*\"]\n\n")
+                    append(pgnBody)
+                }
+                val liveRecord = OnlineGameImporters.fromPgn(
+                    rawPgn = synthPgn,
+                    platform = GamePlatform.LIVE,
+                    owner = "live:local"
+                ).copy(
+                    plies = summary.moveCount,
+                    whiteRating = summary.whiteListedElo,
+                    blackRating = summary.blackListedElo
+                )
+                withContext(Dispatchers.IO) { libraryDb.upsertGames(listOf(liveRecord)) }
+                activeLibraryGameId = liveRecord.id
+                liveRecord.id
+            }
             val digest = SavedAnalysisDigest(
-                gameId = targetId,
+                gameId = resolvedGameId,
                 engine = summary.reviewEngineLabel.ifBlank { "Stockfish 19" },
                 depth = summary.analysisDepth,
                 createdAtMs = System.currentTimeMillis(),

@@ -1,5 +1,7 @@
 package com.maiavision
 
+import com.maiavision.studio.StudioStateCoordinator
+
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1724,9 +1726,18 @@ class WebChessActivity : ComponentActivity() {
                 maiaEvals != null -> "MAIA_TORCH"
                 else -> "STOCKFISH"
             }
+            val sfSnap = StudioStateCoordinator.backendState.value
             val engineLabel = when (effectiveMode) {
-                "HYBRID" -> "SF19 + Maia"
-                "STOCKFISH" -> "Stockfish 19 (D$sfDepth)"
+                "HYBRID" -> if (sfSnap.isNativeStockfishActive) {
+                    "SF17 Native (${sfSnap.nativeThreads}T) + Maia"
+                } else {
+                    "SF19 + Maia"
+                }
+                "STOCKFISH" -> if (sfSnap.isNativeStockfishActive) {
+                    "SF17 Native (D$sfDepth • ${sfSnap.nativeThreads}T)"
+                } else {
+                    "Stockfish 19 (D$sfDepth)"
+                }
                 else -> if (maiaEvals != null) "Maia Torch • 2600" else "Tactical D$searchDepth"
             }
 

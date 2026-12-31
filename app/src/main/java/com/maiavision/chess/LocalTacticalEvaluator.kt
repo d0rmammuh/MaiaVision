@@ -20,6 +20,25 @@ object LocalTacticalEvaluator {
     private const val TT_UPPER = 2
     private const val MAX_PLY = 32
 
+    /**
+     * Ultra-fast zero-GC bitboard pre-screen powered by ARM64 Rust (`libmaia_rust_core.so`)
+     * when available, with pure-Kotlin fallback. Strictly for instant UI/tactical pre-screening;
+     * post-game review accuracy remains 100% driven by Stockfish UCI + EloholicReviewMath.
+     */
+    fun evaluateFastBitboardCp(board: ChessBoard): Int {
+        NativeRustCoreBridge.evalFenFastCpOrNull(board.toFen())?.let { return it }
+        return EloholicReviewMath.sideMaterialPawns(board, Color.WHITE) * 100 -
+            EloholicReviewMath.sideMaterialPawns(board, Color.BLACK) * 100
+    }
+
+    fun countSquareAttackersFast(board: ChessBoard, square: Square, byWhite: Boolean): Int {
+        val sqIdx = square.rank * 8 + square.file
+        NativeRustCoreBridge.countAttackersOrNull(board.toFen(), sqIdx, byWhite)?.let { return it }
+        val side = if (byWhite) Color.WHITE else Color.BLACK
+        return MoveGenerator.generateLegalMoves(EloholicReviewMath.withTurn(board, side))
+            .count { it.to == square }
+    }
+
     data class MultiPvLine(
         val multipv: Int,
         val depth: Int,
