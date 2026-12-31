@@ -532,5 +532,88 @@ class GameReviewAndTrapV238Test {
         assertTrue("Mixed blunder sample should stay realistic (<75%), got $aggAcc", aggAcc < 75f)
         assertEquals(0, agg.moveCount)
     }
+
+    @Test
+    fun v283EloholicReviewMathAndGuidedRetryWork() {
+        // 1. PGN extracts WhiteElo, BlackElo, ECO, and Chess.com ECOUrl book boundary
+        val pgn = """
+            [Event "Rated Blitz"]
+            [White "Alice"]
+            [Black "Bob"]
+            [WhiteElo "1520"]
+            [BlackElo "1480"]
+            [ECO "C50"]
+            [ECOUrl "https://www.chess.com/openings/Italian-Game-2.Nf3-Nc6-3.Bc4"]
+
+            1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Bxf7+ Kxf7 1-0
+        """.trimIndent()
+        val imported = com.maiavision.chess.GameReviewImporter.parseInput(pgn) as com.maiavision.chess.ImportedReviewSource.GameMoves
+        assertEquals(1520, imported.whiteElo)
+        assertEquals(1480, imported.blackElo)
+        assertEquals("C50", imported.eco)
+        assertEquals(5, imported.ecoUrlBookEndPlies)
+
+        // 2. Rating scale & tanh gameRating match Eloholic specification
+        assertEquals(0.8, com.maiavision.chess.EloholicReviewMath.ratingScale(600), 0.001)
+        assertEquals(1.75, com.maiavision.chess.EloholicReviewMath.ratingScale(2500), 0.001)
+        val ratedPerf = com.maiavision.chess.EloholicReviewMath.gameRating(88.5f, listedRating = 1500)
+        assertTrue("Playing 88.5% at 1500 rated must exceed 1500, got ${ratedPerf.displayLabel}", (ratedPerf.rating ?: 0) > 1500)
+        val unratedRange = com.maiavision.chess.EloholicReviewMath.gameRating(75.5f, listedRating = null)
+        assertEquals("1000–2000", unratedRange.displayLabel)
+
+        // 3. Dictated king-out-of-check move is never classified as GREAT (Re8+ leaves g8->h7 as king's only escape)
+        val inCheckBoard = ChessBoard.fromFen("4R1k1/5pp1/8/8/8/8/8/6K1 b - - 0 40")
+        val kingOnlyDir = Move.fromUci("g8h7")!!
+        val dictatedCls = com.maiavision.chess.EloholicReviewMath.classifyMove(
+            com.maiavision.chess.EloholicReviewMath.ClassifyInput(
+                epBefore = 0.50,
+                epAfter = 0.50,
+                epSecond = 0.20,
+                playedIsBest = true,
+                legalMoves = 4,
+                isBook = false,
+                dictated = com.maiavision.chess.EloholicReviewMath.dictatedMove(
+                    inCheckBoard, kingOnlyDir.from, kingOnlyDir.to, kingOnlyDir.promotion
+                )
+            )
+        )
+        assertEquals(com.maiavision.chess.MoveClassification.BEST, dictatedCls)
+
+        // 4. RetryMoveGrader solves best moves cleanly and strips answer spoiler on wrong attempts
+        val startB = ChessBoard.startingPosition()
+        val rm = com.maiavision.chess.ReviewedMove(
+            plyIndex = 0,
+            moveNumber = 1,
+            movedByWhite = true,
+            playedUci = "h2h4",
+            bestUci = "e2e4",
+            classification = com.maiavision.chess.MoveClassification.INACCURACY,
+            evalBeforeCp = 30,
+            evalAfterCp = -35,
+            accuracyPct = 65,
+            san = "h4",
+            bestMoveSan = "e4",
+            bestLineUci = listOf("e2e4", "e7e5"),
+            fenBefore = startB.toFen()
+        )
+        val bestAfterEval = com.maiavision.chess.LocalTacticalEvaluator.PositionMultiPvResult(
+            fen = startB.applyMove(Move.fromUci("e2e4")!!).toFen(),
+            depth = 2,
+            legalMoveCount = 20,
+            lines = listOf(com.maiavision.chess.LocalTacticalEvaluator.MultiPvLine(1, 2, 30, null, listOf("e7e5")))
+        )
+        val solved = com.maiavision.chess.RetryMoveGrader.gradeAttempt(rm, "e2e4", bestAfterEval, 1500)!!
+        assertEquals(com.maiavision.chess.ReviewRetryVerdict.SOLVED, solved.verdict)
+
+        val badAfterEval = com.maiavision.chess.LocalTacticalEvaluator.PositionMultiPvResult(
+            fen = startB.applyMove(Move.fromUci("g2g4")!!).toFen(),
+            depth = 2,
+            legalMoveCount = 20,
+            lines = listOf(com.maiavision.chess.LocalTacticalEvaluator.MultiPvLine(1, 2, -160, null, listOf("d7d5")))
+        )
+        val wrong = com.maiavision.chess.RetryMoveGrader.gradeAttempt(rm, "g2g4", badAfterEval, 1500)!!
+        assertEquals(com.maiavision.chess.ReviewRetryVerdict.WRONG, wrong.verdict)
+        assertTrue("Wrong retry note must not reveal best move e4: ${wrong.coachNote}", !wrong.coachNote.contains("Best was e4"))
+    }
 }
 

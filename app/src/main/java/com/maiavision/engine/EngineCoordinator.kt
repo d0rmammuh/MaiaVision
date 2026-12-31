@@ -19,6 +19,9 @@ import com.maiavision.chess.Move
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.PieceType
 import com.maiavision.chess.ReviewCoachExplainer
+import com.maiavision.chess.ReviewRetryGrade
+import com.maiavision.chess.ReviewedMove
+import com.maiavision.chess.RetryMoveGrader
 import com.maiavision.chess.TacticalMotifType
 import com.maiavision.chess.TacticalScanner
 import com.maiavision.chess.WdlProbs
@@ -836,6 +839,62 @@ class EngineCoordinator(
             moveTimeMs = moveTimeMs,
             multiPv = multiPv,
             onProgress = onProgress
+        )
+    }
+
+    suspend fun recheckGameWithStockfish(
+        boards: List<ChessBoard>,
+        indices: List<Int>,
+        depth: Int = 16,
+        moveTimeMs: Int = 650,
+        multiPv: Int = 3,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): Map<Int, StockfishPositionEval?> {
+        if (boards.isEmpty() || indices.isEmpty()) return emptyMap()
+        return stockfishReviewEngine.recheckGameBoards(
+            boards = boards,
+            indices = indices,
+            depth = depth,
+            moveTimeMs = moveTimeMs,
+            multiPv = multiPv,
+            onProgress = onProgress
+        )
+    }
+
+    suspend fun evaluateRetryMoveForReview(
+        targetMove: ReviewedMove,
+        triedUci: String,
+        moverRating: Int? = null,
+        useStockfish: Boolean = true
+    ): ReviewRetryGrade? = withContext(Dispatchers.Default) {
+        val boardBefore = try {
+            ChessBoard.fromFen(targetMove.fenBefore)
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext null
+        val mv = Move.fromUci(triedUci) ?: return@withContext null
+        if (mv !in MoveGenerator.generateLegalMoves(boardBefore)) return@withContext null
+        val boardAfter = boardBefore.applyMove(mv)
+        val sfAfter = if (useStockfish) {
+            runCatching {
+                stockfishReviewEngine.evaluateSingleBoard(
+                    board = boardAfter,
+                    depth = 14,
+                    moveTimeMs = 450,
+                    multiPv = 2
+                )
+            }.getOrNull()
+        } else null
+        val afterEval = sfAfter?.multiPvResult ?: LocalTacticalEvaluator.evaluatePositionMultiPv(
+            board = boardAfter,
+            depth = 3,
+            multiPv = 2
+        )
+        RetryMoveGrader.gradeAttempt(
+            targetMove = targetMove,
+            triedUci = triedUci,
+            afterEval = afterEval,
+            moverRating = moverRating
         )
     }
 

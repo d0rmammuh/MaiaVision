@@ -435,25 +435,61 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
     ): List<StockfishPositionEval?>? {
         if (boards.isEmpty() || !ensureReady()) return null
         sendCommandRaw("ucinewgame")
+        val firstSeenByKey = LinkedHashMap<String, StockfishPositionEval>(boards.size)
         val out = ArrayList<StockfishPositionEval?>(boards.size)
         for (idx in boards.indices) {
             currentCoroutineContext().ensureActive()
-            var ev = evaluateSingleBoard(
-                board = boards[idx],
+            val fKey = com.maiavision.chess.EloholicReviewMath.fenKey4(boards[idx])
+            val cached = firstSeenByKey[fKey]
+            val ev = if (cached != null) {
+                cached
+            } else {
+                var fresh = evaluateSingleBoard(
+                    board = boards[idx],
+                    depth = depth,
+                    moveTimeMs = moveTimeMs,
+                    multiPv = multiPv
+                )
+                if (fresh == null) {
+                    fresh = evaluateSingleBoard(
+                        board = boards[idx],
+                        depth = (depth - 2).coerceAtLeast(6),
+                        moveTimeMs = moveTimeMs + 400,
+                        multiPv = multiPv
+                    )
+                }
+                fresh?.also { firstSeenByKey[fKey] = it }
+            }
+            out.add(ev)
+            onProgress?.invoke(idx + 1, boards.size)
+        }
+        return out
+    }
+
+    /**
+     * Selective +4 depth second pass on doubtful sacrifices & near-ties (Eloholic movesToRecheck).
+     */
+    suspend fun recheckGameBoards(
+        boards: List<ChessBoard>,
+        indices: List<Int>,
+        depth: Int,
+        moveTimeMs: Int,
+        multiPv: Int = 3,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): Map<Int, StockfishPositionEval?> {
+        if (indices.isEmpty() || !ensureReady()) return emptyMap()
+        val uniqueIndices = indices.filter { it in boards.indices }.distinct()
+        val out = LinkedHashMap<Int, StockfishPositionEval?>(uniqueIndices.size)
+        for (k in uniqueIndices.indices) {
+            currentCoroutineContext().ensureActive()
+            val boardIdx = uniqueIndices[k]
+            out[boardIdx] = evaluateSingleBoard(
+                board = boards[boardIdx],
                 depth = depth,
                 moveTimeMs = moveTimeMs,
                 multiPv = multiPv
             )
-            if (ev == null) {
-                ev = evaluateSingleBoard(
-                    board = boards[idx],
-                    depth = (depth - 2).coerceAtLeast(6),
-                    moveTimeMs = moveTimeMs + 400,
-                    multiPv = multiPv
-                )
-            }
-            out.add(ev)
-            onProgress?.invoke(idx + 1, boards.size)
+            onProgress?.invoke(k + 1, uniqueIndices.size)
         }
         return out
     }

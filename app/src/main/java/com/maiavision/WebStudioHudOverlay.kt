@@ -210,7 +210,8 @@ internal fun WebStudioHudOverlay(
     onImportPgnOrFen: (String) -> Unit = {},
     onClearFenOrResetLive: () -> Unit = {},
     onSaveReviewSettings: (ReviewEngineSettings) -> Unit = {},
-    onCancelAutoNextMatch: () -> Unit = {}
+    onCancelAutoNextMatch: () -> Unit = {},
+    onGradeRetryMove: suspend (com.maiavision.chess.ReviewedMove, String) -> com.maiavision.chess.ReviewRetryGrade? = { _, _ -> null }
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -918,7 +919,8 @@ internal fun WebStudioHudOverlay(
                         onImportPgnOrFen = onImportPgnOrFen,
                         onClearFenOrResetLive = onClearFenOrResetLive,
                         reviewSettings = state.reviewSettings,
-                        onSaveReviewSettings = onSaveReviewSettings
+                        onSaveReviewSettings = onSaveReviewSettings,
+                        onGradeRetryMove = onGradeRetryMove
                     )
                 }
 

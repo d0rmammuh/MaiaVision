@@ -54,6 +54,7 @@ import com.maiavision.assets.ModelType
 import com.maiavision.chess.BoardInsights
 import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
+import com.maiavision.chess.EloholicReviewMath
 import com.maiavision.chess.GameReviewImporter
 import com.maiavision.chess.GameReviewTracker
 import com.maiavision.chess.HangingPieceInfo
@@ -1056,7 +1057,16 @@ class WebChessActivity : ComponentActivity() {
                         onImportPgnOrFen = { raw -> importPgnOrFenForReview(raw) },
                         onClearFenOrResetLive = { clearCustomOrFenReview() },
                         onSaveReviewSettings = { updated -> saveReviewSettings(updated) },
-                        onCancelAutoNextMatch = { cancelAutoNextMatchCountdown(userCancelled = true) }
+                        onCancelAutoNextMatch = { cancelAutoNextMatchCountdown(userCancelled = true) },
+                        onGradeRetryMove = { targetMove, triedUci ->
+                            val listedElo = if (targetMove.movedByWhite) hudState.reviewSummary.whiteListedElo else hudState.reviewSummary.blackListedElo
+                            engineCoordinator.evaluateRetryMoveForReview(
+                                targetMove = targetMove,
+                                triedUci = triedUci,
+                                moverRating = listedElo ?: hudState.opponentRating,
+                                useStockfish = hudState.reviewSettings.reviewEngine != ReviewEngineKind.MAIA_TORCH
+                            )
+                        }
                     )
                 }
             }
@@ -1576,6 +1586,14 @@ class WebChessActivity : ComponentActivity() {
                     whitePlayerName = parsed.whiteName,
                     blackPlayerName = parsed.blackName
                 )
+                customReviewTracker.setGameMetadata(
+                    whiteName = parsed.whiteName,
+                    blackName = parsed.blackName,
+                    whiteElo = parsed.whiteElo,
+                    blackElo = parsed.blackElo,
+                    eco = parsed.eco,
+                    ecoUrlBookEndPlies = parsed.ecoUrlBookEndPlies
+                )
                 val initialSnap = customReviewTracker.summary()
                 hudState = hudState.copy(
                     customReviewImportActive = true,
@@ -1613,6 +1631,9 @@ class WebChessActivity : ComponentActivity() {
         fullReviewJob?.cancel()
         hudState = hudState.copy(isAnalyzingFullGame = true, fullReviewProgressPct = 0)
         val oppEloRef = hudState.opponentRating
+        val existingMeta = targetTracker.summary()
+        val resolvedWhiteName = if (useCustom) existingMeta.whitePlayerName else (existingMeta.whitePlayerName ?: hudState.whitePlayerName ?: lastCompletedWhiteName)
+        val resolvedBlackName = if (useCustom) existingMeta.blackPlayerName else (existingMeta.blackPlayerName ?: hudState.blackPlayerName ?: lastCompletedBlackName)
         val startBoard = targetTracker.getStartBoard()
         val title = if (useCustom) customReviewSourceTitle else lastOpeningName
         val engineKind = hudState.reviewSettings.reviewEngine
@@ -1633,7 +1654,7 @@ class WebChessActivity : ComponentActivity() {
             var lastReportedPct = -1
             fun reportPct(pctRaw: Int) {
                 val pct = pctRaw.coerceIn(0, 99)
-                if (pct - lastReportedPct >= 3) {
+                if (pct - lastReportedPct >= 2) {
                     lastReportedPct = pct
                     runOnUiThread {
                         if (!isDestroyed) hudState = hudState.copy(fullReviewProgressPct = pct)
@@ -1641,18 +1662,22 @@ class WebChessActivity : ComponentActivity() {
                 }
             }
 
+            // Calibrated to Eloholic's depth 16 sweet-spot (Fast=12, Balanced=16, Deep=18)
             val sfDepth = when (searchDepth) {
-                2 -> 10
-                4 -> 14
-                else -> 12
+                2 -> 12
+                4 -> 18
+                else -> 16
             }
             val sfMoveTimeMs = when (searchDepth) {
-                2 -> 800
-                4 -> 3200
-                else -> 1600
+                2 -> 220
+                4 -> 800
+                else -> 450
             }
 
-            val wantStockfish = engineKind != ReviewEngineKind.MAIA_TORCH
+            val wantStockfish = engineKind == ReviewEngineKind.STOCKFISH_19 || engineKind == ReviewEngineKind.HYBRID
+            val wantMaiaForEval = engineKind == ReviewEngineKind.MAIA_TORCH || engineKind == ReviewEngineKind.HYBRID
+            val wantMaiaPass = engineCoordinator.isMaiaLoaded
+
             val sfResults = if (wantStockfish) {
                 runCatching {
                     engineCoordinator.evaluateGameWithStockfish(
@@ -1661,24 +1686,32 @@ class WebChessActivity : ComponentActivity() {
                         moveTimeMs = sfMoveTimeMs,
                         multiPv = 3,
                         onProgress = { done, total ->
-                            val p = if (total > 0) ((done * 85f) / total).roundToInt() else 85
+                            val span = if (wantMaiaPass) 55f else 75f
+                            val p = if (total > 0) ((done * span) / total).roundToInt() else 55
                             reportPct(p)
                         }
                     )
-                }.getOrNull()
+                }.getOrNull()?.toMutableList()
             } else null
 
             val sfValidCount = sfResults?.count { it != null && (it.multiPvResult.lines.isNotEmpty() || it.multiPvResult.legalMoveCount == 0) } ?: 0
             val sfAvailable = sfResults != null && sfValidCount >= (boards.size / 2).coerceAtLeast(1)
-            val effectiveWantMaia = !sfAvailable && engineKind == ReviewEngineKind.MAIA_TORCH && engineCoordinator.isMaiaLoaded
 
-            val maiaEvals = if (effectiveWantMaia) {
+            // Maia-3 pass: Master 2600 when fusing eval, OR actual player Elo (~1500) for Human Moves stats
+            val maiaEloForPass = if (wantMaiaForEval || !sfAvailable) {
+                2600
+            } else {
+                existingMeta.whiteListedElo ?: oppEloRef ?: 1500
+            }
+            val maiaEvals = if (wantMaiaPass) {
+                val maiaBase = if (sfAvailable) 55 else 0
+                val maiaSpan = if (sfAvailable) 20f else 50f
                 runCatching {
                     engineCoordinator.evaluateBoardsForReview(
                         boards = boards,
-                        targetElo = 2600,
+                        targetElo = maiaEloForPass,
                         onProgress = { done, total ->
-                            val p = if (total > 0) ((done * 40f) / total).roundToInt() else 40
+                            val p = if (total > 0) maiaBase + ((done * maiaSpan) / total).roundToInt() else (maiaBase + maiaSpan.toInt())
                             reportPct(p)
                         }
                     )
@@ -1686,46 +1719,91 @@ class WebChessActivity : ComponentActivity() {
             } else null
 
             val effectiveMode = when {
+                sfAvailable && wantMaiaForEval && maiaEvals != null -> "HYBRID"
                 sfAvailable -> "STOCKFISH"
-                effectiveWantMaia && maiaEvals != null -> "MAIA_TORCH"
+                maiaEvals != null -> "MAIA_TORCH"
                 else -> "STOCKFISH"
             }
-            val engineLabel = when {
-                sfAvailable -> "Stockfish 19 (D$sfDepth)"
-                effectiveWantMaia && maiaEvals != null -> "Maia Torch • 2600"
-                else -> "Tactical MultiPV (D$searchDepth)"
+            val engineLabel = when (effectiveMode) {
+                "HYBRID" -> "SF19 + Maia"
+                "STOCKFISH" -> "Stockfish 19 (D$sfDepth)"
+                else -> if (maiaEvals != null) "Maia Torch • 2600" else "Tactical D$searchDepth"
             }
 
-            val finalBase = when {
-                sfAvailable -> 85
-                maiaEvals != null -> 40
-                else -> 0
-            }
-
-            val curSum = targetTracker.summary()
-            val built = targetTracker.computeFullGameAnalysis(
+            val firstPrecomputed = sfResults?.map { it?.multiPvResult }
+            val shallowBuilt = targetTracker.computeFullGameAnalysis(
                 movesSnapshot = snapshot,
                 searchDepth = searchDepth,
                 oppElo = oppEloRef,
                 startBoard = startBoard,
                 sourceTitle = title,
                 maiaEvals = maiaEvals,
-                precomputedMultiPv = sfResults?.map { it?.multiPvResult },
+                precomputedMultiPv = firstPrecomputed,
                 engineMode = effectiveMode,
                 reviewEngineLabel = engineLabel,
-                onProgress = { done, total ->
-                    val span = 100 - finalBase
-                    val p = if (total > 0) finalBase + ((done * span.toFloat()) / total).roundToInt() else 99
-                    reportPct(p)
-                },
-                whitePlayerName = if (useCustom) curSum.whitePlayerName else (curSum.whitePlayerName ?: hudState.whitePlayerName ?: lastCompletedWhiteName),
-                blackPlayerName = if (useCustom) curSum.blackPlayerName else (curSum.blackPlayerName ?: hudState.blackPlayerName ?: lastCompletedBlackName)
+                whitePlayerName = resolvedWhiteName,
+                blackPlayerName = resolvedBlackName
             )
+
+            // Selective +4 depth second pass (movesToRecheck) on doubtful sacrifices & near-ties
+            var finalBuilt = shallowBuilt
+            if (sfAvailable && firstPrecomputed != null) {
+                val nonNullEvals = firstPrecomputed.mapIndexed { idx, res ->
+                    res ?: LocalTacticalEvaluator.PositionMultiPvResult(
+                        fen = boards[idx].toFen(),
+                        depth = 1,
+                        legalMoveCount = MoveGenerator.generateLegalMoves(boards[idx]).size,
+                        lines = emptyList()
+                    )
+                }
+                val recheckIndices = EloholicReviewMath.movesToRecheck(
+                    boards = boards,
+                    evals = nonNullEvals,
+                    moves = shallowBuilt.reviewedMoves
+                )
+                if (recheckIndices.isNotEmpty()) {
+                    val pliesToRecheck = recheckIndices.flatMap { listOf(it, it + 1) }.distinct()
+                    val deeperMap = runCatching {
+                        engineCoordinator.recheckGameWithStockfish(
+                            boards = boards,
+                            indices = pliesToRecheck,
+                            depth = (sfDepth + EloholicReviewMath.RECHECK_EXTRA_DEPTH).coerceAtMost(20),
+                            moveTimeMs = (sfMoveTimeMs * 2).coerceAtMost(1400),
+                            multiPv = 3,
+                            onProgress = { done, total ->
+                                val p = 75 + if (total > 0) ((done * 22f) / total).roundToInt() else 22
+                                reportPct(p)
+                            }
+                        )
+                    }.getOrDefault(emptyMap())
+                    if (deeperMap.isNotEmpty()) {
+                        for ((idx, deeperEval) in deeperMap) {
+                            if (deeperEval != null && idx in sfResults.indices) {
+                                sfResults[idx] = deeperEval
+                            }
+                        }
+                        finalBuilt = targetTracker.computeFullGameAnalysis(
+                            movesSnapshot = snapshot,
+                            searchDepth = searchDepth,
+                            oppElo = oppEloRef,
+                            startBoard = startBoard,
+                            sourceTitle = title,
+                            maiaEvals = maiaEvals,
+                            precomputedMultiPv = sfResults.map { it?.multiPvResult },
+                            engineMode = effectiveMode,
+                            reviewEngineLabel = engineLabel,
+                            whitePlayerName = resolvedWhiteName,
+                            blackPlayerName = resolvedBlackName
+                        )
+                    }
+                }
+            }
+
             runOnUiThread {
                 if (!isDestroyed) {
                     hudState = hudState.copy(
-                        reviewSummary = built,
-                        accuracyPct = if (useCustom) hudState.accuracyPct else built.estimatedAccuracyPct,
+                        reviewSummary = finalBuilt,
+                        accuracyPct = if (useCustom) hudState.accuracyPct else finalBuilt.estimatedAccuracyPct,
                         isAnalyzingFullGame = false,
                         fullReviewProgressPct = 100
                     )

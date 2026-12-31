@@ -24,6 +24,29 @@ object ReviewCoachExplainer {
         return out
     }
 
+    fun verdictWord(cls: MoveClassification): String = when (cls) {
+        MoveClassification.BRILLIANT -> "brilliant"
+        MoveClassification.GREAT -> "great"
+        MoveClassification.BEST -> "best"
+        MoveClassification.EXCELLENT -> "excellent"
+        MoveClassification.GOOD -> "good"
+        MoveClassification.BOOK -> "a book move"
+        MoveClassification.INACCURACY -> "an inaccuracy"
+        MoveClassification.MISTAKE -> "a mistake"
+        MoveClassification.MISS -> "a miss"
+        MoveClassification.BLUNDER -> "a blunder"
+    }
+
+    fun verdictHeadline(san: String, cls: MoveClassification, isForced: Boolean = false): String =
+        if (isForced) "$san is forced" else "$san is ${verdictWord(cls)}"
+
+    fun withoutAnswer(coach: String, bestSan: String? = null): String {
+        val clean = bestSan?.takeIf { it.isNotBlank() } ?: return coach
+        val markers = listOf(" Best was $clean.", " Best was $clean,", " Best was $clean ", " Better was $clean")
+        val cut = markers.map { coach.indexOf(it) }.filter { it >= 0 }.minOrNull()
+        return if (cut != null) coach.substring(0, cut).trim() else coach
+    }
+
     fun shortCommentary(
         cls: MoveClassification,
         playedSan: String,
@@ -33,54 +56,88 @@ object ReviewCoachExplainer {
         winProbBefore: Float,
         winProbAfter: Float,
         openingMatch: OpeningBook.OpeningBookMatch?,
-        isForced: Boolean = false
+        isForced: Boolean = false,
+        mateBefore: Int? = null,
+        mateAfter: Int? = null,
+        boardBefore: ChessBoard? = null,
+        boardAfter: ChessBoard? = null,
+        playedUci: String? = null,
+        bestUci: String? = null
     ): String {
         if (isForced) {
-            return "$playedSan is the only legal move in the position."
+            return "$playedSan was the only legal move."
         }
         val drop = (winProbBefore - winProbAfter).coerceAtLeast(0f)
         val bestHint = bestSan?.takeIf { it.isNotBlank() && it != playedSan }
         val refHint = refutationLineSan.firstOrNull()?.let { " after $it" }.orEmpty()
         val bestFollow = if (bestLineSan.size >= 2) " (${bestLineSan.take(3).joinToString(" ")})" else ""
+        val bestSentence = if (bestHint != null) " Best was $bestHint$bestFollow." else ""
 
-        return when (cls) {
+        when (cls) {
             MoveClassification.BOOK -> {
-                val bookName = openingMatch?.fullName ?: "opening theory"
-                "$playedSan follows established $bookName."
+                val bookName = openingMatch?.fullName
+                return if (bookName != null) "Opening theory: $bookName." else "$playedSan is a book move."
             }
             MoveClassification.BRILLIANT -> {
-                "$playedSan is a sound tactical sacrifice creating concrete attacking chances."
+                val offered = if (boardAfter != null) {
+                    val (_, sq) = EloholicReviewMath.exchangeOffer(boardAfter, pawnsToo = false)
+                    sq?.let { s ->
+                        boardAfter.pieceAt(s)?.type?.name?.lowercase()?.let { "gives up the $it on ${s.toAlgebraic()}" }
+                    }
+                } else null
+                val mateText = if (mateAfter != null && mateAfter > 0) " and forces mate in $mateAfter" else ""
+                return if (offered != null) "$playedSan $offered$mateText."
+                else "$playedSan is a brilliant sacrifice${if (mateAfter != null && mateAfter > 0) " that forces mate in $mateAfter" else ""}."
             }
-            MoveClassification.GREAT -> {
-                "$playedSan finds the only critical move keeping full control of the position."
-            }
-            MoveClassification.BEST -> {
-                "$playedSan is the engine's top choice, maintaining maximum pressure."
-            }
-            MoveClassification.EXCELLENT -> {
-                "$playedSan is strong and keeps the position well coordinated."
-            }
+            MoveClassification.GREAT -> return "The only good move here."
+            MoveClassification.BEST -> return if (mateAfter != null && mateAfter > 0) "Forces mate in $mateAfter." else "$playedSan is the best move."
+            MoveClassification.EXCELLENT -> return "$playedSan is strong and keeps the position well coordinated."
             MoveClassification.GOOD -> {
-                if (bestHint != null) "$playedSan is solid, though $bestHint was slightly sharper."
-                else "$playedSan is a reasonable practical choice."
+                if (mateBefore != null && mateBefore > 0) {
+                    return "$playedSan is solid, though there was mate in $mateBefore.$bestSentence"
+                }
+                return if (bestHint != null) "$playedSan is solid.$bestSentence" else "$playedSan is a good move."
             }
-            MoveClassification.INACCURACY -> {
-                if (bestHint != null) "$playedSan is slightly imprecise (-${drop.roundToInt()}% win). $bestHint$bestFollow was stronger."
-                else "$playedSan concedes a small edge (-${drop.roundToInt()}% win chances)."
+            else -> Unit
+        }
+
+        if (mateAfter != null && mateAfter < 0) {
+            return "Allows mate in ${-mateAfter}.$bestSentence"
+        }
+        if (mateBefore != null && mateBefore > 0 && (mateAfter == null || mateAfter <= 0)) {
+            return "Misses mate in $mateBefore.$bestSentence"
+        }
+        if (cls == MoveClassification.MISS && mateBefore != null && mateBefore > 0) {
+            return "Still mates, though there was mate in $mateBefore.$bestSentence"
+        }
+
+        if (boardAfter != null) {
+            val mover = boardBefore?.sideToMove ?: boardAfter.sideToMove.opposite()
+            val danger = TacticalScanner.findDangerFriendlyPieces(boardAfter, mover).firstOrNull()
+            if (danger != null && danger.netGainPawns >= 2) {
+                val sqName = Square(danger.squareIdx).toAlgebraic()
+                val pieceName = boardAfter.pieceAtIndex(danger.squareIdx)?.type?.name?.lowercase() ?: "piece"
+                return "Hangs the $pieceName on $sqName (-${drop.roundToInt()}% win).$bestSentence"
             }
-            MoveClassification.MISTAKE -> {
-                if (bestHint != null) "$playedSan drops ${drop.roundToInt()}% win probability$refHint. Better was $bestHint$bestFollow."
-                else "$playedSan is a clear mistake costing ${drop.roundToInt()}% win chances$refHint."
-            }
-            MoveClassification.MISS -> {
-                if (bestHint != null) "$playedSan misses a winning tactical opportunity: $bestHint$bestFollow was decisive."
-                else "$playedSan lets a clear winning advantage slip away."
-            }
-            MoveClassification.BLUNDER -> {
-                if (bestHint != null) "$playedSan blunders (-${drop.roundToInt()}% win)$refHint. $bestHint$bestFollow was needed."
-                else "$playedSan severely damages the position (-${drop.roundToInt()}% win)$refHint."
+            if (boardBefore != null && playedUci != null && bestUci != null) {
+                val matLoss = EloholicReviewMath.lineMaterialLoss(
+                    boardBefore = boardBefore,
+                    playedLineUci = listOf(playedUci),
+                    bestLineUci = listOf(bestUci),
+                    plies = 4
+                )
+                if (matLoss >= 3 && cls == MoveClassification.BLUNDER) {
+                    return "Drops material$refHint (-${drop.roundToInt()}% win).$bestSentence"
+                }
             }
         }
+
+        return when (cls) {
+            MoveClassification.INACCURACY -> "Slight drop (-${drop.roundToInt()}% win chances)$refHint.$bestSentence"
+            MoveClassification.MISTAKE -> "Drops ${drop.roundToInt()}% win probability$refHint.$bestSentence"
+            MoveClassification.MISS -> "Misses a winning chance (-${drop.roundToInt()}% win)$refHint.$bestSentence"
+            else -> "Loses ${drop.roundToInt()}% win chances$refHint.$bestSentence"
+        }.trim()
     }
 
     fun explainMoveDetailed(
@@ -93,8 +150,8 @@ object ReviewCoachExplainer {
         val boardAfter = boardBefore.applyMove(playedMove)
         val playedSan = reviewMove.san.ifBlank { BoardInsightsAnalyzer.moveToSan(boardBefore, playedMove) }
         val bestSan = reviewMove.bestMoveSan ?: reviewMove.bestUci
-        val bestLineSan = pvToSan(boardBefore, reviewMove.bestLineUci, maxPlies = 4)
-        val refutationSan = pvToSan(boardAfter, reviewMove.refutationLineUci, maxPlies = 4)
+        val bestLineSan = pvToSan(boardBefore, reviewMove.bestLineUci, maxPlies = 5)
+        val refutationSan = pvToSan(boardAfter, reviewMove.refutationLineUci, maxPlies = 5)
 
         val parts = ArrayList<String>(4)
         parts.add(
@@ -107,40 +164,35 @@ object ReviewCoachExplainer {
                 winProbBefore = reviewMove.winProbBefore,
                 winProbAfter = reviewMove.winProbAfter,
                 openingMatch = openingMatch,
-                isForced = reviewMove.isForced
+                isForced = reviewMove.isForced,
+                mateBefore = reviewMove.evalBeforeMate?.let { if (mover == Color.WHITE) it else -it },
+                mateAfter = reviewMove.evalAfterMate?.let { if (mover == Color.WHITE) it else -it },
+                boardBefore = boardBefore,
+                boardAfter = boardAfter,
+                playedUci = reviewMove.playedUci,
+                bestUci = reviewMove.bestUci
             )
         )
 
         val deltaWin = reviewMove.winProbAfter - reviewMove.winProbBefore
         val evalAfterStr = formatWhiteCp(reviewMove.evalAfterCp)
         parts.add(
-            "Win probability shifted ${reviewMove.winProbBefore.roundToInt()}% -> ${reviewMove.winProbAfter.roundToInt()}% " +
+            "Win% ${reviewMove.winProbBefore.roundToInt()}% -> ${reviewMove.winProbAfter.roundToInt()}% " +
                 "(${if (deltaWin >= 0f) "+${deltaWin.roundToInt()}" else "${deltaWin.roundToInt()}"}%, eval $evalAfterStr)."
         )
 
-        val dangerPieces = TacticalScanner.findDangerFriendlyPieces(boardAfter, mover)
-        val motifs = TacticalScanner.findTacticalMotifs(boardAfter, mover)
-        val enemyMotif = motifs.firstOrNull { it.isEnemyThreat }
-        val friendlyMotif = motifs.firstOrNull { !it.isEnemyThreat }
-
-        if (dangerPieces.isNotEmpty() && reviewMove.classification in listOf(
-                MoveClassification.MISTAKE, MoveClassification.BLUNDER, MoveClassification.INACCURACY
-            )
-        ) {
-            val topHang = dangerPieces.first()
-            val sqName = Square(topHang.squareIdx).toAlgebraic()
-            val pieceName = boardAfter.pieceAtIndex(topHang.squareIdx)?.type?.name?.lowercase() ?: "piece"
-            parts.add("Tactical risk: opponent now targets your $pieceName on $sqName (net ~${topHang.netGainPawns} pawn(s)).")
-        } else if (enemyMotif != null && reviewMove.winLossPct >= 5f) {
-            parts.add("Watch out: ${enemyMotif.description} around ${enemyMotif.square.toAlgebraic()}.")
-        } else if (friendlyMotif != null && reviewMove.winLossPct <= 3f) {
-            parts.add("Active motif: ${friendlyMotif.description} at ${friendlyMotif.square.toAlgebraic()}.")
+        if (reviewMove.maiaPlayedPct != null) {
+            val eloLabel = reviewMove.maiaEloUsed ?: 1500
+            val bestHumanNote = if (bestSan != null && bestSan != playedSan && reviewMove.maiaBestPct != null) {
+                " ($bestSan found by ${reviewMove.maiaBestPct}%)"
+            } else ""
+            parts.add("Human play (~$eloLabel Elo): ${reviewMove.maiaPlayedPct}% play $playedSan$bestHumanNote.")
         }
 
         if (bestSan != null && bestSan != playedSan && bestLineSan.isNotEmpty()) {
-            parts.add("Engine line: ${bestLineSan.joinToString(" ")}")
+            parts.add("Best line: ${bestLineSan.joinToString(" ")}")
         } else if (refutationSan.isNotEmpty() && reviewMove.winLossPct >= 6f) {
-            parts.add("Expected reply: ${refutationSan.joinToString(" ")}")
+            parts.add("Reply line: ${refutationSan.joinToString(" ")}")
         }
 
         return parts.joinToString("\n\n")
@@ -157,20 +209,21 @@ object ReviewCoachExplainer {
     fun buildCoachSummary(summary: GameReviewSummary): String {
         val moves = summary.reviewedMoves
         if (summary.moveCount == 0 || moves.isEmpty()) {
-            return "Play moves or paste a PGN and run Re-Analyze to generate a full Game Report."
+            return "Play moves or paste a PGN and run Start Review for a Chess.com-grade Game Report."
         }
         val turningPoint = findDecisiveMoment(moves)
         val wAcc = String.format(java.util.Locale.US, "%.1f", summary.whiteAccuracyF)
         val bAcc = String.format(java.util.Locale.US, "%.1f", summary.blackAccuracyF)
+        val wName = summary.whitePlayerName?.takeIf { it.isNotBlank() } ?: "White"
+        val bName = summary.blackPlayerName?.takeIf { it.isNotBlank() } ?: "Black"
 
         return if (turningPoint == null || turningPoint.winLossPct < 5f) {
-            "Controlled game from both sides (White $wAcc% vs Black $bAcc%). No major tactical blunders swung the evaluation."
+            "Clean game ($wName $wAcc% vs $bName $bAcc%). No major tactical blunders swung the evaluation."
         } else {
-            val sideName = if (turningPoint.movedByWhite) "White" else "Black"
+            val sideName = if (turningPoint.movedByWhite) wName else bName
             val san = turningPoint.san.ifBlank { turningPoint.playedUci }
-            val bestFix = turningPoint.bestMoveSan?.takeIf { it != san }?.let { " — $it kept control" }.orEmpty()
-            "Decisive moment on move ${turningPoint.moveNumber} ($sideName): $san was a ${turningPoint.classification.label} " +
-                "(-${turningPoint.winLossPct.roundToInt()}% win)$bestFix."
+            val bestFix = turningPoint.bestMoveSan?.takeIf { it != san }?.let { " — Best was $it" }.orEmpty()
+            "Key moment on move ${turningPoint.moveNumber} ($sideName): $san (${turningPoint.classification.label}, -${turningPoint.winLossPct.roundToInt()}% win)$bestFix."
         }
     }
 

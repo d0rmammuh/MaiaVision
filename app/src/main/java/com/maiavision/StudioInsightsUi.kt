@@ -148,8 +148,16 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v28.2",
+                        "v28.3",
                         initiallyOpen = true,
+                        details = "100% Eloholic-Calibrated Game Review & Guided Coaching (v28.3): " +
+                            "1) Eloholic Review Mathematics & Chess.com 99% Calibration: backward position settle() pass to prevent horizon-shift false blunders, rating-scaled Lichess Win% curve, piecewise GAME_WORTH/GAME_SCORE accuracy with blunder penalties, tanh Game Rating + 0.37 lost-game discount, 4-field FEN position deduplication, and full legal exchange/sacrifice/dictated/line-material-loss rules. " +
+                            "2) Depth-16 + Selective +4 Depth Recheck & Maia-3 Human Popularity: calibrated Stockfish review default (Fast=12, Balanced=16, Deep=18) with selective +4 depth second pass on doubtful sacrifices & near-ties, plus Maia-3 human move probability % card alongside objective Stockfish analysis. " +
+                            "3) Complete Eloholic Game Review UI & Guided Review: Summary & Guided Coach dual modes, interactive eval chart, 100%-straight classification tally with tap-to-jump key moments, Play/Pause Guided Walkthrough, interactive Retry board with live Stockfish retry grading & spoiler-free hints, plus chess.com ECOUrl / player Elo PGN extraction while preserving v28.2 live DOM player headers & calibration."
+                    )
+                    ChangelogEntry(
+                        "v28.2",
+                        initiallyOpen = false,
                         details = "Live Calibration, Authentic Review Accuracy & Player Name Header (v28.2): " +
                             "1) Live Calibration Sync & Zero-Move Fix: fixed resetForNewGame ignoring bias/intensity/governor settings, fixed 0-move Live Acc defaulting to 100% (shows '—' cleanly until moves are reviewed), synced realismSnapshot immediately after gradeLiveMoveTactically & every pref/bot toggle, and upgraded live tactical grading to Depth 3 with best-move hint. " +
                             "2) Authentic Inaccuracy/Mistake & Stockfish Review Calibration: tightened Win%-loss thresholds (3.6% Good/Inaccuracy, 8.5% Inaccuracy/Mistake, 20% Mistake/Blunder), fixed large Win%-loss blunders being stolen into Miss, excluded Opening Book & Forced moves from padding middlegame accuracy when >=3 scored moves exist, added per-ply Stockfish resilience + timed-out retry, and extended Stockfish 19 Lite cold-start timeout to 14s. " +

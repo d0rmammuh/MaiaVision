@@ -9,6 +9,10 @@ sealed class ImportedReviewSource {
         val uciMoves: List<String>,
         val whiteName: String? = null,
         val blackName: String? = null,
+        val whiteElo: Int? = null,
+        val blackElo: Int? = null,
+        val eco: String? = null,
+        val ecoUrlBookEndPlies: Int? = null,
         val eventName: String? = null,
         val result: String? = null,
         val skippedTokens: Int = 0
@@ -105,12 +109,29 @@ object GameReviewImporter {
             return ImportedReviewSource.Invalid("Could not find valid moves or a valid FEN")
         }
 
+        // Parse Chess.com ECOUrl trailing ply hint e.g. ".../openings/Sicilian-Defense...4.Nxd4-Nf6"
+        val ecoUrl = headers["ecourl"]
+        val ecoEndPly = ecoUrl?.let { url ->
+            val slug = url.substringAfterLast("/openings/", "")
+            val moveMatches = Regex("""(\d+)\.(\.\.)?""").findAll(slug).toList()
+            val last = moveMatches.lastOrNull()
+            if (last != null) {
+                val moveNum = last.groupValues[1].toIntOrNull() ?: 0
+                val isBlack = last.groupValues[2].isNotEmpty()
+                if (moveNum > 0) ((moveNum - 1) * 2 + (if (isBlack) 2 else 1)) else null
+            } else null
+        }
+
         return ImportedReviewSource.GameMoves(
             startBoard = startBoard,
             startFen = startBoard.toFen(),
             uciMoves = ucis,
-            whiteName = headers["white"],
-            blackName = headers["black"],
+            whiteName = headers["white"]?.takeIf { it.isNotBlank() && it != "?" },
+            blackName = headers["black"]?.takeIf { it.isNotBlank() && it != "?" },
+            whiteElo = headers["whiteelo"]?.toIntOrNull(),
+            blackElo = headers["blackelo"]?.toIntOrNull(),
+            eco = headers["eco"]?.takeIf { it.isNotBlank() && it != "?" },
+            ecoUrlBookEndPlies = ecoEndPly,
             eventName = headers["opening"] ?: headers["event"],
             result = headers["result"],
             skippedTokens = skipped

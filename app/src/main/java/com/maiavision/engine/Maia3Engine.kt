@@ -636,6 +636,38 @@ class Maia3Engine : AutoCloseable {
         return out
     }
 
+    private fun extractLegalMoveProbs(
+        logits: FloatArray,
+        legalMoves: List<Move>,
+        mirrorForBlack: Boolean
+    ): List<Pair<String, Float>> {
+        if (legalMoves.isEmpty()) return emptyList()
+        val legalLogits = FloatArray(legalMoves.size)
+        var maxLogit = Float.NEGATIVE_INFINITY
+        for (i in legalMoves.indices) {
+            val canonicalMove = if (mirrorForBlack) legalMoves[i].mirrorVertically() else legalMoves[i]
+            val idx = mapMoveToPolicyIndex(canonicalMove, logits.size)
+            val logit = if (idx in logits.indices) logits[idx] else -1e9f
+            legalLogits[i] = logit
+            if (logit > maxLogit) maxLogit = logit
+        }
+        if (maxLogit == Float.NEGATIVE_INFINITY) return emptyList()
+        var sumExp = 0.0
+        val exps = DoubleArray(legalMoves.size)
+        for (i in legalLogits.indices) {
+            val e = exp((legalLogits[i] - maxLogit).toDouble())
+            exps[i] = e
+            sumExp += e
+        }
+        val out = ArrayList<Pair<String, Float>>(legalMoves.size)
+        for (i in exps.indices) {
+            val prob = if (sumExp > 0.0) (exps[i] / sumExp).toFloat() else 0f
+            out.add(legalMoves[i].toUci() to prob)
+        }
+        out.sortByDescending { it.second }
+        return out
+    }
+
     @Suppress("unused")
     private suspend fun analyzeDualEloLegacy(
         board: ChessBoard,
@@ -1203,7 +1235,7 @@ class Maia3Engine : AutoCloseable {
                             val legal = MoveGenerator.generateLegalMoves(b)
                             if (legal.isEmpty()) return@List null
                             val pLogits = polBatch[i] ?: return@List null
-                            val top2 = selectTopKLegalMoves(pLogits, legal, b.sideToMove == Color.BLACK, reviewElo, EngineSource.MAIA_ELO_1, 2)
+                            val allDist = extractLegalMoveProbs(pLogits, legal, b.sideToMove == Color.BLACK)
                             val vLogits = valBatch?.getOrNull(i)
                             val stmWinProb = if (vLogits != null) valueLogitsToWinProb(vLogits) else 0.5f
                             val whiteExpected = (if (b.sideToMove == Color.WHITE) stmWinProb else 1f - stmWinProb)
@@ -1213,10 +1245,13 @@ class Maia3Engine : AutoCloseable {
                             MaiaReviewBoardEval(
                                 whiteCp = whiteCp,
                                 stmWinProb = stmWinProb,
-                                topMoveUci = top2.getOrNull(0)?.move?.toUci(),
-                                topMoveProb = top2.getOrNull(0)?.probability ?: 0f,
-                                secondMoveUci = top2.getOrNull(1)?.move?.toUci(),
-                                secondMoveProb = top2.getOrNull(1)?.probability ?: 0f
+                                topMoveUci = allDist.getOrNull(0)?.first,
+                                topMoveProb = allDist.getOrNull(0)?.second ?: 0f,
+                                secondMoveUci = allDist.getOrNull(1)?.first,
+                                secondMoveProb = allDist.getOrNull(1)?.second ?: 0f,
+                                topMovesUciProb = allDist.take(4),
+                                allMoveProbs = allDist.toMap(),
+                                evalElo = reviewElo
                             )
                         }
                     }
@@ -1252,7 +1287,7 @@ class Maia3Engine : AutoCloseable {
                 session.run(inputs).use { result ->
                     val pLogits = extractLogits1D(result.get(policyOutputName).orElse(result[0]).value)
                         ?: return@List null
-                    val top2 = selectTopKLegalMoves(pLogits, legal, b.sideToMove == Color.BLACK, reviewElo, EngineSource.MAIA_ELO_1, 2)
+                    val allDist = extractLegalMoveProbs(pLogits, legal, b.sideToMove == Color.BLACK)
                     val vLogits = vName?.let { vn -> extractLogits1D(result.get(vn).orElse(null)?.value) }
                     val stmWinProb = if (vLogits != null) valueLogitsToWinProb(vLogits) else 0.5f
                     val whiteExpected = (if (b.sideToMove == Color.WHITE) stmWinProb else 1f - stmWinProb)
@@ -1262,10 +1297,13 @@ class Maia3Engine : AutoCloseable {
                     MaiaReviewBoardEval(
                         whiteCp = whiteCp,
                         stmWinProb = stmWinProb,
-                        topMoveUci = top2.getOrNull(0)?.move?.toUci(),
-                        topMoveProb = top2.getOrNull(0)?.probability ?: 0f,
-                        secondMoveUci = top2.getOrNull(1)?.move?.toUci(),
-                        secondMoveProb = top2.getOrNull(1)?.probability ?: 0f
+                        topMoveUci = allDist.getOrNull(0)?.first,
+                        topMoveProb = allDist.getOrNull(0)?.second ?: 0f,
+                        secondMoveUci = allDist.getOrNull(1)?.first,
+                        secondMoveProb = allDist.getOrNull(1)?.second ?: 0f,
+                        topMovesUciProb = allDist.take(4),
+                        allMoveProbs = allDist.toMap(),
+                        evalElo = reviewElo
                     )
                 }
             } catch (_: Exception) {
