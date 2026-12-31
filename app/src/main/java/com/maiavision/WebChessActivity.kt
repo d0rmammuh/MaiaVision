@@ -205,7 +205,6 @@ class WebChessActivity : ComponentActivity() {
     private var liveConfigEpoch: Long = 0L
     private var botActiveTurnFenKey: String? = null
     private var botActiveTurnStartedAtMs: Long = 0L
-    private val openingVarietyMemory = OpeningVarietyMemory()
     private var repertoireGameSeq: Int = 0
     private val gamePositionCounts = LinkedHashMap<String, Int>()
     private val appSessionStartUptimeMs = SystemClock.uptimeMillis()
@@ -275,22 +274,12 @@ class WebChessActivity : ComponentActivity() {
         val ownReviewed = gameReview.ownReviewedMovesCount(accWhite)
         val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(accWhite) else 0
         val compScore = complexityOverride
-            ?: (lastBoard?.let { HumanRealismEngine.computeComplexityScore(it) } ?: lastSelectedComplexityScore)
-        val govProfile = HumanRealismEngine.calibrateAccuracyGovernor(
-            targetElo = currentPrefs.maiaElo1,
-            liveAccuracyPct = liveOwnAcc,
-            ownReviewedMoves = ownReviewed,
-            complexityScore = compScore,
-            plyCount = summary.moveCount,
-            ownClockMs = myClockMs,
-            enabled = currentPrefs.humanAccuracyGovernor,
-            eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
-            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-            openingBookMode = currentPrefs.openingBookMode
-        )
-        val expectedEstimate = HumanRealismEngine.estimateExpectedAccuracy(currentPrefs)
-        return HumanRealismEngine.buildTelemetrySnapshot(
+            ?: (lastBoard?.let { TrueHumanAccuracyEngine.computePositionComplexity(it) } ?: lastSelectedComplexityScore)
+        val thCfg = hudState.trueHumanConfig
+        val thStats = trueHumanSession.liveStats(thCfg)
+        return TrueHumanAccuracyEngine.buildTelemetrySnapshot(
+            config = thCfg,
+            liveStats = thStats,
             targetElo = currentPrefs.maiaElo1,
             liveOwnAccuracyPct = liveOwnAcc,
             ownReviewedMoves = ownReviewed,
@@ -302,22 +291,12 @@ class WebChessActivity : ComponentActivity() {
             complexityScore = compScore,
             lastTimingFormula = lastTimingFormulaNote,
             lastTouchTransport = lastTouchTransportNote,
-            governorProfile = govProfile,
-            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-            governorEnabled = currentPrefs.humanAccuracyGovernor,
-            expectedEstimate = expectedEstimate,
+            lastBrainReason = lastBrainReasonNote,
+            bookMaxPlies = TrueHumanAccuracyEngine.bookMaxPlies(currentPrefs.maiaElo1, currentPrefs.openingBookMode),
             uiLanguageBn = hudState.uiLanguageBn
-        ).copy(lastBrainReason = lastBrainReasonNote)
+        )
     }
 
-    private fun persistOpeningVarietyIfEnabled() {
-        if (!currentPrefs.botOpeningVariety) return
-        openingVarietyMemory.commitFinishedGame(gameReview.getUciMoves())
-        getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
-            .putString("opening_variety_history_json", openingVarietyMemory.encodeJson())
-            .apply()
-    }
 
     private fun previewCandidateOnBoard(uci: String, counterUci: String? = null) {
         val mv = Move.fromUci(uci) ?: return
@@ -486,7 +465,6 @@ class WebChessActivity : ComponentActivity() {
         adBlockEnabled = studioSp.getBoolean("ad_block", true)
         zenMode = studioSp.getBoolean("zen_mode", false)
         trapTendency = studioSp.getInt("trap_tendency", 50).coerceIn(0, 100)
-        openingVarietyMemory.loadJson(studioSp.getString("opening_variety_history_json", null))
         val initialCandidatesPill = studioSp.getBoolean("candidates_pill", true)
         val initialUiLanguageBn = studioSp.getBoolean("ui_language_bn", false)
         val initialCustomProfiles = BotProfiles.loadCustom(studioSp)
@@ -2237,23 +2215,13 @@ class WebChessActivity : ComponentActivity() {
         val accWhite = effectiveAccuracySideIsWhite()
         val ownReviewed = gameReview.ownReviewedMovesCount(accWhite)
         val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(accWhite) else 0
-        val compScore = lastBoard?.let { HumanRealismEngine.computeComplexityScore(it) } ?: lastSelectedComplexityScore
+        val compScore = lastBoard?.let { TrueHumanAccuracyEngine.computePositionComplexity(it) } ?: lastSelectedComplexityScore
         lastSelectedComplexityScore = compScore
-        val govProfile = HumanRealismEngine.calibrateAccuracyGovernor(
-            targetElo = currentPrefs.maiaElo1,
-            liveAccuracyPct = liveOwnAcc,
-            ownReviewedMoves = ownReviewed,
-            complexityScore = compScore,
-            plyCount = summary.moveCount,
-            ownClockMs = myClockMs,
-            enabled = currentPrefs.humanAccuracyGovernor,
-            eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
-            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-            openingBookMode = currentPrefs.openingBookMode
-        )
-        val expectedEstimate = HumanRealismEngine.estimateExpectedAccuracy(currentPrefs)
-        val realismSnap = HumanRealismEngine.buildTelemetrySnapshot(
+        val thCfgHud = hudState.trueHumanConfig
+        val thStatsHud = trueHumanSession.liveStats(thCfgHud)
+        val realismSnap = TrueHumanAccuracyEngine.buildTelemetrySnapshot(
+            config = thCfgHud,
+            liveStats = thStatsHud,
             targetElo = currentPrefs.maiaElo1,
             liveOwnAccuracyPct = liveOwnAcc,
             ownReviewedMoves = ownReviewed,
@@ -2265,20 +2233,16 @@ class WebChessActivity : ComponentActivity() {
             complexityScore = compScore,
             lastTimingFormula = lastTimingFormulaNote,
             lastTouchTransport = lastTouchTransportNote,
-            governorProfile = govProfile,
-            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-            governorEnabled = currentPrefs.humanAccuracyGovernor,
-            expectedEstimate = expectedEstimate,
+            lastBrainReason = lastBrainReasonNote,
+            bookMaxPlies = TrueHumanAccuracyEngine.bookMaxPlies(currentPrefs.maiaElo1, currentPrefs.openingBookMode),
             uiLanguageBn = hudState.uiLanguageBn
-        ).copy(lastBrainReason = lastBrainReasonNote)
-        val healthList = HumanRealismEngine.buildLiveSystemHealth(
+        )
+        val healthList = TrueHumanAccuracyEngine.buildLiveSystemHealth(
             prefs = currentPrefs,
             diagnostics = diag,
             lastAnalysis = res,
-            board = lastBoard,
-            governor = govProfile,
-            realism = realismSnap,
+            config = thCfgHud,
+            liveStats = thStatsHud,
             botEnabled = hudState.botEnabled,
             isTimeScramble = isTimeScrambleMode,
             threatsCount = immediateThreats.size,
@@ -2562,7 +2526,6 @@ class WebChessActivity : ComponentActivity() {
         tacticalMotifs = emptyList()
         historyBuffer.clear()
         pendingMoveComplexityScore = 25
-        if (currentPrefs.botOpeningVariety) persistOpeningVarietyIfEnabled()
         fullReviewJob?.cancel()
         fullReviewJob = null
         gameReview.reset()
@@ -2750,7 +2713,6 @@ class WebChessActivity : ComponentActivity() {
         currentBookHud = BookMoveHudState()
         tacticalMotifs = emptyList()
         historyBuffer.clear()
-        if (currentPrefs.botOpeningVariety) persistOpeningVarietyIfEnabled()
         fullReviewJob?.cancel()
         fullReviewJob = null
         gameReview.reset()
@@ -2999,13 +2961,13 @@ class WebChessActivity : ComponentActivity() {
         val accWhite = effectiveAccuracySideIsWhite()
         val ownReviewed = gameReview.ownReviewedMovesCount(accWhite)
         val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(accWhite) else hudState.accuracyPct
-        val (_, summary) = HumanRealismEngine.runSelfCheckAudit(
-            board = lastBoard,
+        val thCfgAudit = hudState.trueHumanConfig
+        val (_, summary) = TrueHumanAccuracyEngine.runSelfCheckAudit(
             prefs = currentPrefs,
             diagnostics = diag,
             lastAnalysis = lastAnalysis,
-            liveAccuracyPct = liveOwnAcc,
-            ownReviewedMoves = ownReviewed
+            config = thCfgAudit,
+            liveStats = trueHumanSession.liveStats(thCfgAudit)
         )
         hudState = hudState.copy(lastSelfCheckSummary = summary)
         updateHudFromAnalysis(lastAnalysis)
@@ -3765,43 +3727,13 @@ class WebChessActivity : ComponentActivity() {
             val current = lastBoard ?: return false
             if (current.toFen() != positionKey || res.fen != positionKey || res.isAnalyzing) return false
             if (!isBotAnalysisReadyForMove(current, res) || !analysisHasSourceForStyle(current, res)) return false
-            val isOurWhite = current.sideToMove == com.maiavision.chess.Color.WHITE
-            val ownReviewed = gameReview.ownReviewedMovesCount(isOurWhite)
-            val liveAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(isOurWhite) else hudState.accuracyPct
-            val compScore = HumanRealismEngine.computeComplexityScore(current)
-            val gov = HumanRealismEngine.calibrateAccuracyGovernor(
-                targetElo = currentPrefs.maiaElo1,
-                liveAccuracyPct = liveAcc,
-                ownReviewedMoves = ownReviewed,
-                complexityScore = compScore,
-                plyCount = gameReview.getUciMoves().size,
-                ownClockMs = myClockMs,
-                enabled = currentPrefs.humanAccuracyGovernor,
-                eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
-                accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-                realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-                openingBookMode = currentPrefs.openingBookMode
-            )
-            val decision = BotMoveSelector.selectMoveDetailed(
+            val decision = trueHumanSession.selectMove(
                 board = current,
                 analysis = res,
-                style = currentPrefs.botEngineStyle,
-                blunderGuard = currentPrefs.botBlunderGuard,
-                humanVariation = false,
-                humanEnhance = currentPrefs.botHumanEnhance,
-                varietyPenaltyByUci = if (currentPrefs.botOpeningVariety) {
-                    openingVarietyMemory.varietyPenalties(gameReview.getUciMoves())
-                } else emptyMap(),
-                trapTendency = trapTendency,
-                moveCountPlies = gameReview.getUciMoves().size,
-                tiltMomentum = tiltMomentum,
-                temperatureScale = gov.temperatureScale,
-                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
-                policyBoostWeight = gov.policyBoostWeight,
-                maxSampleCandidates = gov.maxSampleCandidates,
-                targetElo = currentPrefs.maiaElo1,
-                ownClockMs = myClockMs
+                config = hudState.trueHumanConfig,
+                opponentLastTo = lastMoveToSquare
             ) ?: return false
+            hudState = hudState.copy(trueHumanLiveStats = trueHumanSession.liveStats(hudState.trueHumanConfig))
             val selected = decision.move
             cancelBotTimerOnly()
             val ok = executeMoveOnWebBoard(selected, BotMoveOrigin.BOT, forceNative = false)
@@ -3866,7 +3798,7 @@ class WebChessActivity : ComponentActivity() {
         val board = lastBoard ?: return
         val positionKey = board.toFen()
 
-        if (!BotMoveSelector.isBotTurn(board, currentPrefs.botPlayMode, lastActualPlayerIsWhite)) {
+        if (!TrueHumanAccuracyEngine.isBotTurn(board, currentPrefs.botPlayMode, lastActualPlayerIsWhite)) {
             if (hudState.botStatus != "WAITING") {
                 hudState = hudState.copy(
                     botStatus = "WAITING",
@@ -3894,7 +3826,6 @@ class WebChessActivity : ComponentActivity() {
         cooldownRetryJob = null
 
         val sessionUcis = gameReview.getUciMoves()
-        if (currentPrefs.botOpeningVariety) openingVarietyMemory.onPosition(sessionUcis)
 
         val nowUptime = SystemClock.uptimeMillis()
         val elapsedOnTurnMs = if (botActiveTurnFenKey == positionKey && botActiveTurnStartedAtMs > 0L) {
@@ -3905,44 +3836,20 @@ class WebChessActivity : ComponentActivity() {
             0L
         }
 
-        val compScore = HumanRealismEngine.computeComplexityScore(board)
+        val compScore = TrueHumanAccuracyEngine.computePositionComplexity(board)
         lastSelectedComplexityScore = compScore
-        val isOurWhite = board.sideToMove == com.maiavision.chess.Color.WHITE
-        val ownReviewed = gameReview.ownReviewedMovesCount(isOurWhite)
-        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(isOurWhite) else hudState.accuracyPct
-        val gov = HumanRealismEngine.calibrateAccuracyGovernor(
-            targetElo = currentPrefs.maiaElo1,
-            liveAccuracyPct = liveOwnAcc,
-            ownReviewedMoves = ownReviewed,
-            complexityScore = compScore,
-            plyCount = sessionUcis.size,
-            ownClockMs = myClockMs,
-            enabled = currentPrefs.humanAccuracyGovernor,
-            eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
-            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-            openingBookMode = currentPrefs.openingBookMode
-        )
+        val bookMaxPlies = TrueHumanAccuracyEngine.bookMaxPlies(currentPrefs.maiaElo1, currentPrefs.openingBookMode)
+        val exitBookEarly = false
 
-        val earlyBookExitChance = HumanRealismEngine.organicBookExitProbability(
-            targetElo = currentPrefs.maiaElo1,
-            plyCount = sessionUcis.size,
-            maxPlies = gov.openingBookMaxPlies,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-            variationEnabled = currentPrefs.botHumanVariation && currentPrefs.eloScaledBookDepth
-        )
-        val exitBookEarly = earlyBookExitChance > 0f &&
-            kotlin.random.Random(positionKey.hashCode().toLong() * 31L + sessionUcis.size).nextFloat() < earlyBookExitChance
-
-        // Preloaded ECO Opening Book fast path with ELO-scaled / Short / Off mode + organic early exit.
-        val bookChoice = if (!exitBookEarly && currentPrefs.botOpeningBookEnabled && gov.openingBookMaxPlies > 0) {
+        // Preloaded ECO Opening Book fast path
+        val bookChoice = if (currentPrefs.botOpeningBookEnabled && bookMaxPlies > 0) {
             OpeningBook.selectBookMove(
                 uciMoves = sessionUcis,
                 board = board,
                 legalMoves = legalMoves,
-                humanVariation = currentPrefs.botHumanVariation,
-                maxPlies = gov.openingBookMaxPlies,
-                avoidUcis = if (currentPrefs.botOpeningVariety) openingVarietyMemory.recentBookChoices(sessionUcis) else emptySet()
+                humanVariation = true,
+                maxPlies = bookMaxPlies,
+                avoidUcis = emptySet()
             )
         } else {
             null
@@ -3951,24 +3858,17 @@ class WebChessActivity : ComponentActivity() {
         if (bookChoice != null) {
             wasInOpeningBookLastTurn = true
             lastOpeningBookNote = bookChoice.displayName
-            val timing = BotHumanTiming.compute(
-                baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
-                clockMs = myClockMs,
-                fastBullet = fastBullet,
-                humanVariation = currentPrefs.botHumanVariation,
-                smartTiming = currentPrefs.botHumanTimeManagement,
+            val timing = trueHumanSession.computeHeavyTailedDelayMs(
                 board = board,
-                move = bookChoice.move,
+                chosenMove = bookChoice.move,
                 analysis = AnalysisResult(fen = positionKey),
+                config = hudState.trueHumanConfig,
+                isBookMove = true,
+                followedPlan = true,
                 legalMoveCount = legalMoves.size,
                 opponentLastTo = lastMoveToSquare,
-                sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs,
-                plyCount = sessionUcis.size,
-                tiltMomentum = tiltMomentum,
-                complexityScore = compScore,
-                realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-                timingProfile = tcProfile,
-                postTankFastFollowup = postTankFastFollowupsRemaining > 0
+                ownClockMs = myClockMs,
+                isBullet = fastBullet
             )
             if (timing.triggeredThinkSpike) {
                 postTankFastFollowupsRemaining = 2
@@ -4012,46 +3912,15 @@ class WebChessActivity : ComponentActivity() {
         }
 
         val thCfg = hudState.trueHumanConfig
-        val thDecision = if (thCfg.enabled) {
-            trueHumanSession.selectMove(
-                board = board,
-                analysis = res,
-                config = thCfg,
-                legalMoves = legalMoves,
-                opponentLastTo = lastMoveToSquare
-            )
-        } else null
-        val decision = if (thDecision != null) {
+        val decision = trueHumanSession.selectMove(
+            board = board,
+            analysis = res,
+            config = thCfg,
+            legalMoves = legalMoves,
+            opponentLastTo = lastMoveToSquare
+        )
+        if (decision != null) {
             hudState = hudState.copy(trueHumanLiveStats = trueHumanSession.liveStats(thCfg))
-            BotMoveDecision(
-                move = thDecision.move,
-                matchedTop1Policy = res.maia1?.move == thDecision.move,
-                appliedTemp = 0.0,
-                softInaccuracyPermitted = thDecision.controllerState == AccuracyControllerState.RELAX,
-                reasonTag = "${thDecision.reasonTag} · ${thDecision.runningAccuracyPct.toInt()}%/${thCfg.targetAccuracyPct}%"
-            )
-        } else {
-            BotMoveSelector.selectMoveDetailed(
-                board = board,
-                analysis = res,
-                style = currentPrefs.botEngineStyle,
-                blunderGuard = currentPrefs.botBlunderGuard,
-                humanVariation = currentPrefs.botHumanVariation,
-                humanEnhance = currentPrefs.botHumanEnhance,
-                varietyPenaltyByUci = if (currentPrefs.botOpeningVariety) {
-                    openingVarietyMemory.varietyPenalties(sessionUcis)
-                } else emptyMap(),
-                trapTendency = trapTendency,
-                moveCountPlies = sessionUcis.size,
-                tiltMomentum = tiltMomentum,
-                temperatureScale = gov.temperatureScale,
-                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
-                policyBoostWeight = gov.policyBoostWeight,
-                maxSampleCandidates = gov.maxSampleCandidates,
-                targetElo = currentPrefs.maiaElo1,
-                ownClockMs = myClockMs,
-                recentPositionCounts = gamePositionCounts
-            )
         }
         val move = decision?.move
         if (move == null) {
@@ -4076,48 +3945,18 @@ class WebChessActivity : ComponentActivity() {
         val justSurprised = res.blunderShieldTriggered ||
             (lastKnownWinProb != null && curWinProb != null && abs(curWinProb - lastKnownWinProb!!) >= 0.14f)
         if (curWinProb != null) lastKnownWinProb = curWinProb
-        val timing = if (thDecision != null) {
-            val thTime = trueHumanSession.computeHeavyTailedDelayMs(
-                board = board,
-                chosenMove = move,
-                analysis = res,
-                config = thCfg,
-                isBookMove = false,
-                followedPlan = thDecision.followedPlan,
-                legalMoveCount = legalMoves.size,
-                opponentLastTo = lastMoveToSquare,
-                ownClockMs = myClockMs,
-                isBullet = fastBullet
-            )
-            BotHumanTiming.Decision(
-                delayMs = thTime.delayMs,
-                label = thTime.label,
-                breakdown = thTime.breakdown,
-                triggeredThinkSpike = thTime.triggeredThinkSpike
-            )
-        } else {
-            BotHumanTiming.compute(
-                baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
-                clockMs = myClockMs,
-                fastBullet = fastBullet,
-                humanVariation = currentPrefs.botHumanVariation,
-                smartTiming = currentPrefs.botHumanTimeManagement,
-                board = board,
-                move = move,
-                analysis = res,
-                legalMoveCount = legalMoves.size,
-                opponentLastTo = lastMoveToSquare,
-                sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs,
-                justLeftOpeningBook = justLeftBook,
-                justFacedSurprise = justSurprised,
-                plyCount = sessionUcis.size,
-                tiltMomentum = tiltMomentum,
-                complexityScore = compScore,
-                realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-                timingProfile = tcProfile,
-                postTankFastFollowup = postTankFastFollowupsRemaining > 0
-            )
-        }
+        val timing = trueHumanSession.computeHeavyTailedDelayMs(
+            board = board,
+            chosenMove = move,
+            analysis = res,
+            config = thCfg,
+            isBookMove = false,
+            followedPlan = decision.followedPlan,
+            legalMoveCount = legalMoves.size,
+            opponentLastTo = lastMoveToSquare,
+            ownClockMs = myClockMs,
+            isBullet = fastBullet
+        )
         if (timing.triggeredThinkSpike) {
             postTankFastFollowupsRemaining = 2
         } else if (postTankFastFollowupsRemaining > 0) {
@@ -4369,7 +4208,7 @@ class WebChessActivity : ComponentActivity() {
         }
 
         val board = lastBoard
-        val myTurn = board != null && BotMoveSelector.isBotTurn(board, currentPrefs.botPlayMode, lastActualPlayerIsWhite)
+        val myTurn = board != null && TrueHumanAccuracyEngine.isBotTurn(board, currentPrefs.botPlayMode, lastActualPlayerIsWhite)
         hudState = hudState.copy(
             botStatus = if (myTurn) "ANALYZING" else "WAITING",
             botStatusDetail = when {
@@ -4735,7 +4574,7 @@ class WebChessActivity : ComponentActivity() {
                         lastPremovePlanSummary = ""
                         syncPremoveUi(message = "Manual premove cancelled on site", force = true)
                         if (hudState.botEnabled && !hudState.botPaused && lastBoard != null &&
-                            BotMoveSelector.isBotTurn(lastBoard!!, currentPrefs.botPlayMode, lastActualPlayerIsWhite)
+                            TrueHumanAccuracyEngine.isBotTurn(lastBoard!!, currentPrefs.botPlayMode, lastActualPlayerIsWhite)
                         ) restartBotTurnWithCurrentSettings(reanalyze = true)
                     } else {
                         premoveSession.requestSiteCancelGuard()
@@ -4761,7 +4600,7 @@ class WebChessActivity : ComponentActivity() {
                 val moveUci = event.moveUci
                 val mv = moveUci?.let { Move.fromUci(it) }
                 if (board == null || mv == null || !hudState.botEnabled || hudState.botPaused ||
-                    !BotMoveSelector.isBotTurn(board, currentPrefs.botPlayMode, lastActualPlayerIsWhite)
+                    !TrueHumanAccuracyEngine.isBotTurn(board, currentPrefs.botPlayMode, lastActualPlayerIsWhite)
                 ) {
                     syncPremoveUi(message = "Smart premove cancelled before dispatch", force = true)
                     return
@@ -4794,7 +4633,7 @@ class WebChessActivity : ComponentActivity() {
                 syncPremoveUi(message = event.message, force = true)
                 if (hudState.botEnabled && !hudState.botPaused) {
                     val board = lastBoard
-                    if (board != null && BotMoveSelector.isBotTurn(board, currentPrefs.botPlayMode, lastActualPlayerIsWhite)) {
+                    if (board != null && TrueHumanAccuracyEngine.isBotTurn(board, currentPrefs.botPlayMode, lastActualPlayerIsWhite)) {
                         restartBotTurnWithCurrentSettings(reanalyze = true)
                     }
                 }
@@ -6359,7 +6198,6 @@ class WebChessActivity : ComponentActivity() {
                 lastCompletedOpeningName = lastOpeningName
             }
             if (prevMoves.isNotEmpty()) {
-                persistOpeningVarietyIfEnabled()
                 com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq); trueHumanSession.resetForNewGame()
             }
             gameReview.reset()
@@ -6494,7 +6332,7 @@ class WebChessActivity : ComponentActivity() {
                     lastMoveWasSacrifice = true
                 }
 
-                val complexityNow = HumanRealismEngine.computeComplexityScore(prevBoard)
+                val complexityNow = TrueHumanAccuracyEngine.computePositionComplexity(prevBoard)
                 pendingMoveComplexityScore = complexityNow
                 gradeLiveMoveTactically(
                     plyIdx = (uciMoves.size - 1).coerceAtLeast(0),

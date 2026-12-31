@@ -1376,7 +1376,7 @@ private fun LazyListScope.playLiveMatchItems(
                 )
             }
 
-            val estCal = remember(state.prefs, bn) { HumanRealismEngine.estimateExpectedAccuracy(state.prefs) }
+            val thCfgPlay = state.trueHumanConfig
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1386,7 +1386,7 @@ private fun LazyListScope.playLiveMatchItems(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                val estText = if (bn) "আনুমানিক অ্যাকুরেসি ~${estCal.predictedPct}%" else "Expected Play Acc ~${estCal.predictedPct}%"
+                val estText = if (bn) "টার্গেট অ্যাকিউরেসি ~${thCfgPlay.targetAccuracyPct}%" else "Target Accuracy ~${thCfgPlay.targetAccuracyPct}%"
                 Text(
                     text = estText,
                     style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), estText),
@@ -1395,8 +1395,8 @@ private fun LazyListScope.playLiveMatchItems(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (bn) estCal.styleSummaryBn else estCal.styleSummaryEn,
-                    style = mvType.forText(mvType.captionRegular, estCal.styleSummaryEn),
+                    text = if (bn) thCfgPlay.archetype.labelBn else thCfgPlay.archetype.label,
+                    style = mvType.forText(mvType.captionRegular, thCfgPlay.archetype.label),
                     color = pal.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -3972,293 +3972,13 @@ private fun LazyListScope.proBotTabItems(
 
         // ── 1: HUMAN PROFILE ───────────────────────────────────────────────────
         1 -> {
-            item(key = "bot_realism") {
-                val pal = LocalMvPalette.current
-                val mvType = LocalMvTypography.current
-                val est = remember(state.prefs, bn) { HumanRealismEngine.estimateExpectedAccuracy(state.prefs) }
-                var showTuningGuide by remember { mutableStateOf(false) }
-                ProSectionCard(
-                    heading = if (bn) "মানুষী প্রোফাইল ও টেম্পো" else "Human Profile & Tempo",
-                    headerAction = {
-                        MvBadge("Band ${est.targetBandLabel}", pal.primary)
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(pal.elevatedSurface)
-                            .border(1.dp, pal.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
-                            val predLbl = if (bn) "আনুমানিক খেলার অ্যাকুরেসি" else "EXPECTED PLAY ACCURACY"
-                            Text(
-                                text = predLbl,
-                                style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), predLbl),
-                                color = pal.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val styleLbl = if (bn) est.styleSummaryBn else est.styleSummaryEn
-                            Text(
-                                text = styleLbl,
-                                style = mvType.forText(mvType.captionRegular, styleLbl),
-                                color = pal.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "~${est.predictedPct}%",
-                                style = mvType.numericTitle.copy(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold),
-                                color = pal.primary
-                            )
-                            Text(
-                                text = "${if (bn) "ব্যান্ড" else "Range"} ${est.targetBandLabel}",
-                                style = mvType.captionRegular,
-                                color = pal.success
-                            )
-                        }
-                    }
-
-                    val activePersonaIdx = when {
-                        state.prefs.humanRealismIntensityPct >= 120 && state.prefs.botEngineStyle == BotEngineStyle.MAIA_HUMAN -> 0
-                        state.prefs.humanRealismIntensityPct <= 80 && state.prefs.botEngineStyle == BotEngineStyle.MAIA_VALUE -> 2
-                        state.prefs.humanRealismIntensityPct in 90..115 && state.prefs.humanAccuracyBiasPct == 0 -> 1
-                        else -> -1
-                    }
-                    ProMiniLabel(if (bn) "মানুষী পারসোনা (সব মেকানিক্স অটো-ম্যানেজড)" else "Human Persona (Auto-Tunes Mechanics)")
-                    ProSegmentedControl(
-                        options = if (bn) listOf("আল্ট্রা হিউম্যান", "ব্যালেন্সড", "শার্প") else listOf("Ultra Human", "Balanced", "Sharp"),
-                        selectedIndex = activePersonaIdx,
-                        onSelect = { idx ->
-                            when (idx) {
-                                0 -> onApplyRealismPreset("ultra_human")
-                                1 -> onApplyRealismPreset("balanced")
-                                else -> onApplyRealismPreset("sharp")
-                            }
-                        }
-                    )
-                    val personaSummary = when (activePersonaIdx) {
-                        0 -> if (bn) "Ultra Human: Policy-প্রধান, ১৩৫% রিয়েলিজম, -৪% নমনীয় ব্যান্ড, ৫-ক্যান্ডিডেট বৈচিত্র্য।"
-                            else "Ultra Human: Policy-led, 135% realism, -4% softer band & natural 5-move spread."
-                        1 -> if (bn) "Balanced: ১০০% প্রাকৃতিক রিয়েলিজম, ০% অফসেট, ৪-ক্যান্ডিডেট সুষম ব্যালেন্স।"
-                            else "Balanced: 100% natural realism, 0% offset, 4-candidate human balance."
-                        2 -> if (bn) "Sharp: Value-সহায়ক, ৭০% রিয়েলিজম, +৬% নির্ভুল ব্যান্ড, ট্যাকটিকাল প্রিসিশন।"
-                            else "Sharp: Value-assisted, 70% realism, +6% tighter accuracy band & sharp tactics."
-                        else -> if (bn) "Custom: আপনার ম্যানুয়াল টিউন অনুযায়ী চলছে।"
-                            else "Custom: Manual tuning across your sliders and mechanics."
-                    }
-                    Text(
-                        text = personaSummary,
-                        style = mvType.forText(mvType.captionRegular, personaSummary),
-                        color = pal.textSecondary
-                    )
-
-                    HorizontalDivider(color = pal.divider, thickness = 1.dp)
-
-                    ProCompactSlider(
-                        label = if (bn) "মানুষী রিয়েলিজম মাত্রা" else "Human Realism Intensity",
-                        value = state.prefs.humanRealismIntensityPct,
-                        minValue = 50,
-                        maxValue = 150,
-                        step = 5,
-                        valueSuffix = "%",
-                        accent = pal.secondary,
-                        infoNote = if (bn) "৫০% নির্ভুল · ১০০% স্বাভাবিক · ১৫০% সর্বোচ্চ মানুষী বৈচিত্র্য"
-                            else "50% tighter picks · 100% natural human · 150% richer human imperfection",
-                        onValueChange = onSetHumanRealismIntensity,
-                        onFinished = {}
-                    )
-
-                    val bias = state.prefs.humanAccuracyBiasPct
-                    val signedBias = if (bias > 0) "+$bias%" else "$bias%"
-                    val biasHint = when {
-                        bias > 0 -> if (bn) "$signedBias → আরও শক্তিশালী চাল (${est.targetBandLabel})"
-                            else "$signedBias → Sharper accuracy (${est.targetBandLabel})"
-                        bias < 0 -> if (bn) "$signedBias → বেশি মানুষী বৈচিত্র্য (${est.targetBandLabel})"
-                            else "$signedBias → Softer human spread (${est.targetBandLabel})"
-                        else -> if (bn) "0% → ELO ${state.prefs.maiaElo1}-এর স্বাভাবিক ব্যান্ড (${est.targetBandLabel})"
-                            else "0% → Standard band for ELO ${state.prefs.maiaElo1} (${est.targetBandLabel})"
-                    }
-                    ProCompactSlider(
-                        label = if (bn) "টার্গেট অ্যাকুরেসি অফসেট ($signedBias)" else "Target Accuracy Offset ($signedBias)",
-                        value = bias,
-                        minValue = -12,
-                        maxValue = 12,
-                        step = 1,
-                        valueSuffix = "%",
-                        accent = if (bias >= 0) pal.primary else pal.warning,
-                        infoNote = biasHint,
-                        onValueChange = onSetHumanAccuracyBias,
-                        onFinished = {}
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(pal.elevatedSurface)
-                            .clickable { showTuningGuide = !showTuningGuide }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Info, contentDescription = null, tint = pal.textSecondary, modifier = Modifier.size(14.dp))
-                            val guideLbl = if (bn) "টিউনিং গাইড" else "Quick Tuning Guide"
-                            Text(guideLbl, style = mvType.forText(mvType.caption, guideLbl), color = pal.textPrimary)
-                        }
-                        Icon(
-                            imageVector = if (showTuningGuide) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = pal.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    AnimatedVisibility(visible = showTuningGuide) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(pal.success.copy(alpha = 0.08f))
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                val hiT = if (bn) "বেশি অ্যাকুরেসি" else "Higher Accuracy"
-                                val hiB = if (bn) "• Offset +2%..+6%\n• Realism 65–90%\n• অথবা 'শার্প'" else "• Offset +2%..+6%\n• Realism 65–90%\n• Or pick Sharp"
-                                Text(hiT, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), hiT), color = pal.success)
-                                Text(hiB, style = mvType.forText(mvType.captionRegular, hiB), color = pal.textSecondary)
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(pal.secondary.copy(alpha = 0.08f))
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                val huT = if (bn) "বেশি মানুষী ধরন" else "More Human Style"
-                                val huB = if (bn) "• Offset -2%..-6%\n• Realism 110–140%\n• অথবা 'আল্ট্রা'" else "• Offset -2%..-6%\n• Realism 110–140%\n• Or pick Ultra"
-                                Text(huT, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), huT), color = pal.secondary)
-                                Text(huB, style = mvType.forText(mvType.captionRegular, huB), color = pal.textSecondary)
-                            }
-                        }
-                    }
-                }
-            }
-            item(key = "bot_realism_v2") {
-                val pal = LocalMvPalette.current
-                val mvType = LocalMvTypography.current
-                var showPersonaGuide by remember { mutableStateOf(false) }
-                val personas = listOf("BALANCED", "CLUB_TACTICIAN", "SOLID_POSITIONAL", "FAST_BLITZER", "ENDGAME_GRINDER")
-                val personaIdx = personas.indexOf(state.prefs.humanPersona).coerceAtLeast(0)
-                ProSectionCard(
-                    heading = if (bn) "হিউম্যান রিয়েলিজম v2 (পারসোনা ও সাইকোলজি)" else "Human Realism v2 (Persona & Psychology)",
-                    headerAction = {
-                        MvBadge("v32.0", pal.primary)
-                    }
-                ) {
-                    ProMiniLabel(if (bn) "প্লেয়ার পারসোনা (খেলার স্বভাব)" else "Player Persona (Playing Style)")
-                    ProSegmentedControl(
-                        options = if (bn) listOf("ব্যালেন্স", "ট্যাকটিশিয়ান", "সলিড", "ব্লিটজার", "এন্ডগেম")
-                            else listOf("Balanced", "Tactician", "Solid", "Blitzer", "Endgame"),
-                        selectedIndex = personaIdx,
-                        onSelect = { idx -> onTogglePref { it.copy(humanPersona = personas[idx]) } }
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(pal.elevatedSurface)
-                            .clickable { showPersonaGuide = !showPersonaGuide }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Info, contentDescription = null, tint = pal.primary, modifier = Modifier.size(14.dp))
-                            val pLbl = if (bn) "কোন পারসোনা কেমন খেলে? (i গাইড)" else "How each Persona plays (i Guide)"
-                            Text(pLbl, style = mvType.forText(mvType.caption, pLbl), color = pal.textPrimary)
-                        }
-                        Icon(
-                            if (showPersonaGuide) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            tint = pal.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    if (showPersonaGuide) {
-                        val pGuide = if (bn) {
-                            "• Balanced: স্বাভাবিক সবরকম মানুষের মতো খেলা (ডিফল্ট, সবচেয়ে নিরাপদ)।\n" +
-                            "• Tactician: আক্রমণাত্মক, হারতে থাকলে জটিলতা তৈরি করে (Swindle)।\n" +
-                            "• Solid: নিরাপদ পজিশনাল, জিততে থাকলে দ্রুত পিস এক্সচেঞ্জ করে সিম্পলিফাই করে।\n" +
-                            "• Blitzer: দ্রুত ব্লিটজ/বুলেট স্টাইল, একটু বেশি ভ্যারিয়েশন।\n" +
-                            "• Endgame: জিতলে ট্রেড করে এন্ডগেমে নিয়ে যায় ও নিখুঁতভাবে শেষ করে।"
-                        } else {
-                            "• Balanced: Natural all-round human profile (recommended default).\n" +
-                            "• Tactician: Sharp attacks & complicates positions when behind (Swindle).\n" +
-                            "• Solid: Positional style, trades down cleanly when ahead.\n" +
-                            "• Blitzer: Fast practical moves with natural Blitz/Bullet variance.\n" +
-                            "• Endgame: Simplifies winning positions into clean endgames."
-                        }
-                        Text(
-                            text = pGuide,
-                            style = mvType.forText(mvType.captionRegular, pGuide),
-                            color = pal.textSecondary
-                        )
-                    }
-                    ProRowDivider()
-                    ProCompactSlider(
-                        label = if (bn) "গেম-টু-গেম ফর্ম ভ্যারিয়েন্স (±${state.prefs.perGameFormVariancePct.coerceIn(0, 3)}%)"
-                            else "Per-Game Form Variance (±${state.prefs.perGameFormVariancePct.coerceIn(0, 3)}%)",
-                        value = state.prefs.perGameFormVariancePct.coerceIn(0, 3),
-                        minValue = 0,
-                        maxValue = 3,
-                        step = 1,
-                        valueSuffix = "%",
-                        accent = pal.primary,
-                        infoNote = if (bn) "0% = স্থির · 2% = ব্যালেন্সড মানুষী ভ্যারিয়েন্স (৯০%+ স্পাইক আটকাতে সর্বোচ্চ ±3%)"
-                            else "0% = steady · 2% = balanced human spread (capped at ±3% to prevent 90%+ spikes)",
-                        onValueChange = { v -> onTogglePref { it.copy(perGameFormVariancePct = v.coerceIn(0, 3)) } },
-                        onFinished = {}
-                    )
-                    ProRowDivider()
-                    ProSettingRow(
-                        title = if (bn) "টিল্ট ও ফ্লো মোমেন্টাম" else "Tilt & Flow Momentum",
-                        description = if (bn) "বড় ভুলের পর ২–৩ চাল হালকা চাপ ও টানা ভালো চালে কনফিডেন্স"
-                            else "Brief realistic dip after a blunder & steady focus on a strong streak",
-                        icon = Icons.AutoMirrored.Rounded.TrendingUp,
-                        iconTint = pal.warning,
-                        checked = state.prefs.tiltFlowMomentumEnabled,
-                        guide = SettingGuideInfo(
-                            howItWorks = "আসল মানুষের মতো বড় ব্লান্ডারের পর ২–৩ চাল হালকা নার্ভাসনেস (Tilt) এবং টানা নির্ভুল চালে ফ্লো-স্টেট তৈরি করে।",
-                            bestSetting = "সবচেয়ে প্রাকৃতিক মানুষী খেলার জন্য ON রাখুন।",
-                            avoidSetting = "একদম স্থির/রোবটিক ধারাবাহিকতা চাইলে OFF করুন।"
-                        ),
-                        onToggle = { onTogglePref { it.copy(tiltFlowMomentumEnabled = !it.tiltFlowMomentumEnabled) } }
-                    )
-                    ProRowDivider()
-                    ProSettingRow(
-                        title = if (bn) "CCT লুকঅ্যাহেড ও সাইকোলজি বায়াস" else "CCT Lookahead & Psych Bias",
-                        description = if (bn) "চেক/ক্যাপচারে তীক্ষ্ণ হিসাব, জিতলে সিম্পলিফাই ও হারলে সুইন্ডল"
-                            else "Sharp calculation on Checks/Captures + human simplify/swindle instincts",
-                        icon = Icons.Rounded.Psychology,
-                        iconTint = pal.secondary,
-                        checked = state.prefs.cctAndPsychBiasEnabled,
-                        guide = SettingGuideInfo(
-                            howItWorks = "মানুষ চেক, ক্যাপচার ও থ্রেটে গভীরভাবে হিসাব করে কিন্তু শান্ত চালে ইনটুইশন (Maia Policy) ব্যবহার করে। পোস্ট-গেম অ্যাকুরেসি ফর্মুলায় কোনো প্রভাব ফেলে না।",
-                            bestSetting = "সবসময় ON রাখুন — এটি কম্পিউটারাইজড চাল কমিয়ে ন্যাচারাল করে।",
-                            avoidSetting = "কেবল বিশুদ্ধ Maia Policy দেখতে চাইলে OFF করতে পারেন।"
-                        ),
-                        onToggle = { onTogglePref { it.copy(cctAndPsychBiasEnabled = !it.cctAndPsychBiasEnabled) } }
-                    )
-                }
+            item(key = "true_human_profile_panel") {
+                TrueHumanAccuracyControlCard(
+                    config = state.trueHumanConfig,
+                    liveStats = state.trueHumanLiveStats,
+                    uiLanguageBn = bn,
+                    onUpdateConfig = onUpdateTrueHumanConfig
+                )
             }
         }
 

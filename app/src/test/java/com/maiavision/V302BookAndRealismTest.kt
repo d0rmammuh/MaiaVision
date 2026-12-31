@@ -46,18 +46,4 @@ class V302BookAndRealismTest {
         assertTrue(OpeningBook.getTheoryNextMoves(transposed, board).isNotEmpty())
     }
 
-    @Test
-    fun gameRealismSessionTracksFormTiltAndFlow() {
-        val session = GameRealismSession.startNew(HumanPersona.CLUB_TACTICIAN, kotlin.random.Random(42))
-        assertTrue(session.gameFormOffsetPct in -6..6)
-
-        val tilted = session.onMoveOutcome(evalDropCp = 240)
-        assertTrue(tilted.tiltPliesRemaining >= 2)
-        assertTrue(tilted.effectiveTempMultiplier() > 1.0f)
-
-        var flowed = GameRealismSession(persona = HumanPersona.SOLID_POSITIONAL)
-        repeat(5) { flowed = flowed.onMoveOutcome(evalDropCp = 10) }
-        assertTrue(flowed.flowStreak >= 4)
-        assertTrue(flowed.effectiveTempMultiplier() < 1.0f)
-    }
 }

@@ -151,16 +151,4 @@ class V320TrapsBookAndShortcutsTest {
         )
     }
 
-    @Test
-    fun humanRealismV2CapsFormVarianceAndFlowToPrevent90PlusSpikes() {
-        val rng = kotlin.random.Random(12345)
-        repeat(40) {
-            val s = GameRealismSession.startNew(HumanPersona.FAST_BLITZER, rng, maxVariancePct = 6)
-            assertTrue("Form offset must stay within balanced [-3..+2] cap", s.gameFormOffsetPct in -3..2)
-        }
-        var flowed = GameRealismSession(persona = HumanPersona.SOLID_POSITIONAL)
-        repeat(8) { flowed = flowed.onMoveOutcome(evalDropCp = 5) }
-        assertTrue("Flow temp multiplier must stay >= 0.94f to avoid 90%+ spikes", flowed.effectiveTempMultiplier() >= 0.94f)
-        assertTrue("Flow temp multiplier should still reflect mild focus (< 1.0f)", flowed.effectiveTempMultiplier() < 1.0f)
-    }
 }

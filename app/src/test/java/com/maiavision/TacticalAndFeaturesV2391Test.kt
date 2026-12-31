@@ -179,65 +179,6 @@ class TacticalAndFeaturesV2391Test {
     }
 
     @Test
-    fun botEndgameSyzygyLiteAndTiltMomentum_behaveSensibly() {
-        // Endgame with <=7 pieces: White K e5, White P c7, Black K g8, Black R b2
-        val fen = "6k1/2P5/8/4K3/8/8/1r6/8 w - - 0 1"
-        val board = ChessBoard.fromFen(fen)
-        val promoMove = Move.fromUci("c7c8q")!!
-        val kingMove = Move.fromUci("e5d5")!!
-        val analysis = AnalysisResult(
-            fen = board.toFen(),
-            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, kingMove, "M1", probability = 0.36f, centipawns = 80),
-            maia2 = EngineMoveRecommendation(EngineSource.MAIA_ELO_2, promoMove, "M2", probability = 0.25f, centipawns = 650),
-            maiaTopMoves = listOf(
-                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, kingMove, "M1", probability = 0.36f, centipawns = 80),
-                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, promoMove, "M1", probability = 0.25f, centipawns = 650)
-            ),
-            maiaMoveWinProbs = mapOf(kingMove to 0.58f, promoMove to 0.96f),
-            maiaMoveEvalWhiteCp = mapOf(kingMove to 80, promoMove to 650)
-        )
-        val selected = BotMoveSelector.selectMove(
-            board = board,
-            analysis = analysis,
-            style = BotEngineStyle.MAIA_VALUE,
-            blunderGuard = true,
-            humanVariation = false,
-            tiltMomentum = 0f
-        )
-        assertNotNull(selected)
-        assertEquals("c7c8q", selected!!.toUci())
-
-        val calmTiming = BotHumanTiming.compute(
-            baseDelayMs = 600,
-            clockMs = 120_000L,
-            fastBullet = false,
-            humanVariation = true,
-            smartTiming = true,
-            board = ChessBoard.startingPosition(),
-            move = Move.fromUci("e2e4")!!,
-            analysis = AnalysisResult(fen = ChessBoard.startingPosition().toFen()),
-            legalMoveCount = 20,
-            opponentLastTo = null,
-            tiltMomentum = 0f
-        )
-        val tiltedTiming = BotHumanTiming.compute(
-            baseDelayMs = 600,
-            clockMs = 120_000L,
-            fastBullet = false,
-            humanVariation = true,
-            smartTiming = true,
-            board = ChessBoard.startingPosition(),
-            move = Move.fromUci("e2e4")!!,
-            analysis = AnalysisResult(fen = ChessBoard.startingPosition().toFen()),
-            legalMoveCount = 20,
-            opponentLastTo = null,
-            tiltMomentum = -0.8f
-        )
-        assertTrue(tiltedTiming.delayMs in 50L..20_000L)
-        assertTrue(calmTiming.delayMs in 50L..20_000L)
-    }
-
-    @Test
     fun chessSiteDomBridge_adFilterAndScriptsWorkCleanly() {
         assertTrue(ChessSiteDomBridge.isAdUrl("pagead2.googlesyndication.com", "https://pagead2.googlesyndication.com/js"))
         assertFalse(ChessSiteDomBridge.isAdUrl("lichess.org", "https://lichess.org/game/123"))

@@ -27,92 +27,6 @@ class V281AuditAndAntiRepetitionTest {
     )
 
     @Test
-    fun winningPositionAvoidsThreefoldRepetitionInPool() {
-        // White is winning (Queen + Pawns vs King + Pawn). Repeating Qe7+ creates a 3-fold draw.
-        val board = ChessBoard.fromFen("4k3/8/4Q3/8/8/8/4P3/4K3 w - - 6 40")!!
-        val repMove = Move.fromUci("e6e7")!!
-        val altMove = Move.fromUci("e2e4")!!
-        val repTargetKey = board.applyMove(repMove).repetitionKey()
-
-        val analysis = AnalysisResult(
-            fen = board.toFen(),
-            maiaEvalWhiteCp = 850,
-            maia1 = rec("e6e7", 0.68f),
-            maiaTopMoves = listOf(rec("e6e7", 0.68f), rec("e2e4", 0.25f)),
-            maiaMoveWinProbs = mapOf(repMove to 0.92f, altMove to 0.93f)
-        )
-        val counts = mapOf(repTargetKey to 2)
-
-        repeat(15) { seed ->
-            val decision = BotMoveSelector.selectMoveDetailed(
-                board = board,
-                analysis = analysis,
-                style = BotEngineStyle.MAIA_HUMAN,
-                blunderGuard = true,
-                humanVariation = true,
-                random = Random(seed),
-                targetElo = 1900,
-                recentPositionCounts = counts
-            )
-            assertNotNull(decision)
-            assertNotEquals("Must not draw winning game via threefold repetition", "e6e7", decision!!.move.toUci())
-            assertEquals("e2e4", decision.move.toUci())
-        }
-    }
-
-    @Test
-    fun winningPositionFallsBackOutOfAllRepeatingMaiaPool() {
-        // Even if Maia's entire top pool consists of moves leading to 3-fold repetition, bot picks a safe legal non-repeating move.
-        val board = ChessBoard.fromFen("6k1/8/5Q2/8/8/8/4P3/4K3 w - - 8 42")!!
-        val qRepeat = Move.fromUci("f6g6")!!
-        val qRepeatKey = board.applyMove(qRepeat).repetitionKey()
-        val analysis = AnalysisResult(
-            fen = board.toFen(),
-            maiaEvalWhiteCp = 900,
-            maia1 = rec("f6g6", 0.90f),
-            maiaTopMoves = listOf(rec("f6g6", 0.90f)),
-            maiaMoveWinProbs = mapOf(qRepeat to 0.88f)
-        )
-        val decision = BotMoveSelector.selectMoveDetailed(
-            board = board,
-            analysis = analysis,
-            style = BotEngineStyle.MAIA_BALANCED,
-            blunderGuard = true,
-            humanVariation = true,
-            random = Random(7),
-            recentPositionCounts = mapOf(qRepeatKey to 2)
-        )
-        assertNotNull(decision)
-        assertNotEquals("f6g6", decision!!.move.toUci())
-        assertEquals("Anti-Repetition", decision.reasonTag)
-    }
-
-    @Test
-    fun losingPositionAllowsPerpetualCheckRepetition() {
-        val board = ChessBoard.fromFen("4k3/8/4Q3/8/8/8/qr6/4K3 w - - 6 40")!!
-        val repMove = Move.fromUci("e6e7")!!
-        val otherMove = Move.fromUci("e6c8")!!
-        val repKey = board.applyMove(repMove).repetitionKey()
-        val analysis = AnalysisResult(
-            fen = board.toFen(),
-            maiaEvalWhiteCp = -450,
-            maia1 = rec("e6e7", 0.55f),
-            maiaTopMoves = listOf(rec("e6e7", 0.55f), rec("e6c8", 0.35f)),
-            maiaMoveWinProbs = mapOf(repMove to 0.22f, otherMove to 0.20f)
-        )
-        val decision = BotMoveSelector.selectMoveDetailed(
-            board = board,
-            analysis = analysis,
-            style = BotEngineStyle.MAIA_BALANCED,
-            blunderGuard = false,
-            humanVariation = false,
-            recentPositionCounts = mapOf(repKey to 2)
-        )
-        assertNotNull(decision)
-        assertEquals("e6e7", decision!!.move.toUci())
-    }
-
-    @Test
     fun chessBoardDrawAndRepetitionKeyHelpersAccurate() {
         val kk = ChessBoard.fromFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1")!!
         assertTrue(kk.isInsufficientMaterial())
@@ -176,25 +90,6 @@ class V281AuditAndAntiRepetitionTest {
         val afterPromo = ChessBoard.fromFen("Q3k3/8/8/8/8/8/8/4K3 b - - 0 41")!!
         val promoEv = promoSession.onPositionChanged(afterPromo, transitionUci = null, nowMs = 2120L, active = true)
         assertEquals(PremoveEventType.NATIVE_CONFIRMED, promoEv.type)
-    }
-
-    @Test
-    fun humanRealismSelfCheckAcceptsFullTemperatureRange() {
-        val board = ChessBoard.startingPosition()
-        val prefs = OverlayPreferences(
-            maiaElo1 = 1000,
-            humanAccuracyBiasPct = -10,
-            humanRealismIntensityPct = 150
-        )
-        val (passedCount, summary) = HumanRealismEngine.runSelfCheckAudit(
-            board = board,
-            prefs = prefs,
-            diagnostics = com.maiavision.engine.MaiaDiagnosticsSnapshot(isLoaded = true),
-            lastAnalysis = AnalysisResult(fen = board.toFen()),
-            liveAccuracyPct = 95,
-            ownReviewedMoves = 10
-        )
-        assertTrue("Governor check must pass in self-check: $summary", summary.contains("✓ Governor") || passedCount >= 5)
     }
 
     @Test

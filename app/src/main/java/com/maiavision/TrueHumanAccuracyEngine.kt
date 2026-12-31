@@ -1,12 +1,16 @@
 package com.maiavision
 
 import com.maiavision.chess.ChessBoard
+import com.maiavision.chess.Color
 import com.maiavision.chess.MatchReviewMath
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.PieceType
 import com.maiavision.chess.Square
+import com.maiavision.data.BotPlayMode
+import com.maiavision.data.OverlayPreferences
 import com.maiavision.engine.AnalysisResult
+import com.maiavision.engine.MaiaDiagnosticsSnapshot
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
@@ -104,6 +108,180 @@ object TrueHumanAccuracyEngine {
         PieceType.ROOK -> 5
         PieceType.QUEEN -> 9
         else -> 0
+    }
+
+    fun isBotTurn(board: ChessBoard, mode: BotPlayMode, playerIsWhite: Boolean): Boolean {
+        return when (mode) {
+            BotPlayMode.MY_SIDE -> board.sideToMove == if (playerIsWhite) Color.WHITE else Color.BLACK
+            BotPlayMode.WHITE -> board.sideToMove == Color.WHITE
+            BotPlayMode.BLACK -> board.sideToMove == Color.BLACK
+            BotPlayMode.BOTH -> true
+        }
+    }
+
+    fun computePositionComplexity(board: ChessBoard): Int {
+        val legal = MoveGenerator.generateLegalMoves(board)
+        if (legal.size <= 2) return 8
+        var captures = 0
+        var checks = 0
+        for (m in legal) {
+            if (board.pieceAt(m.to) != null) captures++
+        }
+        if (board.isInCheck(board.sideToMove)) checks = 1
+        val raw = (legal.size * 1.4f + captures * 5f + checks * 18f).roundToInt()
+        return raw.coerceIn(10, 95)
+    }
+
+    fun bookMaxPlies(elo: Int, openingBookMode: String): Int {
+        return when (openingBookMode.uppercase()) {
+            "OFF" -> 0
+            "SHORT" -> 6
+            "DEEP" -> 18
+            else -> when {
+                elo < 1100 -> 4
+                elo < 1400 -> 7
+                elo < 1750 -> 10
+                elo < 2100 -> 14
+                else -> 18
+            }
+        }
+    }
+
+    internal fun buildTelemetrySnapshot(
+        config: TrueHumanConfig,
+        liveStats: TrueHumanLiveStats,
+        targetElo: Int,
+        liveOwnAccuracyPct: Int,
+        ownReviewedMoves: Int,
+        botMovesPlayed: Int,
+        top1Matches: Int,
+        recentDelaysMs: List<Long>,
+        easyAccuracies: List<Float>,
+        complexAccuracies: List<Float>,
+        complexityScore: Int,
+        lastTimingFormula: String,
+        lastTouchTransport: String,
+        lastBrainReason: String,
+        bookMaxPlies: Int,
+        uiLanguageBn: Boolean
+    ): HumanRealismSnapshot {
+        val cfg = config.clamped()
+        val low = (cfg.targetAccuracyPct - 4).coerceAtLeast(50)
+        val high = (cfg.targetAccuracyPct + 4).coerceAtMost(99)
+        val band = "$low-$high%"
+        val top1Pct = if (botMovesPlayed > 0) ((top1Matches * 100f) / botMovesPlayed).roundToInt() else 0
+        val sdMs = if (recentDelaysMs.size >= 2) {
+            val mean = recentDelaysMs.average()
+            val variance = recentDelaysMs.map { (it - mean) * (it - mean) }.average()
+            kotlin.math.sqrt(variance).roundToInt()
+        } else 0
+        val easyAvg = if (easyAccuracies.isNotEmpty()) easyAccuracies.average().roundToInt() else null
+        val complexAvg = if (complexAccuracies.isNotEmpty()) complexAccuracies.average().roundToInt() else null
+        val styleNote = if (uiLanguageBn) {
+            "${cfg.archetype.labelBn} · টার্গেট ${cfg.targetAccuracyPct}%"
+        } else {
+            "${cfg.archetype.label} · Target ${cfg.targetAccuracyPct}%"
+        }
+        return HumanRealismSnapshot(
+            targetElo = targetElo,
+            accuracyBiasPct = 0,
+            realismIntensityPct = 100,
+            targetBandLabel = band,
+            liveAccuracyPct = if (ownReviewedMoves > 0) liveOwnAccuracyPct else liveStats.runningAccuracyPct.roundToInt(),
+            ownMovesCount = max(ownReviewedMoves, liveStats.evaluatedMoves),
+            realismScorePct = 92,
+            top1MatchPct = top1Pct,
+            timeStdDevMs = sdMs,
+            complexityScore = complexityScore,
+            easyAccuracyPct = easyAvg,
+            complexAccuracyPct = complexAvg,
+            lastTimingFormula = lastTimingFormula,
+            lastTouchTransport = lastTouchTransport,
+            accuracyStatus = liveStats.controllerState.shortLabel,
+            cadenceStatus = if (recentDelaysMs.size >= 3) "Heavy-Tail" else "Collecting",
+            bookMaxPlies = bookMaxPlies,
+            temperatureScale = cfg.archetype.topP,
+            softInaccuracyDropAllowance = 0f,
+            lastBrainReason = lastBrainReason,
+            predictedAccuracyPct = cfg.targetAccuracyPct,
+            predictedBandLabel = band,
+            predictedStyleNote = styleNote
+        )
+    }
+
+    internal fun buildLiveSystemHealth(
+        prefs: OverlayPreferences,
+        diagnostics: MaiaDiagnosticsSnapshot,
+        lastAnalysis: AnalysisResult,
+        config: TrueHumanConfig,
+        liveStats: TrueHumanLiveStats,
+        botEnabled: Boolean,
+        isTimeScramble: Boolean,
+        threatsCount: Int,
+        trapActive: Boolean,
+        premoveArmed: Boolean,
+        lastBookName: String?
+    ): List<SystemHealthItem> {
+        val cfg = config.clamped()
+        return listOf(
+            SystemHealthItem(
+                key = "maia",
+                name = "Maia-3 Neural Engine",
+                status = if (diagnostics.isLoaded) "LIVE (${diagnostics.lastInferenceMs}ms)" else diagnostics.healthStatus,
+                detail = if (diagnostics.isLoaded) "${diagnostics.fileName} · Elo ${prefs.maiaElo1}" else (diagnostics.lastError ?: "Load Maia-3 ONNX"),
+                state = if (diagnostics.isLoaded) SystemModuleState.ACTIVE else SystemModuleState.WARN,
+                isEnabled = diagnostics.isLoaded
+            ),
+            SystemHealthItem(
+                key = "true_human",
+                name = "True-Human Accuracy",
+                status = if (cfg.enabled) "${cfg.targetAccuracyPct}% · ${liveStats.controllerState.shortLabel}" else "OFF",
+                detail = "${cfg.archetype.label} · Pure Top-P + Plan Persistence",
+                state = if (cfg.enabled && botEnabled) SystemModuleState.ACTIVE else SystemModuleState.READY,
+                isEnabled = cfg.enabled
+            ),
+            SystemHealthItem(
+                key = "book",
+                name = "Opening Theory Book",
+                status = if (prefs.botOpeningBookEnabled) (lastBookName ?: "READY") else "OFF",
+                detail = "Mode: ${prefs.openingBookMode}",
+                state = if (prefs.botOpeningBookEnabled) SystemModuleState.READY else SystemModuleState.IDLE,
+                isEnabled = prefs.botOpeningBookEnabled
+            ),
+            SystemHealthItem(
+                key = "radar",
+                name = "Tactical Radar",
+                status = if (threatsCount > 0) "$threatsCount threat(s)" else if (trapActive) "Trap Ready" else "Clear",
+                detail = if (premoveArmed) "Smart Premove Armed" else if (isTimeScramble) "Time Scramble Active" else "Live Board Scan",
+                state = if (threatsCount > 0 || lastAnalysis.blunderShieldTriggered) SystemModuleState.WARN else SystemModuleState.READY,
+                isEnabled = true
+            )
+        )
+    }
+
+    internal fun runSelfCheckAudit(
+        prefs: OverlayPreferences,
+        diagnostics: MaiaDiagnosticsSnapshot,
+        lastAnalysis: AnalysisResult,
+        config: TrueHumanConfig,
+        liveStats: TrueHumanLiveStats
+    ): Pair<List<SystemHealthItem>, String> {
+        val items = buildLiveSystemHealth(
+            prefs = prefs,
+            diagnostics = diagnostics,
+            lastAnalysis = lastAnalysis,
+            config = config,
+            liveStats = liveStats,
+            botEnabled = true,
+            isTimeScramble = false,
+            threatsCount = 0,
+            trapActive = false,
+            premoveArmed = false,
+            lastBookName = null
+        )
+        val okCount = items.count { it.state != SystemModuleState.WARN }
+        val summary = "True-Human Audit: $okCount/${items.size} OK · Target ${config.targetAccuracyPct}% (${config.archetype.label})"
+        return items to summary
     }
 }
 

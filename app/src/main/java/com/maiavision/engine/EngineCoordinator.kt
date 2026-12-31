@@ -2,8 +2,8 @@ package com.maiavision.engine
 
 import android.content.Context
 import android.util.LruCache
-import com.maiavision.BotMoveSelector
-import com.maiavision.HumanRealismEngine
+import com.maiavision.TrueHumanConfig
+import com.maiavision.TrueHumanGameSession
 import com.maiavision.SmartPremoveOption
 import com.maiavision.assets.MaiaModelSlot
 import com.maiavision.assets.ModelManager
@@ -719,34 +719,14 @@ class EngineCoordinator(
                 includeContinuation = false,
                 lightweight = bulletLike
             )
-            val childComp = HumanRealismEngine.computeComplexityScore(afterOpp)
-            val gov = HumanRealismEngine.calibrateAccuracyGovernor(
-                targetElo = prefs.maiaElo1,
-                liveAccuracyPct = liveAccuracyPct,
-                ownReviewedMoves = ownReviewedMoves,
-                complexityScore = childComp,
-                plyCount = history.size + 1,
-                ownClockMs = ownClockMs,
-                enabled = prefs.humanAccuracyGovernor,
-                eloScaledBookDepth = prefs.eloScaledBookDepth,
-                accuracyBiasPct = prefs.humanAccuracyBiasPct,
-                realismIntensityPct = prefs.humanRealismIntensityPct,
-                openingBookMode = prefs.openingBookMode
+            val premoveSession = TrueHumanGameSession(
+                Random(oppRec.move.toUci().hashCode() * 31 + prefs.maiaElo1)
             )
-            val response = BotMoveSelector.selectMoveDetailed(
+            val response = premoveSession.selectMove(
                 board = afterOpp,
                 analysis = childAnalysis,
-                style = prefs.botEngineStyle,
-                blunderGuard = prefs.botBlunderGuard,
-                humanVariation = prefs.botHumanVariation,
-                random = Random(oppRec.move.toUci().hashCode() * 31 + prefs.maiaElo1 + prefs.humanRealismIntensityPct + prefs.humanAccuracyBiasPct),
-                humanEnhance = prefs.botHumanEnhance,
-                trapTendency = trapTendency,
-                moveCountPlies = history.size + 1,
-                temperatureScale = gov.temperatureScale,
-                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
-                policyBoostWeight = gov.policyBoostWeight,
-                maxSampleCandidates = gov.maxSampleCandidates
+                config = TrueHumanConfig(enabled = true, targetAccuracyPct = 78),
+                opponentLastTo = oppRec.move.to
             )?.move ?: return@mapNotNull null
             val afterResponse = runCatching { afterOpp.applyMove(response) }.getOrNull() ?: return@mapNotNull null
             SmartPremoveOption(
