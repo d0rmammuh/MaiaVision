@@ -205,6 +205,7 @@ class WebChessActivity : ComponentActivity() {
     private var botActiveTurnFenKey: String? = null
     private var botActiveTurnStartedAtMs: Long = 0L
     private val openingVarietyMemory = OpeningVarietyMemory()
+    private var repertoireGameSeq: Int = 0
     private val gamePositionCounts = LinkedHashMap<String, Int>()
     private val appSessionStartUptimeMs = SystemClock.uptimeMillis()
     private var unconfirmedRecoveryFen: String? = null
@@ -2350,6 +2351,7 @@ class WebChessActivity : ComponentActivity() {
         fullReviewJob?.cancel()
         fullReviewJob = null
         gameReview.reset()
+        com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq)
         cooldownRetryJob?.cancel()
         cooldownRetryJob = null
         lastDangerAlertFen = ""
@@ -2537,6 +2539,7 @@ class WebChessActivity : ComponentActivity() {
         fullReviewJob?.cancel()
         fullReviewJob = null
         gameReview.reset()
+        com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq)
         cooldownRetryJob?.cancel()
         cooldownRetryJob = null
         arrowCanvas.flashDefenseMove(null)
@@ -6098,7 +6101,10 @@ class WebChessActivity : ComponentActivity() {
                 lastCompletedGameMoves = prevMoves
                 lastCompletedOpeningName = lastOpeningName
             }
-            if (prevMoves.isNotEmpty()) persistOpeningVarietyIfEnabled()
+            if (prevMoves.isNotEmpty()) {
+                persistOpeningVarietyIfEnabled()
+                com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq)
+            }
             gameReview.reset()
             lastOpeningName = null
             activeMoveBadge = null

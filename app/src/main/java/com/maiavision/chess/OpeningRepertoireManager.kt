@@ -300,9 +300,12 @@ object OpeningRepertoireManager {
         val targetFamily = lockedFamilyForGame ?: return null
 
         // 1. Try exact prefix matches in OpeningTheoryBook's 3,865 ECO lines for this family
+        val familyMoveIdx = if (targetFamily.side == "WHITE") 0 else 1
         val matchingLines = OpeningTheoryBook.findLinesForKeywords(targetFamily.keywords)
             .filter { line ->
                 line.uciMoves.size > ply &&
+                    (targetFamily.firstMoveUcis.isEmpty() ||
+                        line.uciMoves.getOrNull(familyMoveIdx) in targetFamily.firstMoveUcis) &&
                     historyUcis.indices.all { idx -> line.uciMoves[idx] == historyUcis[idx] } &&
                     legalByUci.containsKey(line.uciMoves[ply])
             }

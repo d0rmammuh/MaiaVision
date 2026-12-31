@@ -144,6 +144,42 @@ class MatchReviewParityTest {
         assertNotNull(g1)
         assertNotNull(g2)
         assertFalse("Consecutive games must not repeat the same opening family", g1!!.familyLabel == g2!!.familyLabel)
+
+        // All families must stay within their canonical firstMoveUcis (no keyword collision leaks)
+        for (fam in OpeningRepertoireManager.WHITE_FAMILIES) {
+            OpeningRepertoireManager.resetSessionHistory()
+            val pick = OpeningRepertoireManager.selectRepertoireMove(
+                start,
+                emptyList(),
+                OpeningRepertoireManager.RepertoireConfig(selectedWhiteIds = setOf(fam.id)),
+                Random(42)
+            )
+            assertNotNull("Expected move for ${fam.id}", pick)
+            assertTrue("${fam.id} picked ${pick!!.move.toUci()} outside ${fam.firstMoveUcis}", pick.move.toUci() in fam.firstMoveUcis)
+        }
+        for (fam in OpeningRepertoireManager.BLACK_VS_E4_FAMILIES) {
+            OpeningRepertoireManager.resetSessionHistory()
+            val pick = OpeningRepertoireManager.selectRepertoireMove(
+                afterE4,
+                listOf("e2e4"),
+                OpeningRepertoireManager.RepertoireConfig(selectedBlackVsE4Ids = setOf(fam.id)),
+                Random(42)
+            )
+            assertNotNull("Expected move for ${fam.id}", pick)
+            assertTrue("${fam.id} picked ${pick!!.move.toUci()} outside ${fam.firstMoveUcis}", pick.move.toUci() in fam.firstMoveUcis)
+        }
+        val afterD4 = start.applyMove(Move.fromUci("d2d4")!!)
+        for (fam in OpeningRepertoireManager.BLACK_VS_D4_FAMILIES) {
+            OpeningRepertoireManager.resetSessionHistory()
+            val pick = OpeningRepertoireManager.selectRepertoireMove(
+                afterD4,
+                listOf("d2d4"),
+                OpeningRepertoireManager.RepertoireConfig(selectedBlackVsD4Ids = setOf(fam.id)),
+                Random(42)
+            )
+            assertNotNull("Expected move for ${fam.id}", pick)
+            assertTrue("${fam.id} picked ${pick!!.move.toUci()} outside ${fam.firstMoveUcis}", pick.move.toUci() in fam.firstMoveUcis)
+        }
     }
 
     @Test

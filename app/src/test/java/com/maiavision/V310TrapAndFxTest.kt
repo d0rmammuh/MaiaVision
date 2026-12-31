@@ -67,7 +67,7 @@ class V310TrapAndFxTest {
     fun v310PreferencesAndHumanPersonaDefaultsAreSafe() {
         val prefs = OverlayPreferences()
         assertEquals("BALANCED", prefs.humanPersona)
-        assertEquals(4, prefs.perGameFormVariancePct)
+        assertEquals(2, prefs.perGameFormVariancePct)
         assertTrue(prefs.tiltFlowMomentumEnabled)
         assertTrue(prefs.cctAndPsychBiasEnabled)
         assertTrue(prefs.gpuBoardShadersEnabled)
