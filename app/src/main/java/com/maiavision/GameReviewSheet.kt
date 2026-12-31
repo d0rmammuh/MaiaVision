@@ -1,5 +1,18 @@
 package com.maiavision
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import com.maiavision.data.importer.OnlineGameImporters
+import com.maiavision.data.local.GameLibraryDatabase
+import com.maiavision.data.local.GamePlatform
+import com.maiavision.data.local.SavedAnalysisDigest
+import com.maiavision.data.local.SavedGameRecord
+import com.maiavision.data.local.SyncAccountRecord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 import android.graphics.Color as AndroidColor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -211,6 +224,12 @@ private fun tallyCountForClass(counts: SideClassificationCounts, cls: MoveClassi
     MoveClassification.BLUNDER -> counts.blunder
 }
 
+private enum class ReviewHubTab {
+    REVIEW,
+    GAMES,
+    STATS
+}
+
 private sealed class ReviewSheetViewMode {
     data object Summary : ReviewSheetViewMode()
     data object Coach : ReviewSheetViewMode()
@@ -255,6 +274,61 @@ internal fun GameReviewModal(
     val isTablet = config.screenWidthDp >= 600
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val libraryDb = remember(context) { GameLibraryDatabase.getInstance(context) }
+
+    var hubTab by remember { mutableStateOf(ReviewHubTab.REVIEW) }
+    var savedGames by remember { mutableStateOf<List<SavedGameRecord>>(emptyList()) }
+    var savedAnalyses by remember { mutableStateOf<Map<String, SavedAnalysisDigest>>(emptyMap()) }
+    var syncAccounts by remember { mutableStateOf<List<SyncAccountRecord>>(emptyList()) }
+    var isSyncingLibrary by remember { mutableStateOf(false) }
+    var syncStatusMsg by remember { mutableStateOf<String?>(null) }
+    var activeLibraryGameId by remember { mutableStateOf<String?>(null) }
+
+    suspend fun reloadLibrary() {
+        val (g, a, acc) = withContext(Dispatchers.IO) {
+            Triple(libraryDb.listGames(), libraryDb.getAllAnalysisDigests(), libraryDb.listAccounts())
+        }
+        savedGames = g
+        savedAnalyses = a
+        syncAccounts = acc
+    }
+
+    LaunchedEffect(Unit) {
+        reloadLibrary()
+    }
+
+    // Persist completed analysis digest permanently into local phone SQLite library
+    LaunchedEffect(summary.fullGameAnalyzed, summary.moveCount, activeLibraryGameId) {
+        val targetId = activeLibraryGameId
+        if (targetId != null && summary.fullGameAnalyzed && summary.moveCount > 0) {
+            val digest = SavedAnalysisDigest(
+                gameId = targetId,
+                engine = summary.reviewEngineLabel.ifBlank { "Stockfish 19" },
+                depth = summary.analysisDepth,
+                createdAtMs = System.currentTimeMillis(),
+                whiteAccuracyPct = summary.whiteAccuracyF,
+                blackAccuracyPct = summary.blackAccuracyF,
+                whiteAcpl = summary.whiteAcpl,
+                blackAcpl = summary.blackAcpl,
+                whiteBlunders = summary.whiteCounts.blunder,
+                whiteMistakes = summary.whiteCounts.mistake,
+                whiteMisses = summary.whiteCounts.miss,
+                whiteInaccuracies = summary.whiteCounts.inaccuracy,
+                blackBlunders = summary.blackCounts.blunder,
+                blackMistakes = summary.blackCounts.mistake,
+                blackMisses = summary.blackCounts.miss,
+                blackInaccuracies = summary.blackCounts.inaccuracy,
+                openingAccuracyPct = summary.openingAccuracyPct,
+                middlegameAccuracyPct = summary.middlegameAccuracyPct,
+                endgameAccuracyPct = summary.endgameAccuracyPct,
+                coachSummary = summary.coachSummary
+            )
+            withContext(Dispatchers.IO) { libraryDb.saveAnalysisDigest(digest) }
+            reloadLibrary()
+        }
+    }
 
     var viewMode by remember(summary.startFen, summary.moveCount) {
         mutableStateOf<ReviewSheetViewMode>(ReviewSheetViewMode.Summary)
@@ -310,8 +384,8 @@ internal fun GameReviewModal(
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(max = if (isTablet) 388.dp else 356.dp)
-                .fillMaxWidth()
+                .widthIn(max = if (isTablet) 760.dp else 440.dp)
+                .fillMaxWidth(if (isTablet) 0.90f else 0.96f)
                 .fillMaxHeight(if (isTablet) 0.93f else 0.94f)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .isolateOverlayTouches()
@@ -488,6 +562,53 @@ internal fun GameReviewModal(
 
                 HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
 
+                // ── v29.0 Eloholic 3-Tab Hub Bar: Review | Games | Stats (No Chessboard) ──
+                if (!showReviewSettings) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(pal.elevatedSurface.copy(alpha = 0.72f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val tabs = listOf(
+                            Triple(ReviewHubTab.REVIEW, tr("Review", "রিভিউ", uiLanguageBn), null),
+                            Triple(ReviewHubTab.GAMES, tr("Games", "গেমস", uiLanguageBn), savedGames.size.takeIf { it > 0 }),
+                            Triple(ReviewHubTab.STATS, tr("Stats", "স্ট্যাটস", uiLanguageBn), null)
+                        )
+                        tabs.forEach { (tab, label, badgeCount) ->
+                            val selected = hubTab == tab
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) pal.primary.copy(alpha = 0.18f) else pal.cardSurface)
+                                    .border(
+                                        width = if (selected) 1.dp else 0.75.dp,
+                                        color = if (selected) pal.primary.copy(alpha = 0.65f) else pal.subtleBorder,
+                                        shape = RoundedCornerShape(9.dp)
+                                    )
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        hubTab = tab
+                                        if (tab != ReviewHubTab.REVIEW) showImportDrawer = false
+                                    }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (badgeCount != null) "$label ($badgeCount)" else label,
+                                    color = if (selected) pal.primary else pal.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                }
+
                 AnimatedVisibility(visible = showImportDrawer && !showReviewSettings) {
                     PgnFenImportCard(
                         text = importText,
@@ -572,6 +693,155 @@ internal fun GameReviewModal(
                         },
                         onCancel = { showReviewSettings = false }
                     )
+                } else if (hubTab == ReviewHubTab.GAMES) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        GamesLibraryTab(
+                            games = savedGames,
+                            analyses = savedAnalyses,
+                            accounts = syncAccounts,
+                            isSyncing = isSyncingLibrary,
+                            syncStatusMessage = syncStatusMsg,
+                            isWideLayout = isTablet,
+                            uiLanguageBn = uiLanguageBn,
+                            onAddAndSyncAccount = { platform, username ->
+                                scope.launch {
+                                    isSyncingLibrary = true
+                                    syncStatusMsg = "Importing from ${platform.label} for $username..."
+                                    val accountKey = "${platform.wire}:${username.lowercase()}"
+                                    val existing = syncAccounts.firstOrNull { it.accountKey == accountKey }
+                                    val res = if (platform == GamePlatform.CHESSCOM) {
+                                        OnlineGameImporters.fetchChessComGames(username, sinceMs = existing?.lastSyncedMs ?: 0L) {
+                                            syncStatusMsg = it
+                                        }
+                                    } else {
+                                        OnlineGameImporters.fetchLichessGames(username, sinceMs = existing?.lastSyncedMs ?: 0L) {
+                                            syncStatusMsg = it
+                                        }
+                                    }
+                                    res.onSuccess { fetched ->
+                                        withContext(Dispatchers.IO) {
+                                            libraryDb.upsertGames(fetched)
+                                            val totalForAcc = libraryDb.countGamesForOwner(accountKey)
+                                            libraryDb.upsertAccount(
+                                                SyncAccountRecord(
+                                                    accountKey = accountKey,
+                                                    platform = platform,
+                                                    username = username,
+                                                    lastSyncedMs = System.currentTimeMillis(),
+                                                    totalGames = totalForAcc
+                                                )
+                                            )
+                                        }
+                                        reloadLibrary()
+                                        syncStatusMsg = "Saved ${fetched.size} games from ${platform.label} ($username)"
+                                    }.onFailure { err ->
+                                        syncStatusMsg = "Import failed: ${err.message ?: "Check username & internet"}"
+                                    }
+                                    isSyncingLibrary = false
+                                }
+                            },
+                            onSyncAllAccounts = {
+                                scope.launch {
+                                    isSyncingLibrary = true
+                                    var totalFetched = 0
+                                    for (acc in syncAccounts) {
+                                        val res = if (acc.platform == GamePlatform.CHESSCOM) {
+                                            OnlineGameImporters.fetchChessComGames(acc.username, sinceMs = acc.lastSyncedMs) {
+                                                syncStatusMsg = it
+                                            }
+                                        } else {
+                                            OnlineGameImporters.fetchLichessGames(acc.username, sinceMs = acc.lastSyncedMs) {
+                                                syncStatusMsg = it
+                                            }
+                                        }
+                                        res.onSuccess { fetched ->
+                                            totalFetched += fetched.size
+                                            withContext(Dispatchers.IO) {
+                                                libraryDb.upsertGames(fetched)
+                                                val count = libraryDb.countGamesForOwner(acc.accountKey)
+                                                libraryDb.upsertAccount(acc.copy(lastSyncedMs = System.currentTimeMillis(), totalGames = count))
+                                            }
+                                        }
+                                    }
+                                    reloadLibrary()
+                                    syncStatusMsg = "Synced $totalFetched new/updated games locally."
+                                    isSyncingLibrary = false
+                                }
+                            },
+                            onDeleteAccount = { key ->
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { libraryDb.deleteAccount(key) }
+                                    reloadLibrary()
+                                }
+                            },
+                            onOpenGameForAnalysis = { game ->
+                                activeLibraryGameId = game.id
+                                hubTab = ReviewHubTab.REVIEW
+                                viewMode = ReviewSheetViewMode.Summary
+                                onImportPgnOrFen(game.pgn)
+                            },
+                            onDeleteGame = { gameId ->
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { libraryDb.deleteGame(gameId) }
+                                    reloadLibrary()
+                                }
+                            },
+                            onImportPgnToLibrary = { rawPgn ->
+                                scope.launch {
+                                    val rec = OnlineGameImporters.fromPgn(rawPgn, platform = GamePlatform.PGN)
+                                    withContext(Dispatchers.IO) { libraryDb.upsertGames(listOf(rec)) }
+                                    reloadLibrary()
+                                    activeLibraryGameId = rec.id
+                                    hubTab = ReviewHubTab.REVIEW
+                                    onImportPgnOrFen(rec.pgn)
+                                }
+                            },
+                            onExportBackupToClipboard = {
+                                scope.launch {
+                                    val json = withContext(Dispatchers.IO) { libraryDb.exportBackupJson() }
+                                    clipboard.setText(AnnotatedString(json))
+                                    syncStatusMsg = "Backup JSON copied to clipboard (${savedGames.size} games)."
+                                }
+                            },
+                            onImportBackupFromClipboard = {
+                                scope.launch {
+                                    val clip = clipboard.getText()?.text?.toString().orEmpty().trim()
+                                    if (clip.startsWith("{")) {
+                                        val count = runCatching {
+                                            withContext(Dispatchers.IO) { libraryDb.importBackupJson(clip) }
+                                        }.getOrElse { -1 }
+                                        if (count >= 0) {
+                                            reloadLibrary()
+                                            syncStatusMsg = "Restored $count games from backup JSON."
+                                        } else {
+                                            syncStatusMsg = "Invalid backup JSON in clipboard."
+                                        }
+                                    } else {
+                                        syncStatusMsg = "Copy a MaiaVision backup JSON first, then tap Restore."
+                                    }
+                                }
+                            }
+                        )
+                    }
+                } else if (hubTab == ReviewHubTab.STATS) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        StatsTabUi(
+                            allGames = savedGames,
+                            analyses = savedAnalyses,
+                            accounts = syncAccounts,
+                            isWideLayout = isTablet,
+                            uiLanguageBn = uiLanguageBn,
+                            onOpenGameById = { gameId ->
+                                val target = savedGames.firstOrNull { it.id == gameId }
+                                if (target != null) {
+                                    activeLibraryGameId = target.id
+                                    hubTab = ReviewHubTab.REVIEW
+                                    viewMode = ReviewSheetViewMode.Summary
+                                    onImportPgnOrFen(target.pgn)
+                                }
+                            }
+                        )
+                    }
                 } else {
                     Column(
                         modifier = Modifier

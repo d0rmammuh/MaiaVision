@@ -970,7 +970,7 @@ internal object ChessSiteDomBridge {
             if (observerTimer !== null) { clearTimeout(observerTimer); observerTimer = null; }
             tick(true);
           };
-          setInterval(function() { tick(false); }, 150);
+          setInterval(function() { tick(false); }, 650);
           function scheduleObservedTick() {
             if (observerTimer !== null || rafPending) return;
             var wait = Math.max(16, 75 - (Date.now() - lastTickRunAt));

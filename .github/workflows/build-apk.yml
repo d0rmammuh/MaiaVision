@@ -58,11 +58,25 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Prepare Direct Release APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.version.outputs.apk_file }}"
+      - name: Assemble APK (Signed Release if Secrets set, else Debug)
+        env:
+          RELEASE_STORE_BASE64: ${{ secrets.RELEASE_STORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${RELEASE_STORE_BASE64:-}" ] && [ -n "${RELEASE_STORE_PASSWORD:-}" ] && [ -n "${RELEASE_KEY_ALIAS:-}" ] && [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
+            echo "$RELEASE_STORE_BASE64" | base64 -d > "$RUNNER_TEMP/maia_release.jks"
+            export RELEASE_STORE_FILE="$RUNNER_TEMP/maia_release.jks"
+            ./gradlew assembleRelease --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk "${{ steps.version.outputs.apk_file }}"
+            echo "Built R8-optimized Signed Release APK"
+          else
+            ./gradlew assembleDebug --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.version.outputs.apk_file }}"
+            echo "Built Debug APK (configure RELEASE_STORE_BASE64 secrets for Signed Release)"
+          fi
 
       - name: Publish Direct APK to GitHub Releases
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
