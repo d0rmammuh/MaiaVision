@@ -449,8 +449,9 @@ object OpeningBook {
         avoidUcis: Set<String> = emptySet()
     ): BookChoice? {
         if (uciMoves.size >= maxPlies) return null
+        if (!historyMatchesBoard(uciMoves, board)) return null
         val prefix = uciMoves.joinToString(" ")
-        val byPrefix = if (historyMatchesBoard(uciMoves, board)) index.prefixNextMoves[prefix] else null
+        val byPrefix = index.prefixNextMoves[prefix]
         val byTrans = index.transpositionNextMoves[placementAndTurnKey(board)]
         val options = if (!byPrefix.isNullOrEmpty()) byPrefix else byTrans
         if (options.isNullOrEmpty()) return null

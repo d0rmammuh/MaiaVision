@@ -71,7 +71,7 @@ jobs:
           cargo install cargo-ndk --locked
           cargo test --manifest-path rust/maia_core/Cargo.toml
           mkdir -p app/src/main/jniLibs/arm64-v8a
-          cargo ndk -t arm64-v8a -o app/src/main/jniLibs build --manifest-path rust/maia_core/Cargo.toml --release
+          (cd rust/maia_core && cargo ndk -t arm64-v8a -o ../../app/src/main/jniLibs build --release)
           ls -lh app/src/main/jniLibs/arm64-v8a/libmaia_rust_core.so
 
       - name: Export dynamic app version
