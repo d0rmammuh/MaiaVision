@@ -386,8 +386,8 @@ class EngineCoordinator(
             timestampMs = System.currentTimeMillis()
         )
 
-        // v35.0: Pure Maia-3 (Blunder Shield removed; TrueHumanAccuracyEngine handles natural Elo oversight)
-        var result = base
+        // v35.1: Visual-Only Blunder Alert (flags blunder arrows with animation; NEVER shields or reorders moves!)
+        var result = if (prefs.blunderShieldEnabled) computeVisualBlunderAlerts(board, base, prefs) else base
 
         // Maia predicted opponent reply used as fallback threat indicator when it wins material or gives check.
         val bestSafe = result.maiaTopMoves.firstOrNull { it.move !in result.blunderMoves } ?: result.maiaTopMoves.firstOrNull()
@@ -420,58 +420,32 @@ class EngineCoordinator(
     }
 
     /**
-     * Maia Value + exact board-rule Blunder Shield. Soft flags scale by target ELO & human realism;
-     * hard flags are immediate checkmate loss or net hanging material. Never leaves zero options.
+     * v35.1 Visual-Only Blunder Alert: annotates blunder candidates for the animated board alert
+     * WITHOUT shielding, reordering maiaTopMoves, or blocking bot moves.
      */
-    private fun applyMaiaBlunderShield(
+    private fun computeVisualBlunderAlerts(
         board: ChessBoard,
         res: AnalysisResult,
         prefs: OverlayPreferences = OverlayPreferences()
     ): AnalysisResult {
         if (res.maiaTopMoves.isEmpty()) return res
-        val evalForDrop = if (res.maiaLookaheadTwoPly.isNotEmpty()) res.maiaLookaheadTwoPly else res.maiaMoveWinProbs
+        val evalForDrop = res.maiaMoveWinProbs
         val bestWin = evalForDrop.values.maxOrNull()
         val totalPieces = (0..63).count { board.pieceAtIndex(it) != null }
-        val baseDrop = if (totalPieces <= 10) 0.095f else 0.130f
-        val eloSlack = when {
-            prefs.maiaElo1 >= 1900 -> -(((prefs.maiaElo1.coerceIn(1900, 2400) - 1900) / 500f) * 0.045f + 0.020f)
-            prefs.humanAccuracyGovernor && prefs.maiaElo1 <= 1700 -> ((1700 - prefs.maiaElo1.coerceIn(700, 1700)) / 1000f) * 0.055f
-            else -> 0f
-        }
-        val intensitySlack = if (prefs.humanAccuracyGovernor && prefs.maiaElo1 < 1950) {
-            ((prefs.humanRealismIntensityPct.coerceIn(50, 150) - 100) / 100f) * 0.035f -
-                (prefs.humanAccuracyBiasPct.coerceIn(-12, 12) / 100f) * 0.35f
-        } else 0f
-        val dropThreshold = (baseDrop + eloSlack + intensitySlack).coerceIn(0.060f, 0.21f)
-
-        val originalTop = res.maiaTopMoves.first().move
+        val dropThreshold = if (totalPieces <= 10) 0.12f else 0.16f
         val blunderMap = LinkedHashMap<Move, String>(5)
-
         res.maiaTopMoves.forEach { rec ->
-            val reason = evaluateMaiaMoveRisk(board, rec.move, evalForDrop[rec.move] ?: res.maiaMoveWinProbs[rec.move], bestWin, dropThreshold, prefs.maiaElo1)
+            val reason = evaluateMaiaMoveRisk(
+                board = board,
+                move = rec.move,
+                moveWin = evalForDrop[rec.move],
+                bestWin = bestWin,
+                dropThreshold = dropThreshold,
+                elo = prefs.maiaElo1
+            )
             if (reason != null) blunderMap[rec.move] = reason
         }
-        if (blunderMap.isEmpty()) return res
-
-        var reordered = res.maiaTopMoves.sortedBy { if (blunderMap.containsKey(it.move)) 1 else 0 }
-        if (reordered.none { !blunderMap.containsKey(it.move) }) {
-            val fallback = reordered.firstOrNull { blunderMap[it.move]?.startsWith("Mate in 1") == false }
-                ?: reordered.first()
-            blunderMap.remove(fallback.move)
-            reordered = reordered.sortedBy { if (blunderMap.containsKey(it.move)) 1 else 0 }
-        }
-
-        val originalReason = blunderMap[originalTop]
-        val originalUnsafe = if (originalReason != null) originalTop else null
-
-        return res.copy(
-            maiaTopMoves = reordered,
-            maia1 = reordered.firstOrNull() ?: res.maia1,
-            blunderShieldTriggered = originalUnsafe != null,
-            shieldedMaiaMove = originalUnsafe,
-            shieldReason = originalReason,
-            blunderMoves = blunderMap
-        )
+        return if (blunderMap.isEmpty()) res else res.copy(blunderMoves = blunderMap)
     }
 
     private fun evaluateMaiaMoveRisk(

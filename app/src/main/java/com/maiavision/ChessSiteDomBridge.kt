@@ -971,6 +971,11 @@ internal object ChessSiteDomBridge {
             tick(true);
           };
           setInterval(function() { tick(false); }, 650);
+          setInterval(function() {
+            if (document.visibilityState === 'visible' && (Date.now() - lastTickRunAt) > 3800) {
+              tick(true);
+            }
+          }, 4000);
           function scheduleObservedTick() {
             if (observerTimer !== null || rafPending) return;
             var wait = Math.max(16, 75 - (Date.now() - lastTickRunAt));

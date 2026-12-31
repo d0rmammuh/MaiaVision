@@ -92,4 +92,55 @@ class V350TrueHumanAccuracyEngineTest {
         }
         assertTrue("Deep spikes must be capped <= 4 per game, got $spikes", spikes <= 4)
     }
+
+    @Test
+    fun winningPositionAvoidsThreefoldRepetition() {
+        val board = ChessBoard.startingPosition()
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val nf3 = Move.fromUci("g1f3")!!
+        val e4 = Move.fromUci("e2e4")!!
+        val repKeyNf3 = board.applyMove(nf3).repetitionKey()
+        val counts = mapOf(repKeyNf3 to 2) // playing g1f3 triggers 3-fold draw
+
+        val analysis = AnalysisResult(
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, nf3, "75%", probability = 0.75f),
+            maiaTopMoves = listOf(
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, nf3, "75%", probability = 0.75f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "20%", probability = 0.20f)
+            ),
+            maiaMoveWinProbs = mapOf(nf3 to 0.78f, e4 to 0.76f) // clearly winning!
+        )
+        val session = TrueHumanGameSession(Random(11))
+        val cfg = TrueHumanConfig(enabled = true, targetAccuracyPct = 80)
+        repeat(10) { idx ->
+            val pick = session.selectMove(board, analysis, cfg, legal, recentPositionCounts = counts, rng = Random(idx + 1))
+            assertNotNull(pick)
+            assertNotEquals("Winning position must avoid 3-fold repetition", nf3, pick!!.move)
+        }
+    }
+
+    @Test
+    fun losingPositionTakesThreefoldRepetitionDraw() {
+        val board = ChessBoard.startingPosition()
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val nf3 = Move.fromUci("g1f3")!!
+        val e4 = Move.fromUci("e2e4")!!
+        val repKeyNf3 = board.applyMove(nf3).repetitionKey()
+        val counts = mapOf(repKeyNf3 to 2) // playing g1f3 saves a draw!
+
+        val analysis = AnalysisResult(
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "65%", probability = 0.65f),
+            maiaTopMoves = listOf(
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "65%", probability = 0.65f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, nf3, "25%", probability = 0.25f)
+            ),
+            maiaMoveWinProbs = mapOf(e4 to 0.20f, nf3 to 0.22f) // clearly losing!
+        )
+        val session = TrueHumanGameSession(Random(19))
+        val cfg = TrueHumanConfig(enabled = true, targetAccuracyPct = 80)
+        val pick = session.selectMove(board, analysis, cfg, legal, recentPositionCounts = counts, rng = Random(5))
+        assertNotNull(pick)
+        assertEquals("Losing position should take 3-fold repetition draw", nf3, pick!!.move)
+        assertEquals("Draw Save", pick.reasonTag)
+    }
 }

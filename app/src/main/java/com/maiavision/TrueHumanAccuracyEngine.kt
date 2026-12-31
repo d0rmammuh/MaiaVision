@@ -303,7 +303,8 @@ class TrueHumanGameSession(
         val isCapture: Boolean,
         val isObviousRecapture: Boolean,
         val isMateInOne: Boolean,
-        val continuesPlan: Boolean
+        val continuesPlan: Boolean,
+        val repCountAfter: Int
     )
     private val moveAccuracies = ArrayList<Float>(64)
     private var gameTargetOffsetPct: Float = drawGameOffset(random)
@@ -346,6 +347,7 @@ class TrueHumanGameSession(
         config: TrueHumanConfig,
         legalMoves: List<Move> = MoveGenerator.generateLegalMoves(board),
         opponentLastTo: Square? = null,
+        recentPositionCounts: Map<String, Int> = emptyMap(),
         rng: Random = random
     ): TrueHumanMoveDecision? {
         if (legalMoves.isEmpty()) return null
@@ -395,6 +397,9 @@ class TrueHumanGameSession(
             val isObvRecap = opponentLastTo != null && mv.to == opponentLastTo && TrueHumanAccuracyEngine.pieceValue(captured) >= 3
             val uci = mv.toUci()
             val contPlan = activePlanPvUcis.any { it.equals(uci, ignoreCase = true) }
+            val repAfter = if (recentPositionCounts.isNotEmpty()) {
+                (recentPositionCounts[after.repetitionKey()] ?: 0) + 1
+            } else 1
             Candidate(
                 move = mv,
                 policy = pol,
@@ -405,15 +410,47 @@ class TrueHumanGameSession(
                 isCapture = isCap,
                 isObviousRecapture = isObvRecap,
                 isMateInOne = isM1,
-                continuesPlan = contPlan
+                continuesPlan = contPlan,
+                repCountAfter = repAfter
             )
         }
 
-        // 1. Trivial / Obvious Human Guard: never miss Mate-in-1 or obvious Queen/Rook recapture
+        // 1. Trivial / Obvious Human Guard: never miss Mate-in-1
         candidates.firstOrNull { it.isMateInOne }?.let { m1 ->
             return finalizeChoice(m1.move, 100f, AccuracyControllerState.FLOW, m1.continuesPlan, analysis, "Mate #1")
         }
-        val topPol = candidates.maxByOrNull { it.policy }!!
+
+        // 1b. Losing Perpetual / 3-Fold Draw Saver: when clearly losing (<= 35% win prob), take a 3-fold draw!
+        if (recentPositionCounts.isNotEmpty() && bestWinProb <= 0.35f) {
+            val drawMove = candidates.firstOrNull { it.repCountAfter >= 3 }?.move
+                ?: legalMoves.firstOrNull { lm ->
+                    (recentPositionCounts[board.applyMove(lm).repetitionKey()] ?: 0) >= 2
+                }
+            if (drawMove != null) {
+                return finalizeChoice(drawMove, 100f, AccuracyControllerState.FLOW, false, analysis, "Draw Save")
+            }
+        }
+
+        // 1c. Winning 3-Fold Repetition Guard: when ahead (>= 56% win prob), NEVER throw away a win to 3-fold draw!
+        val activeCandidates = if (recentPositionCounts.isNotEmpty() && bestWinProb >= 0.56f) {
+            val nonThreefold = candidates.filter { it.repCountAfter < 3 }
+            if (nonThreefold.isNotEmpty()) {
+                nonThreefold
+            } else {
+                // Every Maia candidate repeats -> pick safest non-repeating legal move
+                val nonRepLegal = legalMoves.firstOrNull { lm ->
+                    (recentPositionCounts[board.applyMove(lm).repetitionKey()] ?: 0) < 2
+                }
+                if (nonRepLegal != null) {
+                    return finalizeChoice(nonRepLegal, 92f, AccuracyControllerState.FLOW, false, analysis, "Anti-Repeat")
+                }
+                candidates
+            }
+        } else {
+            candidates
+        }
+
+        val topPol = activeCandidates.maxByOrNull { it.policy }!!
         if (topPol.isObviousRecapture && topPol.policy >= 0.55f) {
             return finalizeChoice(topPol.move, topPol.moveAcc, AccuracyControllerState.FLOW, topPol.continuesPlan, analysis, "Recapture")
         }
@@ -434,7 +471,7 @@ class TrueHumanGameSession(
         // 3. Probabilistic Oversight for catastrophic blunders (Elo-calibrated, NOT a 100% hard robot block)
         val effElo = TrueHumanAccuracyEngine.recommendedMaiaEloForAccuracy(cfg.targetAccuracyPct)
         val blunderAvoidProb = ((effElo - 800) / 1200f).coerceIn(0.40f, 0.96f)
-        val plausibleBase = candidates.filter { it.policy >= 0.07f }.ifEmpty { listOf(topPol) }
+        val plausibleBase = activeCandidates.filter { it.policy >= 0.07f }.ifEmpty { listOf(topPol) }
         val safePool = plausibleBase.filter { cand ->
             val isCatastrophic = cand.winLossPct >= 24f && cand.move != topPol.move
             if (!isCatastrophic) true else rng.nextFloat() > blunderAvoidProb
@@ -517,6 +554,7 @@ class TrueHumanGameSession(
         }
         return weightedSample(nucleus, rng) { c ->
             var w = c.policy.toDouble()
+            if (c.repCountAfter >= 2 && c.winProb >= 0.56f) w *= 0.30
             // Plan / Intent Persistence: gentle natural preference for continuing Maia's 3-4 ply idea
             if (c.continuesPlan) w *= 1.18
             // Archetype flavor without ever overriding human plausibility

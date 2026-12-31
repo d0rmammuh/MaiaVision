@@ -344,7 +344,6 @@ internal fun ProSettingsDrawer(
     onToggleSystemHealthModule: (String) -> Unit = {},
     onAdjustMaiaElo1: (Int) -> Unit = {},
     onSetHumanAccuracyBias: (Int) -> Unit = {},
-    onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
     onSetOpeningBookMode: (String) -> Unit = {},
     onApplyDisplayProfile: (String) -> Unit = {},
@@ -355,7 +354,6 @@ internal fun ProSettingsDrawer(
     onDeleteNamedDeviceProfile: (String) -> Unit = {},
     onExportDeviceProfileFile: () -> Unit = {},
     onImportDeviceProfileFile: () -> Unit = {},
-    onTogglePureMaiaRaw: (Boolean) -> Unit = {},
     onUpdateTrueHumanConfig: (TrueHumanConfig) -> Unit = {},
     onDragPanelDelta: (Float, Float) -> Unit = { _, _ -> },
     onDragPanelEnd: () -> Unit = {},
@@ -755,11 +753,9 @@ internal fun ProSettingsDrawer(
                                 onToggleHumanTouchPhysics = onToggleHumanTouchPhysics,
                                 onToggleHumanAccuracyGovernor = onToggleHumanAccuracyGovernor,
                                 onSetHumanAccuracyBias = onSetHumanAccuracyBias,
-                                onSetHumanRealismIntensity = onSetHumanRealismIntensity,
                                 onApplyRealismPreset = onApplyRealismPreset,
                                 onSetOpeningBookMode = onSetOpeningBookMode,
                                 onOpenEngineTab = { onSelectTab(1) },
-                                onTogglePureMaiaRaw = onTogglePureMaiaRaw,
                                 onUpdateTrueHumanConfig = onUpdateTrueHumanConfig
                             )
 
@@ -1963,6 +1959,35 @@ private fun LazyListScope.proEngineTabItems(
                     )
                 }
             }
+        }
+    }
+
+    // 3. Pure Maia-3 Neural Status & Visual Blunder Alert (Zero Shield!)
+    item(key = "engine_pure_maia_alerts") {
+        val pal = LocalMvPalette.current
+        val bn = LocalAppBn.current
+        ProSectionCard(
+            heading = if (bn) "Pure Maia-3 ও ভিজ্যুয়াল অ্যালার্ট" else "Pure Maia-3 & Visual Alerts",
+            headerAction = {
+                MvBadge(
+                    text = if (state.maiaDiagnostics.isLoaded) "1-PLY · ${state.maiaDiagnostics.lastInferenceMs}ms" else "1-PLY PURE",
+                    color = pal.success
+                )
+            }
+        ) {
+            ProSettingRow(
+                title = if (bn) "ভিজ্যুয়াল ব্লান্ডার অ্যালার্ট (শিল্ড ছাড়া)" else "Visual Blunder Alert (No Shield)",
+                description = if (bn) "কোনো চাল ব্লান্ডার হলে বোর্ডে অ্যানিমেটেড লাল অ্যালার্ট দেখাবে, কিন্তু কোনো চাল ব্লক বা পরিবর্তন করবে না।"
+                    else "Shows animated red blunder warning on board arrows without shielding or altering moves.",
+                icon = Icons.Rounded.Warning,
+                iconTint = pal.danger,
+                checked = state.prefs.blunderShieldEnabled,
+                onToggle = {
+                    onTogglePref { p ->
+                        p.copy(blunderShieldEnabled = !p.blunderShieldEnabled, botBlunderGuard = false)
+                    }
+                }
+            )
         }
     }
 
@@ -3669,11 +3694,9 @@ private fun LazyListScope.proBotTabItems(
     onToggleHumanTouchPhysics: () -> Unit = {},
     onToggleHumanAccuracyGovernor: () -> Unit = {},
     onSetHumanAccuracyBias: (Int) -> Unit = {},
-    onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
     onSetOpeningBookMode: (String) -> Unit = {},
     onOpenEngineTab: () -> Unit = {},
-    onTogglePureMaiaRaw: (Boolean) -> Unit = {},
     onUpdateTrueHumanConfig: (TrueHumanConfig) -> Unit = {}
 ) {
     val bn = state.uiLanguageBn
@@ -3897,6 +3920,9 @@ private fun LazyListScope.proBotTabItems(
                     uiLanguageBn = bn,
                     onUpdateConfig = onUpdateTrueHumanConfig
                 )
+            }
+            item(key = "true_human_safeguards_panel") {
+                TrueHumanSafeguardsCard(uiLanguageBn = bn)
             }
         }
 

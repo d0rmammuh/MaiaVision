@@ -195,7 +195,6 @@ internal fun WebStudioHudOverlay(
     onToggleSystemHealthModule: (String) -> Unit = {},
     onAdjustMaiaElo1: (Int) -> Unit = {},
     onSetHumanAccuracyBias: (Int) -> Unit = {},
-    onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
     onSetOpeningBookMode: (String) -> Unit = {},
     onApplyDisplayProfile: (String) -> Unit = {},
@@ -223,7 +222,6 @@ internal fun WebStudioHudOverlay(
     onDeleteNamedDeviceProfile: (String) -> Unit = {},
     onExportDeviceProfileFile: () -> Unit = {},
     onImportDeviceProfileFile: () -> Unit = {},
-    onTogglePureMaiaRaw: (Boolean) -> Unit = {},
     onUpdateTrueHumanConfig: (TrueHumanConfig) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
@@ -918,7 +916,6 @@ internal fun WebStudioHudOverlay(
                         onToggleSystemHealthModule = onToggleSystemHealthModule,
                         onAdjustMaiaElo1 = onAdjustMaiaElo1,
                         onSetHumanAccuracyBias = onSetHumanAccuracyBias,
-                        onSetHumanRealismIntensity = onSetHumanRealismIntensity,
                         onApplyRealismPreset = onApplyRealismPreset,
                         onSetOpeningBookMode = onSetOpeningBookMode,
                         onApplyDisplayProfile = onApplyDisplayProfile,
@@ -929,7 +926,6 @@ internal fun WebStudioHudOverlay(
                         onDeleteNamedDeviceProfile = onDeleteNamedDeviceProfile,
                         onExportDeviceProfileFile = onExportDeviceProfileFile,
                         onImportDeviceProfileFile = onImportDeviceProfileFile,
-                        onTogglePureMaiaRaw = onTogglePureMaiaRaw,
                         onUpdateTrueHumanConfig = onUpdateTrueHumanConfig,
                         onDragPanelDelta = { dx, dy ->
                             val oW = overlaySize.width.toFloat().coerceAtLeast(360f)

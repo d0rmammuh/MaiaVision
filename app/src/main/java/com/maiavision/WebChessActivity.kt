@@ -238,7 +238,6 @@ class WebChessActivity : ComponentActivity() {
     private var lastHudAnalysisSignature: String = ""
     private var wasInOpeningBookLastTurn: Boolean = false
     private var lastKnownWinProb: Float? = null
-    private var tiltMomentum: Float = 0f
     private val fastMoveTimestamps = ArrayDeque<Long>()
     private var antiTiltJob: Job? = null
     private var defenseHideJob: Job? = null
@@ -255,7 +254,6 @@ class WebChessActivity : ComponentActivity() {
     private var lastSelectedComplexityScore: Int = 25
     private var pendingMoveComplexityScore: Int = 25
     private var activeTimeControlBucket: TimeControlBucket = TimeControlBucket.BLITZ
-    private var postTankFastFollowupsRemaining: Int = 0
     private var autoNextMatchJob: Job? = null
     private var gameOverHandledForFen: String? = null
     private var consecutiveAutoGamesPlayed: Int = 0
@@ -1041,13 +1039,6 @@ class WebChessActivity : ComponentActivity() {
                             markLiveAdapted(botUiText("Accuracy Offset $signed", "অ্যাকুরেসি অফসেট $signed"))
                             scheduleLiveTuningAdaptation(reanalyze = false, persistBot = true, debounceMs = 150L)
                         },
-                        onSetHumanRealismIntensity = { intensity ->
-                            val v = intensity.coerceIn(50, 150)
-                            updateBotPrefs(persist = false) { it.copy(humanRealismIntensityPct = v) }
-                            updateHudFromAnalysis(lastAnalysis)
-                            markLiveAdapted(botUiText("Realism $v%", "রিয়েলিজম $v%"))
-                            scheduleLiveTuningAdaptation(reanalyze = false, persistBot = true, debounceMs = 150L)
-                        },
                         onApplyRealismPreset = { mode -> applyQuickRealismMode(mode) },
                         onSetOpeningBookMode = { mode ->
                             val clean = mode.uppercase()
@@ -1167,24 +1158,6 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onImportDeviceProfileFile = {
                             profileImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        },
-                        onTogglePureMaiaRaw = { enableRaw ->
-                            userModifiedPrefsBeforeInitialLoad = true
-                            val nextShield = !enableRaw
-                            currentPrefs = currentPrefs.copy(
-                                blunderShieldEnabled = nextShield,
-                                botBlunderGuard = nextShield
-                            )
-                            hudState = hudState.copy(prefs = currentPrefs)
-                            lifecycleScope.launch {
-                                prefsRepo.setArrowVisibility(blunderShieldEnabled = nextShield)
-                                prefsRepo.setBotConfig(botBlunderGuard = nextShield)
-                                triggerProfileAutoSave()
-                            }
-                            showShortcutToast(
-                                if (enableRaw) botUiText("Pure Maia-3 Raw: ON (Shield OFF)", "Pure Maia-3 Raw: চালু")
-                                else botUiText("Maia Blunder Shield: ON", "Maia Blunder Shield: চালু")
-                            )
                         },
                         onUpdateTrueHumanConfig = { updated ->
                             val cleanCfg = updated.clamped()
@@ -1558,17 +1531,6 @@ class WebChessActivity : ComponentActivity() {
                     else easyMoveAccuracies.add(lastAcc)
                 }
 
-                tiltMomentum = if (isTrackedSide) {
-                    when (cls) {
-                        MoveClassification.BRILLIANT, MoveClassification.GREAT -> (tiltMomentum * 0.6f + 0.45f).coerceIn(-1f, 1f)
-                        MoveClassification.BEST, MoveClassification.EXCELLENT -> (tiltMomentum * 0.7f + 0.15f).coerceIn(-1f, 1f)
-                        MoveClassification.MISTAKE -> (tiltMomentum * 0.6f - 0.35f).coerceIn(-1f, 1f)
-                        MoveClassification.BLUNDER, MoveClassification.MISS -> (tiltMomentum * 0.5f - 0.55f).coerceIn(-1f, 1f)
-                        else -> (tiltMomentum * 0.8f).coerceIn(-1f, 1f)
-                    }
-                } else {
-                    if (cls == MoveClassification.BLUNDER) (tiltMomentum * 0.6f + 0.30f).coerceIn(-1f, 1f) else tiltMomentum
-                }
 
                 if (lastMoveToSquare == targetSquare && lastPlayedUci == playedMove.toUci()) {
                     activeMoveBadge = LiveMoveBadge(
@@ -2206,10 +2168,10 @@ class WebChessActivity : ComponentActivity() {
             res.dualEloAgreedOnTop && res.maiaTopMoves.isNotEmpty() -> "Dual-ELO Agreed"
             else -> null
         }
-        val tiltBadge = when {
-            tiltMomentum <= -0.35f -> botUiText("⚡ Calm Guard", "⚡ শান্ত গার্ড")
-            tiltMomentum >= 0.45f -> botUiText("🔥 Flow State", "🔥 ছন্দে আছে")
-            else -> null
+        val tiltBadge = when (trueHumanSession.liveStats(hudState.trueHumanConfig).controllerState) {
+            AccuracyControllerState.LOCK_IN -> botUiText("🎯 Focus", "🎯 ফোকাসড")
+            AccuracyControllerState.FLOW -> botUiText("🔥 Flow", "🔥 ফ্লো")
+            AccuracyControllerState.RELAX -> null
         }
         val diag = engineCoordinator.getMaiaDiagnostics()
         val accWhite = effectiveAccuracySideIsWhite()
@@ -2453,7 +2415,6 @@ class WebChessActivity : ComponentActivity() {
         smoothedEvalWhiteCp = null
         wasInOpeningBookLastTurn = false
         lastKnownWinProb = null
-        tiltMomentum = 0f
         fastMoveTimestamps.clear()
         botMoveDelaysMs.clear()
         gamePositionCounts.clear()
@@ -2477,7 +2438,6 @@ class WebChessActivity : ComponentActivity() {
         autoNextMatchJob?.cancel()
         autoNextMatchJob = null
         gameOverHandledForFen = null
-        postTankFastFollowupsRemaining = 0
         botActiveTurnFenKey = null
         botActiveTurnStartedAtMs = 0L
         unconfirmedRecoveryFen = null
@@ -2688,7 +2648,6 @@ class WebChessActivity : ComponentActivity() {
         lastMoveToSquare = null
         activeMoveBadge = null
         prevEvalWhiteCp = null
-        tiltMomentum = 0f
         fastMoveTimestamps.clear()
         botMoveDelaysMs.clear()
         botMovesPlayedCount = 0
@@ -3731,7 +3690,8 @@ class WebChessActivity : ComponentActivity() {
                 board = current,
                 analysis = res,
                 config = hudState.trueHumanConfig,
-                opponentLastTo = lastMoveToSquare
+                opponentLastTo = lastMoveToSquare,
+                recentPositionCounts = gamePositionCounts
             ) ?: return false
             hudState = hudState.copy(trueHumanLiveStats = trueHumanSession.liveStats(hudState.trueHumanConfig))
             val selected = decision.move
@@ -3870,11 +3830,6 @@ class WebChessActivity : ComponentActivity() {
                 ownClockMs = myClockMs,
                 isBullet = fastBullet
             )
-            if (timing.triggeredThinkSpike) {
-                postTankFastFollowupsRemaining = 2
-            } else if (postTankFastFollowupsRemaining > 0) {
-                postTankFastFollowupsRemaining--
-            }
             val floorMs = when {
                 myClockMs in 1L..4_999L -> 25L
                 fastBullet -> tcProfile.minDelayMs.toLong().coerceAtLeast(35L)
@@ -3917,7 +3872,8 @@ class WebChessActivity : ComponentActivity() {
             analysis = res,
             config = thCfg,
             legalMoves = legalMoves,
-            opponentLastTo = lastMoveToSquare
+            opponentLastTo = lastMoveToSquare,
+            recentPositionCounts = gamePositionCounts
         )
         if (decision != null) {
             hudState = hudState.copy(trueHumanLiveStats = trueHumanSession.liveStats(thCfg))
@@ -3957,11 +3913,6 @@ class WebChessActivity : ComponentActivity() {
             ownClockMs = myClockMs,
             isBullet = fastBullet
         )
-        if (timing.triggeredThinkSpike) {
-            postTankFastFollowupsRemaining = 2
-        } else if (postTankFastFollowupsRemaining > 0) {
-            postTankFastFollowupsRemaining--
-        }
         val floorMs = when {
             myClockMs in 1L..4_999L -> 25L
             fastBullet -> tcProfile.minDelayMs.toLong().coerceAtLeast(35L)
@@ -6207,8 +6158,7 @@ class WebChessActivity : ComponentActivity() {
             prevEvalWhiteCp = 25
             pendingBadgeEval = false
             pendingMoveComplexityScore = 25
-            tiltMomentum = 0f
-            arrowCanvas.triggerMoveTrailAndRipple(null, null, dramatic = false)
+                arrowCanvas.triggerMoveTrailAndRipple(null, null, dramatic = false)
         } else if (prevBoard != null && !samePiecePlacement(prevBoard, parsed)) {
             lastMovedByColor = parsed.sideToMove.opposite()
             lastMoveToSquare = transitionMove?.to ?: findChangedDestinationSquare(prevBoard, parsed)
