@@ -441,7 +441,7 @@ class EngineCoordinator(
                 moveWin = evalForDrop[rec.move],
                 bestWin = bestWin,
                 dropThreshold = dropThreshold,
-                elo = prefs.maiaElo1
+                targetElo = prefs.maiaElo1
             )
             if (reason != null) blunderMap[rec.move] = reason
         }
