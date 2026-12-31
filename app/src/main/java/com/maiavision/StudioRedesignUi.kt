@@ -94,7 +94,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
@@ -3402,7 +3402,7 @@ private fun LazyListScope.proDisplayTabItems(
                         title = if (bn) "লিকুইড Eval Bar ও Passed Pawn রানওয়ে" else "Liquid Eval Bar & Pawn Promotion Runway",
                         description = if (bn) "মেটালিক Eval Bar স্পার্ক + প্রমোশন স্কয়ারে অ্যানিমেটেড শেভরন পথ"
                             else "Liquid mercury Eval Bar sparks + marching chevrons for passed pawns",
-                        icon = Icons.Rounded.TrendingUp,
+                        icon = Icons.AutoMirrored.Rounded.TrendingUp,
                         iconTint = pal.success,
                         checked = state.prefs.liquidEvalBarEnabled && state.prefs.passedPawnRunwayEnabled,
                         guide = SettingGuideInfo(
@@ -4120,7 +4120,7 @@ private fun LazyListScope.proBotTabItems(
                         title = if (bn) "টিল্ট ও ফ্লো মোমেন্টাম" else "Tilt & Flow Momentum",
                         description = if (bn) "বড় ভুলের পর ২–৩ চাল হালকা চাপ ও টানা ভালো চালে কনফিডেন্স"
                             else "Brief realistic dip after a blunder & steady focus on a strong streak",
-                        icon = Icons.Rounded.TrendingUp,
+                        icon = Icons.AutoMirrored.Rounded.TrendingUp,
                         iconTint = pal.warning,
                         checked = state.prefs.tiltFlowMomentumEnabled,
                         guide = SettingGuideInfo(

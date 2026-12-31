@@ -90,8 +90,8 @@ internal data class GameRealismSession(
     companion object {
         fun startNew(
             persona: HumanPersona = HumanPersona.BALANCED,
-            maxVariancePct: Int = 6,
-            random: kotlin.random.Random = kotlin.random.Random.Default
+            random: kotlin.random.Random = kotlin.random.Random.Default,
+            maxVariancePct: Int = 6
         ): GameRealismSession {
             val bound = maxVariancePct.coerceIn(0, 6)
             if (bound == 0) return GameRealismSession(persona = persona, gameFormOffsetPct = 0)

@@ -39,10 +39,11 @@ class V310TrapAndFxTest {
         val trapMove = Move.fromUci("f1c4")!!
         val oppBlunder = Move.fromUci("g8f6")!! // Legal human reply that walks straight into Qxf7#!
         val rec = EngineMoveRecommendation(
-            move = trapMove,
-            probability = 0.48f,
             source = EngineSource.MAIA_ELO_1,
-            eloLabel = 1500
+            move = trapMove,
+            tagText = "1500",
+            probability = 0.48f,
+            elo = 1500
         )
         val candEval = MaiaCandidateEvaluation(
             move = trapMove,
