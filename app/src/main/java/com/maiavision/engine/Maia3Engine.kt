@@ -10,14 +10,17 @@ import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
 import com.maiavision.chess.WdlProbs
 import com.maiavision.chess.Color
+import com.maiavision.chess.MaiaReviewBoardEval
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.Piece
 import com.maiavision.chess.PieceType
 import com.maiavision.chess.Square
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.nio.FloatBuffer
@@ -25,6 +28,7 @@ import java.nio.IntBuffer
 import java.nio.LongBuffer
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -46,8 +50,8 @@ import kotlin.math.roundToInt
  * 5. Policy output (`logits_move` / `policy`):
  *    - 4352-class Maia-3 move vocabulary:
  *      * Indices 0..4095: base moves `fromIdx * 64 + toIdx` (non-promotions & queen promotions)
- *      * Indices 4096..4351: 256 promotion entries `(promoPieceOffset * 64 + fromFile * 8 + toFile)`
- *        or explicit underpromotion slots matching CSSLab/maia3 `get_all_possible_moves`.
+ *      * Indices 4096..4351: 256 promotion entries `4096 + (fromFile * 8 + toFile) * 4 + {Q=0, R=1, B=2, N=3}`
+ *        matching CSSLab/maia3 `get_all_possible_moves`.
  *    - Illegal moves are masked to -Inf using MoveGenerator before numerically stable softmax.
  */
 data class MaiaDiagnosticsSnapshot(
@@ -86,7 +90,23 @@ data class MaiaCandidateEvaluation(
     val opponentReply: Move?
 )
 
-/** Pure policy/value blend used by Human Lookahead; kept separate for direct unit testing. */
+/** Full output of one Human Lookahead pass so Pass-1 value/reply results are reused, never recomputed. */
+data class MaiaLookaheadOutcome(
+    val ranked: List<EngineMoveRecommendation>,
+    val combinedScores: Map<Move, Float>,
+    val twoPlyValues: Map<Move, Float>,
+    val onePlyWinProbs: Map<Move, Float>,
+    val candidateEvaluations: List<MaiaCandidateEvaluation>
+)
+
+/**
+ * Pure policy/value blend used by Human Lookahead; kept separate for direct unit testing.
+ * Human intuition model:
+ * - Policy ratio uses a gentle curve so near-tied intuitive choices stay competitive without cliff drops.
+ * - Value signal is centred at absolute 0.5 expected score with bounded sensitivity (never min-max
+ *   stretched: a 1% win-chance gap is no longer exaggerated into a 100% relative swing).
+ * - User's Policy Intuition slider is honoured as-is (no hidden endgame cap override).
+ */
 internal object MaiaScoringPolicy {
     fun blendCandidate(
         policyProbability: Float,
@@ -97,23 +117,21 @@ internal object MaiaScoringPolicy {
         policyWeightPct: Int,
         isEndgame: Boolean = false
     ): Float {
-        val userPolicy = policyWeightPct.coerceIn(55, 85) / 100f
-        val policyWeight = if (isEndgame) minOf(userPolicy, 0.60f) else userPolicy
+        val policyWeight = policyWeightPct.coerceIn(40, 90) / 100f
         val valueWeight = 1f - policyWeight
-        val polNorm = (policyProbability.coerceAtLeast(0.01f) / maxPolicy.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
-        val spread = maxValue - minValue
-        val valNorm = if (spread >= 0.03f) {
-            ((valueScore - minValue) / spread).coerceIn(0f, 1f)
-        } else {
-            (valueScore / maxValue.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
-        }
-        return policyWeight * polNorm + valueWeight * valNorm
+        val polRatio = (policyProbability.coerceAtLeast(0.005f) / maxPolicy.coerceAtLeast(0.005f)).coerceIn(0f, 1f)
+        val polHuman = polRatio.toDouble().pow(0.85).toFloat()
+        val valueGain = if (isEndgame) 3.4f else 3.0f
+        val valSignal = (0.5f + (valueScore - 0.5f) * valueGain).coerceIn(0f, 1f)
+        return policyWeight * polHuman + valueWeight * valSignal
     }
 }
 
 class Maia3Engine : AutoCloseable {
 
     private val mutex = Mutex()
+    private val diagLock = Any()
+    @Volatile private var isDisposing: Boolean = false
     private var ortEnv: OrtEnvironment? = null
     private var session: OrtSession? = null
     private var loadedModelPath: String? = null
@@ -143,7 +161,8 @@ class Maia3Engine : AutoCloseable {
     var modelSummary: String = "Unloaded"
         private set
 
-    fun getDiagnostics(): MaiaDiagnosticsSnapshot {
+    fun getDiagnostics(): MaiaDiagnosticsSnapshot = synchronized(diagLock) {
+        val loaded = session != null
         val eloDesc = buildList {
             selfEloInputName?.let { add(it) }
             oppoEloInputName?.let { add(it) }
@@ -152,14 +171,14 @@ class Maia3Engine : AutoCloseable {
         }
         val avgMs = if (totalInferences > 0) cumulativeInferenceMs / totalInferences else 0L
         val health = when {
-            !isLoaded && lastError != null -> "Error"
-            !isLoaded -> "Not Loaded"
+            !loaded && lastError != null -> "Error"
+            !loaded -> "Not Loaded"
             lastError != null -> "Warning"
             totalInferences > 0 -> "Healthy • Active"
             else -> "Loaded • Standby"
         }
-        return MaiaDiagnosticsSnapshot(
-            isLoaded = isLoaded,
+        MaiaDiagnosticsSnapshot(
+            isLoaded = loaded,
             fileName = loadedFileName,
             filePath = loadedModelPath ?: "",
             fileSizeBytes = loadedFileSizeBytes,
@@ -181,7 +200,7 @@ class Maia3Engine : AutoCloseable {
 
     suspend fun unloadModel() = mutex.withLock {
         closeInternal()
-        lastError = null
+        synchronized(diagLock) { lastError = null }
         modelSummary = "Unloaded"
     }
 
@@ -194,8 +213,10 @@ class Maia3Engine : AutoCloseable {
             elo1 = elo.coerceIn(600, 2600),
             elo2 = (elo + 200).coerceIn(600, 2600)
         )
-        if (res.maia1 == null && isLoaded && lastError == null) {
-            lastError = "Self-test returned no legal policy output"
+        synchronized(diagLock) {
+            if (res.maia1 == null && isLoaded && lastError == null) {
+                lastError = "Self-test returned no legal policy output"
+            }
         }
         return getDiagnostics()
     }
@@ -203,21 +224,24 @@ class Maia3Engine : AutoCloseable {
     suspend fun loadModel(
         modelFile: File,
         preferredThreads: Int = 4,
-        forceReload: Boolean = false
+        forceReload: Boolean = false,
+        allowXnnpack: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!modelFile.exists() || modelFile.length() < 1024L) {
-                lastError = "Model file missing or empty: ${modelFile.name}"
+                synchronized(diagLock) { lastError = "Model file missing or empty: ${modelFile.name}" }
                 return@withLock false
             }
             if (!forceReload && loadedModelPath == modelFile.absolutePath && session != null) return@withLock true
+            isDisposing = false
 
             closeInternal()
+            RootTurboManager.prewarmModelFilePageCache(modelFile)
             val isLargeModel = modelFile.length() > 100L * 1024L * 1024L
             val maxThreads = preferredThreads.coerceIn(2, 6)
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, maxThreads)
 
-            fun createWith(optLevel: OrtSession.SessionOptions.OptLevel, nThreads: Int, memPattern: Boolean, tryXnnpack: Boolean = true): OrtSession {
+            fun createWith(optLevel: OrtSession.SessionOptions.OptLevel, nThreads: Int, memPattern: Boolean, tryXnnpack: Boolean = allowXnnpack): OrtSession {
                 val env = OrtEnvironment.getEnvironment()
                 val opts = OrtSession.SessionOptions().apply {
                     setOptimizationLevel(optLevel)
@@ -232,7 +256,11 @@ class Maia3Engine : AutoCloseable {
                         }
                     }
                 }
-                return env.createSession(modelFile.absolutePath, opts)
+                return try {
+                    env.createSession(modelFile.absolutePath, opts)
+                } finally {
+                    runCatching { opts.close() }
+                }
             }
 
             try {
@@ -255,17 +283,19 @@ class Maia3Engine : AutoCloseable {
 
                 ortEnv = env
                 session = newSession
-                loadedModelPath = modelFile.absolutePath
-                loadedFileName = modelFile.name
-                loadedFileSizeBytes = modelFile.length()
-                activeThreadCount = usedThreads
-                totalInferences = 0
-                cumulativeInferenceMs = 0L
-                lastInferenceMs = 0L
-                lastTopMove = ""
-                lastTopProbPct = 0
-                lastEloUsed = 0
-                lastError = null
+                synchronized(diagLock) {
+                    loadedModelPath = modelFile.absolutePath
+                    loadedFileName = modelFile.name
+                    loadedFileSizeBytes = modelFile.length()
+                    activeThreadCount = usedThreads
+                    totalInferences = 0
+                    cumulativeInferenceMs = 0L
+                    lastInferenceMs = 0L
+                    lastTopMove = ""
+                    lastTopProbPct = 0
+                    lastEloUsed = 0
+                    lastError = null
+                }
                 modelSummary = "tokens[1,64,$tokenChannels] • out=$policyOutputName"
                 Log.i(
                     TAG,
@@ -295,7 +325,9 @@ class Maia3Engine : AutoCloseable {
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to load Maia-3 ONNX model: ${modelFile.name}", e)
                 closeInternal()
-                lastError = "${modelFile.name}: ${e.message ?: e.javaClass.simpleName}"
+                synchronized(diagLock) {
+                    lastError = "${modelFile.name}: ${e.message ?: e.javaClass.simpleName}"
+                }
                 false
             }
         }
@@ -389,13 +421,15 @@ class Maia3Engine : AutoCloseable {
         val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
         val top1 = top3Elo1.firstOrNull()
         if (top1 != null) {
-            totalInferences += 1
-            cumulativeInferenceMs += elapsedMs
-            lastInferenceMs = elapsedMs
-            lastTopMove = top1.move.toUci()
-            lastTopProbPct = ((top1.probability ?: 0f) * 100f).toInt().coerceIn(1, 99)
-            lastEloUsed = cElo1
-            lastError = null
+            synchronized(diagLock) {
+                totalInferences += 1
+                cumulativeInferenceMs += elapsedMs
+                lastInferenceMs = elapsedMs
+                lastTopMove = top1.move.toUci()
+                lastTopProbPct = ((top1.probability ?: 0f) * 100f).toInt().coerceIn(1, 99)
+                lastEloUsed = cElo1
+                lastError = null
+            }
         }
         MaiaDualResult(
             maia1 = top1,
@@ -499,7 +533,7 @@ class Maia3Engine : AutoCloseable {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Maia-3 inference failed for ELO $elo", e)
-            lastError = e.message ?: "Inference error"
+            synchronized(diagLock) { lastError = e.message ?: "Inference error" }
             emptyList<EngineMoveRecommendation>() to null
         } finally {
             createdTensors.forEach { it.close() }
@@ -540,7 +574,7 @@ class Maia3Engine : AutoCloseable {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Maia-3 inference failed for ELO $elo", e)
-            lastError = e.message ?: "Inference error"
+            synchronized(diagLock) { lastError = e.message ?: "Inference error" }
             emptyList()
         } finally {
             createdTensors.forEach { it.close() }
@@ -599,6 +633,38 @@ class Maia3Engine : AutoCloseable {
                 )
             )
         }
+        return out
+    }
+
+    private fun extractLegalMoveProbs(
+        logits: FloatArray,
+        legalMoves: List<Move>,
+        mirrorForBlack: Boolean
+    ): List<Pair<String, Float>> {
+        if (legalMoves.isEmpty()) return emptyList()
+        val legalLogits = FloatArray(legalMoves.size)
+        var maxLogit = Float.NEGATIVE_INFINITY
+        for (i in legalMoves.indices) {
+            val canonicalMove = if (mirrorForBlack) legalMoves[i].mirrorVertically() else legalMoves[i]
+            val idx = mapMoveToPolicyIndex(canonicalMove, logits.size)
+            val logit = if (idx in logits.indices) logits[idx] else -1e9f
+            legalLogits[i] = logit
+            if (logit > maxLogit) maxLogit = logit
+        }
+        if (maxLogit == Float.NEGATIVE_INFINITY) return emptyList()
+        var sumExp = 0.0
+        val exps = DoubleArray(legalMoves.size)
+        for (i in legalLogits.indices) {
+            val e = exp((legalLogits[i] - maxLogit).toDouble())
+            exps[i] = e
+            sumExp += e
+        }
+        val out = ArrayList<Pair<String, Float>>(legalMoves.size)
+        for (i in exps.indices) {
+            val prob = if (sumExp > 0.0) (exps[i] / sumExp).toFloat() else 0f
+            out.add(legalMoves[i].toUci() to prob)
+        }
+        out.sortByDescending { it.second }
         return out
     }
 
@@ -734,9 +800,9 @@ class Maia3Engine : AutoCloseable {
     /**
      * Maps a side-to-move-canonical move (always White moving up the board) to its
      * index in the Maia-3 policy head:
-     * - 0..4095: `fromSquare.index * 64 + toSquare.index` (standard moves + queen promotions)
+     * - 0..4095: `fromSquare.index * 64 + toSquare.index` (standard moves + queen promotions if < 4352)
      * - 4096..4351: promotion move slots (when policySize >= 4352):
-     *   4 promotion types (N=0, B=1, R=2, Q=3) * 64 (fromFile * 8 + toFile)
+     *   `4096 + (fromFile * 8 + toFile) * 4 + {Q=0, R=1, B=2, N=3}`
      */
     private fun mapMoveToPolicyIndex(move: Move, policySize: Int): Int {
         val baseIndex = move.from.index * 64 + move.to.index
@@ -846,10 +912,39 @@ class Maia3Engine : AutoCloseable {
         oppoElo: Int? = null,
         maxCandidates: Int = 5,
         policyWeightPct: Int = 65
-    ): List<EngineMoveRecommendation> = mutex.withLock {
-        val activeSession = session ?: return@withLock candidates
-        val env = ortEnv ?: return@withLock candidates
-        if (valueOutputName == null || candidates.size < 2) return@withLock candidates
+    ): List<EngineMoveRecommendation> = refineWithHumanLookaheadDetailed(
+        board = board,
+        history = history,
+        candidates = candidates,
+        selfElo = selfElo,
+        oppoElo = oppoElo,
+        maxCandidates = maxCandidates,
+        policyWeightPct = policyWeightPct,
+        enableSecondPly = true
+    ).ranked
+
+    /**
+     * Batched Maia-only Human Lookahead returning ranked candidates plus reusable Pass-1 value/reply data.
+     * When [enableSecondPly] is false (low-clock Bullet / Smart Premove background jobs) only the single
+     * batched Pass-1 forward pass runs, cutting latency and CPU contention roughly in half.
+     */
+    suspend fun refineWithHumanLookaheadDetailed(
+        board: ChessBoard,
+        history: List<ChessBoard>,
+        candidates: List<EngineMoveRecommendation>,
+        selfElo: Int,
+        oppoElo: Int? = null,
+        maxCandidates: Int = 5,
+        policyWeightPct: Int = 65,
+        enableSecondPly: Boolean = true,
+        cctAndPsychBiasEnabled: Boolean = true,
+        tradeBiasWhenWinning: Float = 0.032f,
+        swindleBiasWhenLosing: Float = 0.025f
+    ): MaiaLookaheadOutcome = mutex.withLock {
+        val fallback = MaiaLookaheadOutcome(candidates, emptyMap(), emptyMap(), emptyMap(), emptyList())
+        val activeSession = session ?: return@withLock fallback
+        val env = ortEnv ?: return@withLock fallback
+        if (valueOutputName == null || candidates.size < 2) return@withLock fallback
 
         val toEval = candidates.take(maxCandidates.coerceIn(2, 5))
         val cSelf = selfElo.coerceIn(600, 2600)
@@ -862,7 +957,7 @@ class Maia3Engine : AutoCloseable {
             val nextBoard = try {
                 board.applyMove(cand.move)
             } catch (_: Exception) {
-                return@withLock candidates
+                return@withLock fallback
             }
             val nextHist = ArrayList<ChessBoard>(history.size + 1).apply {
                 addAll(history)
@@ -873,7 +968,7 @@ class Maia3Engine : AutoCloseable {
             childTokens.add(encodeTokens(nextBoard, nextHist, tokenChannels, mirrorForOpp))
         }
 
-        // Pass 1: Batched [N, 64, C] -> Opponent 1-ply win% AND opponent's #1 most likely human reply
+        // Pass 1: one batched [N, 64, C] ONNX pass -> opponent 1-ply win% + top human reply per candidate.
         val pass1 = runBatchPolicyAndValue(
             env = env,
             session = activeSession,
@@ -881,72 +976,103 @@ class Maia3Engine : AutoCloseable {
             boards = childBoards,
             selfElo = cOppo,
             oppoElo = cSelf
-        ) ?: return@withLock candidates
+        ) ?: return@withLock fallback
 
         val our1PlyWin = FloatArray(toEval.size) { i -> (1.0f - pass1[i].first).coerceIn(0f, 1f) }
-
-        // Pass 2 (2-Ply Opponent-Reply): Apply opponent's top human reply for each candidate
-        val ply2Tokens = ArrayList<FloatArray>(toEval.size)
-        val hasPly2 = BooleanArray(toEval.size)
-        for (i in toEval.indices) {
-            val oppReply = pass1[i].second
-            if (oppReply != null) {
-                val afterReply = try {
-                    childBoards[i].applyMove(oppReply)
-                } catch (_: Exception) {
-                    null
-                }
-                if (afterReply != null) {
-                    val hist2 = ArrayList<ChessBoard>(history.size + 2).apply {
-                        addAll(history)
-                        add(childBoards[i])
-                        add(afterReply)
-                    }
-                    val mirrorForUs = afterReply.sideToMove == Color.BLACK
-                    ply2Tokens.add(encodeTokens(afterReply, hist2, tokenChannels, mirrorForUs))
-                    hasPly2[i] = true
-                }
-            }
+        val pass1Evals = toEval.indices.map { i ->
+            MaiaCandidateEvaluation(
+                move = toEval[i].move,
+                expectedScore = our1PlyWin[i],
+                opponentReply = pass1[i].second
+            )
         }
+        val onePlyMap = toEval.indices.associate { i -> toEval[i].move to our1PlyWin[i] }
 
-        val ply2Values = if (ply2Tokens.isNotEmpty()) {
-            runBatchWinProbs(env, activeSession, ply2Tokens, cSelf, cOppo)
+        // Pass 2 (optional 2-ply reply evaluation): one batched Value head pass after opponent replies.
+        val ply2Values: List<Float>? = if (enableSecondPly) {
+            val ply2Tokens = ArrayList<FloatArray>(toEval.size)
+            val hasPly2 = BooleanArray(toEval.size)
+            for (i in toEval.indices) {
+                val oppReply = pass1[i].second ?: continue
+                val afterReply = runCatching { childBoards[i].applyMove(oppReply) }.getOrNull() ?: continue
+                val hist2 = ArrayList<ChessBoard>(history.size + 2).apply {
+                    addAll(history)
+                    add(childBoards[i])
+                    add(afterReply)
+                }
+                val mirrorForUs = afterReply.sideToMove == Color.BLACK
+                ply2Tokens.add(encodeTokens(afterReply, hist2, tokenChannels, mirrorForUs))
+                hasPly2[i] = true
+            }
+            val rawPly2 = if (ply2Tokens.isNotEmpty()) {
+                runBatchWinProbs(env, activeSession, ply2Tokens, cSelf, cOppo)
+            } else {
+                null
+            }
+            if (rawPly2 != null) {
+                var cursor = 0
+                FloatArray(toEval.size) { i ->
+                    val v1 = our1PlyWin[i]
+                    if (hasPly2[i] && cursor < rawPly2.size) {
+                        val v2 = rawPly2[cursor++].coerceIn(0f, 1f)
+                        0.45f * v1 + 0.55f * v2
+                    } else {
+                        v1
+                    }
+                }.toList()
+            } else {
+                null
+            }
         } else {
             null
         }
 
-        var ply2Cursor = 0
-        val ourFinalValue = FloatArray(toEval.size) { i ->
-            val v1 = our1PlyWin[i]
-            if (hasPly2[i] && ply2Values != null && ply2Cursor < ply2Values.size) {
-                val v2 = ply2Values[ply2Cursor++].coerceIn(0f, 1f)
-                0.40f * v1 + 0.60f * v2
-            } else {
-                v1
-            }
-        }
-
-        // Normalize both signals relative to the best candidate so Policy Intuition % has a
-        // predictable, monotonic effect across positions (raw policy probabilities are often <0.25).
+        val ourFinalValue = ply2Values ?: our1PlyWin.toList()
         val maxPolicy = toEval.maxOf { (it.probability ?: 0.01f).coerceAtLeast(0.01f) }.coerceAtLeast(0.01f)
-        val maxValue = ourFinalValue.maxOrNull() ?: 0.5f
-        val minValue = ourFinalValue.minOrNull() ?: 0.5f
 
         val scored = toEval.mapIndexed { idx, rec ->
-            val combined = MaiaScoringPolicy.blendCandidate(
+            val isCaptureOrPromo = board.pieceAt(rec.move.to) != null || rec.move.promotion != null
+            val givesCheck = childBoards[idx].isInCheck(childBoards[idx].sideToMove)
+            val isForcingCct = isCaptureOrPromo || givesCheck
+            // v30.2 CCT-weighted human lookahead: humans calculate Checks/Captures/Threats sharply,
+            // while quiet moves lean slightly more on Maia's natural human policy.
+            val effectivePolicyWeight = if (cctAndPsychBiasEnabled) {
+                if (isForcingCct) (policyWeightPct - 8).coerceIn(35, 85)
+                else (policyWeightPct + 7).coerceIn(45, 90)
+            } else {
+                policyWeightPct.coerceIn(40, 90)
+            }
+            val valScore = ourFinalValue[idx]
+            // v31.0 Human Simplification & Swindle psychology (controlled by Persona & toggle; zero effect on review accuracy)
+            val psychBias = if (cctAndPsychBiasEnabled) when {
+                valScore > 0.78f && isCaptureOrPromo -> tradeBiasWhenWinning
+                valScore < 0.25f && isCaptureOrPromo -> -swindleBiasWhenLosing
+                isEndgame && rec.move.promotion != null -> 0.035f
+                else -> 0.0f
+            } else 0.0f
+            val combined = (MaiaScoringPolicy.blendCandidate(
                 policyProbability = rec.probability ?: 0.01f,
-                valueScore = ourFinalValue[idx],
+                valueScore = valScore,
                 maxPolicy = maxPolicy,
-                minValue = minValue,
-                maxValue = maxValue,
-                policyWeightPct = policyWeightPct,
+                minValue = ourFinalValue.minOrNull() ?: 0.5f,
+                maxValue = ourFinalValue.maxOrNull() ?: 0.5f,
+                policyWeightPct = effectivePolicyWeight,
                 isEndgame = isEndgame
-            )
+            ) + psychBias).coerceIn(0f, 1.25f)
             Triple(rec, combined, ourFinalValue[idx])
-        }.sortedWith(compareByDescending<Triple<EngineMoveRecommendation, Float, Float>> { it.second }
-            .thenByDescending { it.third })
+        }.sortedWith(
+            compareByDescending<Triple<EngineMoveRecommendation, Float, Float>> { it.second }
+                .thenByDescending { it.third }
+                .thenByDescending { it.first.probability ?: 0f }
+        )
 
-        scored.map { it.first }
+        MaiaLookaheadOutcome(
+            ranked = scored.map { it.first },
+            combinedScores = scored.associate { it.first.move to it.second },
+            twoPlyValues = toEval.indices.associate { i -> toEval[i].move to ourFinalValue[i] },
+            onePlyWinProbs = onePlyMap,
+            candidateEvaluations = pass1Evals
+        )
     }
 
     /**
@@ -1029,6 +1155,184 @@ class Maia3Engine : AutoCloseable {
                 ).firstOrNull()?.move
             }
             singleVals[i] to reply
+        }
+    }
+
+    /**
+     * Evaluates a sequence of game positions using Maia-3 at Master ELO ([targetElo], default 2600)
+     * in compact batches for Chess.com "Torch Human"-style Game Review without blocking live UI.
+     */
+    suspend fun evaluateBoardsForReview(
+        boards: List<ChessBoard>,
+        targetElo: Int = 2600,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): List<MaiaReviewBoardEval?> {
+        if (boards.isEmpty() || !isLoaded) return List(boards.size) { null }
+        val clampedElo = targetElo.coerceIn(600, 2600)
+        val total = boards.size
+        val results = arrayOfNulls<MaiaReviewBoardEval?>(total)
+        val chunkSize = if (supportsDynamicBatch) 8 else 1
+
+        var idx = 0
+        while (idx < total) {
+            kotlinx.coroutines.currentCoroutineContext().let { ctx ->
+                if (!ctx[kotlinx.coroutines.Job]?.isActive.let { it == true }) {
+                    throw kotlinx.coroutines.CancellationException()
+                }
+            }
+            val end = minOf(idx + chunkSize, total)
+            mutex.withLock {
+                val activeSession = session ?: return results.toList()
+                val env = ortEnv ?: return results.toList()
+                val batch = end - idx
+                val tokenList = ArrayList<FloatArray>(batch)
+                val subBoards = ArrayList<ChessBoard>(batch)
+                for (i in idx until end) {
+                    val b = boards[i]
+                    val hist = boards.subList((i - 7).coerceAtLeast(0), i + 1)
+                    tokenList.add(encodeTokens(b, hist, tokenChannels, b.sideToMove == Color.BLACK))
+                    subBoards.add(b)
+                }
+                val batchOut = runReviewBatchChunk(env, activeSession, tokenList, subBoards, clampedElo)
+                for (k in 0 until batch) {
+                    results[idx + k] = batchOut?.getOrNull(k)
+                }
+            }
+            idx = end
+            onProgress?.invoke(idx, total)
+        }
+        return results.toList()
+    }
+
+    private fun runReviewBatchChunk(
+        env: OrtEnvironment,
+        session: OrtSession,
+        tokenList: List<FloatArray>,
+        boards: List<ChessBoard>,
+        reviewElo: Int
+    ): List<MaiaReviewBoardEval?>? {
+        val batch = tokenList.size
+        if (batch == 0) return null
+        val singleSize = tokenList[0].size
+        val vName = valueOutputName
+        val canBatch = supportsDynamicBatch || batch == 1
+
+        if (canBatch) {
+            val flat = FloatArray(singleSize * batch)
+            for (i in 0 until batch) {
+                System.arraycopy(tokenList[i], 0, flat, i * singleSize, singleSize)
+            }
+            val inputs = LinkedHashMap<String, OnnxTensor>(3)
+            val created = ArrayList<OnnxTensor>(3)
+            try {
+                val tok = OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), longArrayOf(batch.toLong(), 64L, tokenChannels.toLong()))
+                created.add(tok)
+                inputs[tokenInputName] = tok
+                selfEloInputName?.let { name ->
+                    val t = createRepeatedEloTensor(env, reviewElo, batch, eloIsInt64)
+                    created.add(t)
+                    inputs[name] = t
+                }
+                oppoEloInputName?.let { name ->
+                    val t = createRepeatedEloTensor(env, reviewElo, batch, eloIsInt64)
+                    created.add(t)
+                    inputs[name] = t
+                }
+                session.run(inputs).use { result ->
+                    val polRaw = result.get(policyOutputName).orElse(result[0]).value
+                    val polBatch = when (polRaw) {
+                        is Array<*> -> polRaw.map { it as? FloatArray }
+                        is FloatArray -> if (batch == 1) listOf(polRaw) else null
+                        else -> null
+                    }
+                    val valRaw = vName?.let { result.get(it).orElse(null)?.value }
+                    val valBatch = when (valRaw) {
+                        is Array<*> -> valRaw.map { it as? FloatArray }
+                        is FloatArray -> if (batch == 1) listOf(valRaw) else null
+                        else -> null
+                    }
+                    if (polBatch != null && polBatch.size >= batch) {
+                        return List(batch) { i ->
+                            val b = boards[i]
+                            val legal = MoveGenerator.generateLegalMoves(b)
+                            if (legal.isEmpty()) return@List null
+                            val pLogits = polBatch[i] ?: return@List null
+                            val allDist = extractLegalMoveProbs(pLogits, legal, b.sideToMove == Color.BLACK)
+                            val vLogits = valBatch?.getOrNull(i)
+                            val stmWinProb = if (vLogits != null) valueLogitsToWinProb(vLogits) else 0.5f
+                            val whiteExpected = (if (b.sideToMove == Color.WHITE) stmWinProb else 1f - stmWinProb)
+                                .toDouble().coerceIn(0.015, 0.985)
+                            val whiteCp = (-ln((1.0 - whiteExpected) / whiteExpected) / 0.00368208)
+                                .roundToInt().coerceIn(-1200, 1200)
+                            MaiaReviewBoardEval(
+                                whiteCp = whiteCp,
+                                stmWinProb = stmWinProb,
+                                topMoveUci = allDist.getOrNull(0)?.first,
+                                topMoveProb = allDist.getOrNull(0)?.second ?: 0f,
+                                secondMoveUci = allDist.getOrNull(1)?.first,
+                                secondMoveProb = allDist.getOrNull(1)?.second ?: 0f,
+                                topMovesUciProb = allDist.take(4),
+                                allMoveProbs = allDist.toMap(),
+                                evalElo = reviewElo
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                supportsDynamicBatch = false
+            } finally {
+                created.forEach { runCatching { it.close() } }
+            }
+        }
+
+        // Batch=1 sequential fallback
+        return List(batch) { i ->
+            val b = boards[i]
+            val legal = MoveGenerator.generateLegalMoves(b)
+            if (legal.isEmpty()) return@List null
+            val inputs = LinkedHashMap<String, OnnxTensor>(3)
+            val created = ArrayList<OnnxTensor>(3)
+            try {
+                val tok = OnnxTensor.createTensor(env, FloatBuffer.wrap(tokenList[i]), longArrayOf(1L, 64L, tokenChannels.toLong()))
+                created.add(tok)
+                inputs[tokenInputName] = tok
+                selfEloInputName?.let { name ->
+                    val t = createEloTensor(env, reviewElo, eloIsInt64)
+                    created.add(t)
+                    inputs[name] = t
+                }
+                oppoEloInputName?.let { name ->
+                    val t = createEloTensor(env, reviewElo, eloIsInt64)
+                    created.add(t)
+                    inputs[name] = t
+                }
+                session.run(inputs).use { result ->
+                    val pLogits = extractLogits1D(result.get(policyOutputName).orElse(result[0]).value)
+                        ?: return@List null
+                    val allDist = extractLegalMoveProbs(pLogits, legal, b.sideToMove == Color.BLACK)
+                    val vLogits = vName?.let { vn -> extractLogits1D(result.get(vn).orElse(null)?.value) }
+                    val stmWinProb = if (vLogits != null) valueLogitsToWinProb(vLogits) else 0.5f
+                    val whiteExpected = (if (b.sideToMove == Color.WHITE) stmWinProb else 1f - stmWinProb)
+                        .toDouble().coerceIn(0.015, 0.985)
+                    val whiteCp = (-ln((1.0 - whiteExpected) / whiteExpected) / 0.00368208)
+                        .roundToInt().coerceIn(-1200, 1200)
+                    MaiaReviewBoardEval(
+                        whiteCp = whiteCp,
+                        stmWinProb = stmWinProb,
+                        topMoveUci = allDist.getOrNull(0)?.first,
+                        topMoveProb = allDist.getOrNull(0)?.second ?: 0f,
+                        secondMoveUci = allDist.getOrNull(1)?.first,
+                        secondMoveProb = allDist.getOrNull(1)?.second ?: 0f,
+                        topMovesUciProb = allDist.take(4),
+                        allMoveProbs = allDist.toMap(),
+                        evalElo = reviewElo
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                created.forEach { runCatching { it.close() } }
+            }
         }
     }
 
@@ -1367,7 +1671,7 @@ class Maia3Engine : AutoCloseable {
             l.contains("move") || l.contains("policy")
         } ?: session.outputNames.firstOrNull {
             it.lowercase().contains("logit") && !it.lowercase().contains("value")
-        } ?: session.outputNames.first()
+        } ?: session.outputNames.firstOrNull() ?: "logits_move"
 
         // Detect Maia-3 Value Head (logits_value [batch, 3] = [loss, draw, win])
         valueOutputName = session.outputNames.firstOrNull {
@@ -1388,19 +1692,32 @@ class Maia3Engine : AutoCloseable {
         } catch (_: Exception) {
         }
         session = null
-        loadedModelPath = null
-        loadedFileName = ""
-        loadedFileSizeBytes = 0L
-        totalInferences = 0
-        cumulativeInferenceMs = 0L
-        lastInferenceMs = 0L
-        lastTopMove = ""
-        lastTopProbPct = 0
-        lastEloUsed = 0
+        synchronized(diagLock) {
+            loadedModelPath = null
+            loadedFileName = ""
+            loadedFileSizeBytes = 0L
+            totalInferences = 0
+            cumulativeInferenceMs = 0L
+            lastInferenceMs = 0L
+            lastTopMove = ""
+            lastTopProbPct = 0
+            lastEloUsed = 0
+        }
     }
 
     override fun close() {
-        closeInternal()
+        isDisposing = true
+        runBlocking {
+            val acquired = withTimeoutOrNull(750L) {
+                mutex.withLock {
+                    closeInternal()
+                }
+                true
+            }
+            if (acquired != true) {
+                closeInternal()
+            }
+        }
     }
 
     companion object {

@@ -2,11 +2,14 @@ package com.maiavision.assets
 
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -15,6 +18,7 @@ import java.net.URL
 import java.security.MessageDigest
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 enum class ModelType(val fileName: String, val displayName: String) {
@@ -47,7 +51,7 @@ enum class MaiaModelSlot(
         shortTag = "5M",
         badgeEmoji = "⚡",
         fileName = "maia3-5m.fp32.onnx",
-        downloadUrl = "https://huggingface.co/bqrio/maia3-onnx/resolve/{commit}/maia3-5m.fp32.onnx",
+        downloadUrl = "https://huggingface.co/bqrio/maia3-onnx/resolve/923df9a2e9396b54a09b168bb858ebbd5e5b76bc/maia3-5m.fp32.onnx",
         sha256 = "02944645ab2454f628aa814887e5d4bdcd1b4f58b1aed6cfdbd1bbfbc55b7e4a",
         approxSizeMb = 21,
         recommendedTc = "Bullet",
@@ -59,7 +63,7 @@ enum class MaiaModelSlot(
         shortTag = "23M",
         badgeEmoji = "⚖️",
         fileName = "maia3-23m.fp16.onnx",
-        downloadUrl = "https://huggingface.co/bqrio/maia3-onnx/resolve/{commit}/maia3-23m.fp16.onnx",
+        downloadUrl = "https://huggingface.co/bqrio/maia3-onnx/resolve/923df9a2e9396b54a09b168bb858ebbd5e5b76bc/maia3-23m.fp16.onnx",
         sha256 = "c093e4c54ead1ca51a4a52135c0f21f64b8639a0469d128fea0d0cdeb6fac1c7",
         approxSizeMb = 46,
         recommendedTc = "Blitz",
@@ -72,7 +76,7 @@ enum class MaiaModelSlot(
         shortTag = "79M-H",
         badgeEmoji = "🧠",
         fileName = "maia3-79m.fp16.history.onnx",
-        downloadUrl = "https://huggingface.co/bqrio/maia3-onnx/resolve/{commit}/maia3-79m.fp16.history.onnx",
+        downloadUrl = "https://huggingface.co/bqrio/maia3-onnx/resolve/923df9a2e9396b54a09b168bb858ebbd5e5b76bc/maia3-79m.fp16.history.onnx",
         sha256 = "7cbad622698119e446a86ba9be8b50c0164c1755c8ac8a3a8fea478859f1df51",
         approxSizeMb = 156,
         recommendedTc = "Rapid",
@@ -126,6 +130,18 @@ data class ModelAssetsStatus(
 class ModelManager(private val context: Context) {
 
     private val modelsDir: File = File(context.filesDir, "models").apply { mkdirs() }
+    private val fileMutexes = ConcurrentHashMap<String, Mutex>()
+
+    private fun fileMutexFor(name: String): Mutex =
+        fileMutexes.getOrPut(name) { Mutex() }
+
+    private inline fun <T> suspendCatching(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
 
     private val _status = MutableStateFlow(inspectStatus())
     val status: StateFlow<ModelAssetsStatus> = _status.asStateFlow()
@@ -252,23 +268,28 @@ class ModelManager(private val context: Context) {
 
     suspend fun importSlotFromUri(uri: Uri, slot: MaiaModelSlot): Result<File> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            fileMutexFor(slot.fileName).withLock {
                 val targetFile = File(modelsDir, slot.fileName)
                 val tempFile = File(modelsDir, "${slot.fileName}.tmp")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        input.copyTo(output, bufferSize = 64 * 1024)
+                suspendCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(tempFile).use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
+                    } ?: error("Unable to open selected file stream")
+
+                    if (tempFile.length() < 1024L) {
+                        error("Imported file is too small to be a valid ONNX model")
                     }
-                } ?: error("Unable to open selected file stream")
 
-                if (tempFile.length() < 1024L) {
-                    tempFile.delete()
-                    error("Imported file is too small to be a valid ONNX model")
+                    atomicReplace(tempFile, targetFile)
+                    refreshStatus()
+                    targetFile
+                }.also {
+                    if (it.isFailure && tempFile.exists()) tempFile.delete()
+                }.also {
+                    coroutineContext.ensureActive()
                 }
-
-                atomicReplace(tempFile, targetFile)
-                refreshStatus()
-                targetFile
             }
         }
 
@@ -279,28 +300,35 @@ class ModelManager(private val context: Context) {
         slot: MaiaModelSlot,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
-        val targetFile = File(modelsDir, slot.fileName)
-        val partFile = File(modelsDir, "${slot.fileName}.part")
-        runCatching {
-            val totalHint = slot.approxSizeMb.toLong() * 1024L * 1024L
-            val fetched = fetchHttpsToFile(
-                urlString = slot.downloadUrl,
-                destination = partFile,
-                connectTimeoutMs = 20_000,
-                readTimeoutMs = 45_000,
-                minBytes = 1024L * 1024L,
-                userAgent = "MaiaVision-Android/23.0",
-                onBytes = { downloaded, total -> onProgress(downloaded, if (total > 0L) total else totalHint) }
-            )
-            require(fetched.sha256.equals(slot.sha256, ignoreCase = true)) {
-                "SHA-256 mismatch for ${slot.title}: expected ${slot.sha256}, got ${fetched.sha256}"
+        fileMutexFor(slot.fileName).withLock {
+            val targetFile = File(modelsDir, slot.fileName)
+            val partFile = File(modelsDir, "${slot.fileName}.part")
+            try {
+                suspendCatching {
+                    val totalHint = slot.approxSizeMb.toLong() * 1024L * 1024L
+                    val fetched = fetchHttpsToFile(
+                        urlString = slot.downloadUrl,
+                        destination = partFile,
+                        connectTimeoutMs = 20_000,
+                        readTimeoutMs = 45_000,
+                        minBytes = 1024L * 1024L,
+                        userAgent = "MaiaVision-Android/23.0",
+                        onBytes = { downloaded, total -> onProgress(downloaded, if (total > 0L) total else totalHint) }
+                    )
+                    require(fetched.sha256.equals(slot.sha256, ignoreCase = true)) {
+                        "SHA-256 mismatch for ${slot.title}: expected ${slot.sha256}, got ${fetched.sha256}"
+                    }
+                    onProgress(fetched.bytes, fetched.bytes)
+                    atomicReplace(partFile, targetFile)
+                    refreshStatus()
+                    targetFile
+                }.onFailure {
+                    if (partFile.exists()) partFile.delete()
+                }
+            } catch (ce: CancellationException) {
+                if (partFile.exists()) partFile.delete()
+                throw ce
             }
-            onProgress(fetched.bytes, fetched.bytes)
-            atomicReplace(partFile, targetFile)
-            refreshStatus()
-            targetFile
-        }.onFailure {
-            if (partFile.exists()) partFile.delete()
         }
     }
 
@@ -308,22 +336,26 @@ class ModelManager(private val context: Context) {
         when (type) {
             ModelType.MAIA3 -> importSlotFromUri(uri, MaiaModelSlot.BALANCED)
             ModelType.PIECE_CLASSIFIER -> withContext(Dispatchers.IO) {
-                runCatching {
+                fileMutexFor(type.fileName).withLock {
                     val targetFile = File(modelsDir, type.fileName)
                     val tempFile = File(modelsDir, "${type.fileName}.tmp")
                     try {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            FileOutputStream(tempFile).use { output ->
-                                input.copyTo(output, bufferSize = 64 * 1024)
-                            }
-                        } ?: error("Unable to open selected file stream")
-                        require(tempFile.length() >= 1024L) { "Imported file is too small to be a valid ONNX model" }
-                        atomicReplace(tempFile, targetFile)
-                        refreshStatus()
-                        targetFile
-                    } catch (t: Throwable) {
+                        suspendCatching {
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                FileOutputStream(tempFile).use { output ->
+                                    input.copyTo(output, bufferSize = 64 * 1024)
+                                }
+                            } ?: error("Unable to open selected file stream")
+                            require(tempFile.length() >= 1024L) { "Imported file is too small to be a valid ONNX model" }
+                            atomicReplace(tempFile, targetFile)
+                            refreshStatus()
+                            targetFile
+                        }.onFailure {
+                            if (tempFile.exists()) tempFile.delete()
+                        }
+                    } catch (ce: CancellationException) {
                         if (tempFile.exists()) tempFile.delete()
-                        throw t
+                        throw ce
                     }
                 }
             }
@@ -340,35 +372,42 @@ class ModelManager(private val context: Context) {
         expectedSha256: String? = null
     ): Result<File> = withContext(Dispatchers.IO) {
         val targetName = if (type == ModelType.MAIA3) MaiaModelSlot.BALANCED.fileName else type.fileName
-        val tempFile = File(modelsDir, "$targetName.download")
-        runCatching {
-            val normalizedUrl = urlString.trim()
-            val officialSlot = MaiaModelSlot.entries.firstOrNull { it.downloadUrl.equals(normalizedUrl, ignoreCase = true) }
-            val expected = (expectedSha256?.trim()?.takeIf { it.isNotEmpty() } ?: officialSlot?.sha256)?.lowercase()
-            require(expected != null && SHA256_REGEX.matches(expected)) {
-                "Custom HTTPS model URL requires a 64-character expected SHA-256"
-            }
-            val targetFile = File(modelsDir, targetName)
-            val fetched = fetchHttpsToFile(
-                urlString = normalizedUrl,
-                destination = tempFile,
-                connectTimeoutMs = 15_000,
-                readTimeoutMs = 30_000,
-                minBytes = 1024L,
-                userAgent = "MaiaVision-Android/23.0",
-                onBytes = { downloaded, total ->
-                    if (total > 0L) onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+        fileMutexFor(targetName).withLock {
+            val tempFile = File(modelsDir, "$targetName.download")
+            try {
+                suspendCatching {
+                    val normalizedUrl = urlString.trim()
+                    val officialSlot = MaiaModelSlot.entries.firstOrNull { it.downloadUrl.equals(normalizedUrl, ignoreCase = true) }
+                    val expected = (expectedSha256?.trim()?.takeIf { it.isNotEmpty() } ?: officialSlot?.sha256)?.lowercase()
+                    require(expected != null && SHA256_REGEX.matches(expected)) {
+                        "Custom HTTPS model URL requires a 64-character expected SHA-256"
+                    }
+                    val targetFile = File(modelsDir, targetName)
+                    val fetched = fetchHttpsToFile(
+                        urlString = normalizedUrl,
+                        destination = tempFile,
+                        connectTimeoutMs = 15_000,
+                        readTimeoutMs = 30_000,
+                        minBytes = 1024L,
+                        userAgent = "MaiaVision-Android/23.0",
+                        onBytes = { downloaded, total ->
+                            if (total > 0L) onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                        }
+                    )
+                    require(fetched.sha256 == expected) {
+                        "SHA-256 mismatch for ${type.displayName}: expected $expected, got ${fetched.sha256}"
+                    }
+                    atomicReplace(tempFile, targetFile)
+                    onProgress(1f)
+                    refreshStatus()
+                    targetFile
+                }.onFailure {
+                    if (tempFile.exists()) tempFile.delete()
                 }
-            )
-            require(fetched.sha256 == expected) {
-                "SHA-256 mismatch for ${type.displayName}: expected $expected, got ${fetched.sha256}"
+            } catch (ce: CancellationException) {
+                if (tempFile.exists()) tempFile.delete()
+                throw ce
             }
-            atomicReplace(tempFile, targetFile)
-            onProgress(1f)
-            refreshStatus()
-            targetFile
-        }.onFailure {
-            if (tempFile.exists()) tempFile.delete()
         }
     }
 

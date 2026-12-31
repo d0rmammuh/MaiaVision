@@ -245,6 +245,82 @@ class ChessBoard(
         return sb.toString()
     }
 
+    /** Normalized 4-field FEN key used for threefold repetition tracking. */
+    fun repetitionKey(): String {
+        val sb = StringBuilder(64)
+        for (rank in 7 downTo 0) {
+            var emptyCount = 0
+            for (file in 0..7) {
+                val piece = pieceAt(file, rank)
+                if (piece == null) {
+                    emptyCount++
+                } else {
+                    if (emptyCount > 0) {
+                        sb.append(emptyCount)
+                        emptyCount = 0
+                    }
+                    sb.append(piece.toFenChar())
+                }
+            }
+            if (emptyCount > 0) sb.append(emptyCount)
+            if (rank > 0) sb.append('/')
+        }
+        sb.append(' ')
+        sb.append(sideToMove.toFenChar())
+        sb.append(' ')
+        sb.append(castlingRights.toFenString())
+        sb.append(' ')
+        sb.append(enPassantSquare?.toAlgebraic() ?: "-")
+        return sb.toString()
+    }
+
+    fun isInsufficientMaterial(): Boolean {
+        var whiteMinors = 0
+        var blackMinors = 0
+        var whiteBishopLight = false
+        var whiteBishopDark = false
+        var blackBishopLight = false
+        var blackBishopDark = false
+        var whiteKnights = 0
+        var blackKnights = 0
+        for (i in 0 until 64) {
+            val p = squares[i] ?: continue
+            when (p.type) {
+                PieceType.PAWN, PieceType.ROOK, PieceType.QUEEN -> return false
+                PieceType.KING -> Unit
+                PieceType.KNIGHT -> {
+                    if (p.color == Color.WHITE) {
+                        whiteMinors++
+                        whiteKnights++
+                    } else {
+                        blackMinors++
+                        blackKnights++
+                    }
+                }
+                PieceType.BISHOP -> {
+                    val isLight = ((i / 8) + (i % 8)) % 2 != 0
+                    if (p.color == Color.WHITE) {
+                        whiteMinors++
+                        if (isLight) whiteBishopLight = true else whiteBishopDark = true
+                    } else {
+                        blackMinors++
+                        if (isLight) blackBishopLight = true else blackBishopDark = true
+                    }
+                }
+            }
+            if (whiteMinors > 1 || blackMinors > 1) return false
+        }
+        if (whiteMinors == 0 && blackMinors == 0) return true
+        if (whiteMinors + blackMinors == 1) return true
+        if (whiteKnights == 0 && blackKnights == 0) {
+            return (whiteBishopLight && blackBishopLight) || (whiteBishopDark && blackBishopDark)
+        }
+        return false
+    }
+
+    fun isFiftyMoveOrInsufficientDraw(): Boolean =
+        halfMoveClock >= 100 || isInsufficientMaterial()
+
     companion object {
         const val START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 

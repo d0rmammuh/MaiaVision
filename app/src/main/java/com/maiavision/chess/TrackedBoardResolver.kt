@@ -48,12 +48,10 @@ object TrackedBoardResolver {
         val base: ChessBoard
         var transition: Move? = null
         if (placementUnchanged) {
-            // Clock-only updates must not reset halfmove/fullmove clocks or castling/EP state.
-            base = if (prev.sideToMove == observed.sideToMove) {
-                prev
-            } else {
-                prev.withSideToMove(observed.sideToMove)
-            }
+            // Piece placement unchanged: keep the move-derived sideToMove and all FEN metadata.
+            // Accepting a noisy DOM clock/diff turn guess here causes FEN turn ping-pong (e.g. b <-> w),
+            // which cancels the bot delay coroutine and engine analysis every tick on Lichess.
+            base = prev
         } else {
             val moved = detectTransitionMove(prev, observed)
             if (moved != null) {

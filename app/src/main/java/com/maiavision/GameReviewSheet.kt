@@ -1,16 +1,25 @@
 package com.maiavision
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import com.maiavision.data.importer.OnlineGameImporters
+import com.maiavision.review.EngineBackendBadgeRow
+import com.maiavision.data.local.GameLibraryDatabase
+import com.maiavision.data.local.GamePlatform
+import com.maiavision.data.local.SavedAnalysisDigest
+import com.maiavision.data.local.SavedGameRecord
+import com.maiavision.data.local.SyncAccountRecord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 import android.graphics.Color as AndroidColor
-import android.graphics.Paint
-import android.graphics.Typeface
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -19,10 +28,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -39,62 +48,83 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
 import com.maiavision.chess.Color as ChessColor
+import com.maiavision.chess.EloholicReviewMath
+import com.maiavision.chess.FenReviewSnapshot
+import com.maiavision.chess.GamePhase
 import com.maiavision.chess.GameReviewSummary
-import com.maiavision.chess.KeyMoment
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveClassification
-import com.maiavision.chess.Piece
+import com.maiavision.chess.MoveGenerator
+import com.maiavision.chess.OpeningBook
 import com.maiavision.chess.PieceType
+import com.maiavision.chess.ReviewCoachExplainer
+import com.maiavision.chess.ReviewRetryGrade
+import com.maiavision.chess.ReviewRetryVerdict
 import com.maiavision.chess.ReviewedMove
+import com.maiavision.chess.SideClassificationCounts
+import com.maiavision.chess.Square
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
+
+private fun tr(en: String, bn: String, useBn: Boolean): String = if (useBn) bn else en
 
 private fun reviewBadgeDrawable(c: MoveClassification): Int = when (c) {
     MoveClassification.BRILLIANT -> R.drawable.ic_move_brilliant
@@ -109,594 +139,1484 @@ private fun reviewBadgeDrawable(c: MoveClassification): Int = when (c) {
     MoveClassification.BLUNDER -> R.drawable.ic_move_blunder
 }
 
-private fun formatCpScore(cp: Int): String {
+private fun formatCpScore(cp: Int, mate: Int? = null): String {
+    if (mate != null && mate != 0) return if (mate > 0) "+M${abs(mate)}" else "-M${abs(mate)}"
+    if (abs(cp) >= 18000) return if (cp > 0) "+M" else "-M"
     val pawns = cp / 100.0
-    return if (pawns >= 0) String.format("+%.1f", pawns) else String.format("%.1f", pawns)
+    return if (pawns >= 0) String.format(Locale.US, "+%.1f", pawns) else String.format(Locale.US, "%.1f", pawns)
 }
 
-private fun pieceUnicodeSymbol(piece: Piece): String = when (piece.type) {
-    PieceType.KING -> if (piece.color == ChessColor.WHITE) "♔" else "♚"
-    PieceType.QUEEN -> if (piece.color == ChessColor.WHITE) "♕" else "♛"
-    PieceType.ROOK -> if (piece.color == ChessColor.WHITE) "♖" else "♜"
-    PieceType.BISHOP -> if (piece.color == ChessColor.WHITE) "♗" else "♝"
-    PieceType.KNIGHT -> if (piece.color == ChessColor.WHITE) "♘" else "♞"
-    PieceType.PAWN -> if (piece.color == ChessColor.WHITE) "♙" else "♟"
-}
+private fun formatPhasePct(value: Float?): String =
+    if (value == null) "—" else String.format(Locale.US, "%.0f%%", value)
 
-private fun reconstructBoardBeforePly(uciMoves: List<String>, targetPly: Int): ChessBoard {
-    var board = ChessBoard.startingPosition()
-    val limit = targetPly.coerceIn(0, uciMoves.size)
-    for (i in 0 until limit) {
-        val mv = Move.fromUci(uciMoves[i]) ?: break
-        board = board.applyMove(mv)
+private fun reconstructBoardBeforePly(
+    uciMoves: List<String>,
+    targetPly: Int,
+    startFen: String = ChessBoard.startingPosition().toFen()
+): Pair<ChessBoard, OpeningBook.OpeningBookMatch?> {
+    var cur = try {
+        ChessBoard.fromFen(startFen) ?: ChessBoard.startingPosition()
+    } catch (_: Exception) {
+        ChessBoard.startingPosition()
     }
-    return board
+    val isStdStart = cur.toFen().substringBefore(' ') == ChessBoard.startingPosition().toFen().substringBefore(' ')
+    val safeTarget = targetPly.coerceIn(0, uciMoves.size)
+    val prefix = ArrayList<String>(safeTarget)
+    for (i in 0 until safeTarget) {
+        val uci = uciMoves[i]
+        val mv = Move.fromUci(uci) ?: break
+        if (mv !in MoveGenerator.generateLegalMoves(cur)) break
+        cur = cur.applyMove(mv)
+        prefix.add(uci)
+    }
+    val match = if (isStdStart) OpeningBook.lookupMatch(prefix, cur) else null
+    return cur to match
 }
 
-private fun buildCoachTakeaway(summary: GameReviewSummary): String {
-    if (summary.moveCount < 4) return "Play a few more moves to unlock full game insights."
-    val totalBlunders = summary.blunder
-    val totalMistakes = summary.mistake
-    val openingAcc = summary.openingAccuracyPct
-    val biggestKm = summary.keyMoments.maxByOrNull { abs(it.evalAfterCp - it.evalBeforeCp) }
-    return when {
-        totalBlunders == 0 && totalMistakes == 0 && summary.estimatedAccuracyPct >= 88 ->
-            "Clean, accurate game (${summary.estimatedAccuracyPct}% avg) with zero major mistakes."
-        biggestKm != null -> {
-            val side = if (biggestKm.movedByWhite) "White" else "Black"
-            val openNote = if (openingAcc != null && openingAcc >= 85) "Strong opening ($openingAcc%) • " else ""
-            "${openNote}Turning point: M${biggestKm.moveNumber} ($side ${biggestKm.playedUci}) ${biggestKm.classification.label}."
-        }
-        openingAcc != null ->
-            "Opening accuracy $openingAcc% • $totalMistakes mistakes & $totalBlunders blunders overall."
-        else ->
-            "Overall accuracy ${summary.estimatedAccuracyPct}% across ${summary.moveCount} moves."
-    }
+private val ELOHOLIC_CLASS_ORDER = listOf(
+    MoveClassification.BRILLIANT,
+    MoveClassification.GREAT,
+    MoveClassification.BEST,
+    MoveClassification.EXCELLENT,
+    MoveClassification.GOOD,
+    MoveClassification.BOOK,
+    MoveClassification.INACCURACY,
+    MoveClassification.MISTAKE,
+    MoveClassification.MISS,
+    MoveClassification.BLUNDER
+)
+
+private val ELOHOLIC_NOTABLE_TALLY = setOf(
+    MoveClassification.BRILLIANT,
+    MoveClassification.GREAT,
+    MoveClassification.BEST,
+    MoveClassification.INACCURACY,
+    MoveClassification.MISTAKE,
+    MoveClassification.MISS,
+    MoveClassification.BLUNDER
+)
+
+private val GUIDED_STOP_CLASSES = setOf(
+    MoveClassification.INACCURACY,
+    MoveClassification.MISTAKE,
+    MoveClassification.MISS,
+    MoveClassification.BLUNDER,
+    MoveClassification.GREAT,
+    MoveClassification.BRILLIANT
+)
+
+private val GUIDED_RETRY_CLASSES = setOf(
+    MoveClassification.INACCURACY,
+    MoveClassification.MISTAKE,
+    MoveClassification.MISS,
+    MoveClassification.BLUNDER
+)
+
+private fun tallyCountForClass(counts: SideClassificationCounts, cls: MoveClassification): Int = when (cls) {
+    MoveClassification.BOOK -> counts.book
+    MoveClassification.BRILLIANT -> counts.brilliant
+    MoveClassification.GREAT -> counts.great
+    MoveClassification.BEST -> counts.best
+    MoveClassification.EXCELLENT -> counts.excellent
+    MoveClassification.GOOD -> counts.good
+    MoveClassification.INACCURACY -> counts.inaccuracy
+    MoveClassification.MISTAKE -> counts.mistake
+    MoveClassification.MISS -> counts.miss
+    MoveClassification.BLUNDER -> counts.blunder
+}
+
+private enum class ReviewHubTab {
+    REVIEW,
+    GAMES,
+    STATS
+}
+
+private sealed class ReviewSheetViewMode {
+    data object Summary : ReviewSheetViewMode()
+    data object Coach : ReviewSheetViewMode()
+}
+
+private sealed class RetryPanelState {
+    data object Inactive : RetryPanelState()
+    data class Asking(val hinted: Boolean = false) : RetryPanelState()
+    data class Grading(val san: String) : RetryPanelState()
+    data class Graded(val grade: ReviewRetryGrade) : RetryPanelState()
 }
 
 /**
- * Maia Vision v18.2 — Responsive Independent Scrollable Glass Game Review Modal.
- *
- * - Tablet: ~60% width (420..560dp), 91% max height. Phone: 94% width, 91% max height.
- * - Pinned Header & Pinned Footer (Copy Full PGN); middle content scrolls independently
- *   with a subtle neon right-edge scrollbar and complete touch isolation from the WebView.
- * - Interactive Eval Graph (tap/scrub + turning point dot), White vs Black accuracy rings + Est. Rating,
- *   Game Phase Breakdown, Tap-to-Filter Move Quality accordion, and In-Modal Mini Chessboard Replay
- *   with Played vs Best arrows + live site Jump-to-Move.
+ * Maia Vision — Eloholic / Chess.com-Calibrated Game Review & Guided Retry Modal.
  */
 @Composable
 internal fun GameReviewModal(
     summary: GameReviewSummary,
     openingName: String,
-    theme: StudioNeonTheme,
-    isFlipped: Boolean,
+    uiLanguageBn: Boolean = false,
+    isAnalyzingFullGame: Boolean = false,
+    fullReviewProgressPct: Int = 0,
+    onReanalyzeFullGame: () -> Unit = {},
     onCopyPgn: () -> Unit,
     onJumpToPly: (Int) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    selectedDepth: Int = 3,
+    onSelectDepth: (Int) -> Unit = {},
+    onShowBoardArrows: ((bestUci: String?, refutationUci: String?) -> Unit)? = null,
+    onCopyExplainPrompt: ((String) -> Unit)? = null,
+    fenSnapshot: FenReviewSnapshot? = null,
+    customImportActive: Boolean = false,
+    importError: String? = null,
+    onImportPgnOrFen: (String) -> Unit = {},
+    onClearFenOrResetLive: () -> Unit = {},
+    reviewSettings: ReviewEngineSettings = ReviewEngineSettings(),
+    onSaveReviewSettings: (ReviewEngineSettings) -> Unit = {},
+    onGradeRetryMove: suspend (ReviewedMove, String) -> ReviewRetryGrade? = { _, _ -> null }
 ) {
+    val pal = LocalMvPalette.current
     val config = LocalConfiguration.current
     val isTablet = config.screenWidthDp >= 600
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Overview, 1 = Key Moments
-    var selectedGraphIndex by remember { mutableStateOf<Int?>(null) }
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val libraryDb = remember(context) { GameLibraryDatabase.getInstance(context) }
+
+    var hubTab by remember { mutableStateOf(ReviewHubTab.REVIEW) }
+    var savedGames by remember { mutableStateOf<List<SavedGameRecord>>(emptyList()) }
+    var savedAnalyses by remember { mutableStateOf<Map<String, SavedAnalysisDigest>>(emptyMap()) }
+    var syncAccounts by remember { mutableStateOf<List<SyncAccountRecord>>(emptyList()) }
+    var isSyncingLibrary by remember { mutableStateOf(false) }
+    var syncStatusMsg by remember { mutableStateOf<String?>(null) }
+    var activeLibraryGameId by remember { mutableStateOf<String?>(null) }
+
+    suspend fun reloadLibrary() {
+        val (g, a, acc) = withContext(Dispatchers.IO) {
+            Triple(libraryDb.listGames(), libraryDb.getAllAnalysisDigests(), libraryDb.listAccounts())
+        }
+        savedGames = g
+        savedAnalyses = a
+        syncAccounts = acc
+    }
+
+    LaunchedEffect(Unit) {
+        reloadLibrary()
+    }
+
+    // Persist completed analysis digest (both library games AND live reviewed games) into local SQLite
+    LaunchedEffect(summary.fullGameAnalyzed, summary.moveCount, activeLibraryGameId) {
+        if (summary.fullGameAnalyzed && summary.moveCount > 0) {
+            val resolvedGameId = activeLibraryGameId ?: run {
+                if (summary.moveCount < 4) return@LaunchedEffect
+                val sanList = summary.reviewedMoves.mapNotNull { it.san.takeIf { s -> s.isNotBlank() } }
+                val moveTokens = if (sanList.isNotEmpty()) sanList else summary.uciMoves
+                if (moveTokens.isEmpty()) return@LaunchedEffect
+                val pgnBody = buildString {
+                    moveTokens.forEachIndexed { idx, mv ->
+                        if (idx % 2 == 0) append("${idx / 2 + 1}. ")
+                        append(mv).append(' ')
+                    }
+                }.trim()
+                val wName = summary.whitePlayerName?.takeIf { it.isNotBlank() } ?: "White"
+                val bName = summary.blackPlayerName?.takeIf { it.isNotBlank() } ?: "Black"
+                val synthPgn = buildString {
+                    append("[Event \"Live Game Review\"]\n")
+                    append("[White \"$wName\"]\n")
+                    append("[Black \"$bName\"]\n")
+                    append("[Result \"*\"]\n\n")
+                    append(pgnBody)
+                }
+                val liveRecord = OnlineGameImporters.fromPgn(
+                    rawPgn = synthPgn,
+                    platform = GamePlatform.LIVE,
+                    owner = "live:local"
+                ).copy(
+                    plies = summary.moveCount,
+                    whiteRating = summary.whiteListedElo,
+                    blackRating = summary.blackListedElo
+                )
+                withContext(Dispatchers.IO) { libraryDb.upsertGames(listOf(liveRecord)) }
+                activeLibraryGameId = liveRecord.id
+                liveRecord.id
+            }
+            val digest = SavedAnalysisDigest(
+                gameId = resolvedGameId,
+                engine = summary.reviewEngineLabel.ifBlank { "Stockfish 19" },
+                depth = summary.analysisDepth,
+                createdAtMs = System.currentTimeMillis(),
+                whiteAccuracyPct = summary.whiteAccuracyF,
+                blackAccuracyPct = summary.blackAccuracyF,
+                whiteAcpl = summary.whiteAcpl,
+                blackAcpl = summary.blackAcpl,
+                whiteBlunders = summary.whiteCounts.blunder,
+                whiteMistakes = summary.whiteCounts.mistake,
+                whiteMisses = summary.whiteCounts.miss,
+                whiteInaccuracies = summary.whiteCounts.inaccuracy,
+                blackBlunders = summary.blackCounts.blunder,
+                blackMistakes = summary.blackCounts.mistake,
+                blackMisses = summary.blackCounts.miss,
+                blackInaccuracies = summary.blackCounts.inaccuracy,
+                openingAccuracyPct = summary.openingAccuracyPct,
+                middlegameAccuracyPct = summary.middlegameAccuracyPct,
+                endgameAccuracyPct = summary.endgameAccuracyPct,
+                coachSummary = summary.coachSummary
+            )
+            withContext(Dispatchers.IO) { libraryDb.saveAnalysisDigest(digest) }
+            reloadLibrary()
+        }
+    }
+
+    var viewMode by remember(summary.startFen, summary.moveCount) {
+        mutableStateOf<ReviewSheetViewMode>(ReviewSheetViewMode.Summary)
+    }
+    var selectedGraphIndex by remember(summary.moveCount, summary.fullGameAnalyzed, summary.startFen) {
+        mutableStateOf<Int?>(null)
+    }
     var expandedCategory by remember { mutableStateOf<MoveClassification?>(null) }
-    var inspectedMove by remember { mutableStateOf<ReviewedMove?>(null) }
+    var showMoreDetail by remember { mutableStateOf(false) }
+    var showImportDrawer by remember(summary.moveCount, fenSnapshot) {
+        mutableStateOf(summary.moveCount == 0 && fenSnapshot == null)
+    }
+    var showReviewSettings by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
 
-    val modalShape = RoundedCornerShape(28.dp)
-    val outerNeonBorder = Brush.linearGradient(
-        colors = listOf(
-            theme.primary.copy(alpha = 0.92f),
-            theme.secondary.copy(alpha = 0.72f),
-            theme.primary.copy(alpha = 0.55f),
-            theme.secondary.copy(alpha = 0.92f)
-        )
-    )
-    val modalBg = Brush.verticalGradient(
-        colors = listOf(
-            theme.surfaceTint.copy(alpha = 0.97f),
-            Color(0xFA060B1A),
-            Color(0xFC070B18)
-        )
-    )
+    // Guided Review state
+    var isGuidedPlaying by remember { mutableStateOf(false) }
+    var retryState by remember(selectedGraphIndex) { mutableStateOf<RetryPanelState>(RetryPanelState.Inactive) }
+    var showWhyMove by remember(selectedGraphIndex) { mutableStateOf(false) }
+    var showDetailedExplain by remember(selectedGraphIndex) { mutableStateOf(false) }
 
-    // Full-screen touch-isolating dimmed backdrop
+    // Auto-step loop for Guided Review (600ms/move, pauses cleanly on stops)
+    LaunchedEffect(isGuidedPlaying, selectedGraphIndex, summary.reviewedMoves.size, viewMode) {
+        if (!isGuidedPlaying || viewMode != ReviewSheetViewMode.Coach || summary.reviewedMoves.isEmpty()) {
+            return@LaunchedEffect
+        }
+        delay(600L)
+        val curIdx = selectedGraphIndex ?: -1
+        val nextIdx = curIdx + 1
+        if (nextIdx >= summary.reviewedMoves.size) {
+            isGuidedPlaying = false
+            return@LaunchedEffect
+        }
+        val nextMove = summary.reviewedMoves[nextIdx]
+        selectedGraphIndex = nextIdx
+        onJumpToPly(nextIdx)
+        if (nextMove.classification in GUIDED_STOP_CLASSES) {
+            isGuidedPlaying = false
+        }
+    }
+
+    val modalShape = RoundedCornerShape(18.dp)
+    val goldBg = Color(0xFFE7C568)
+    val goldInk = Color(0xFF111827)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB8030712))
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { onClose() })
-            },
+            .background(pal.scrim)
+            .clickable(onClick = onClose)
+            .padding(horizontal = if (isTablet) 20.dp else 10.dp, vertical = if (isTablet) 16.dp else 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        val sizeModifier = if (isTablet) {
-            Modifier
-                .fillMaxWidth(0.60f)
-                .widthIn(min = 420.dp, max = 560.dp)
-                .fillMaxHeight(0.91f)
-        } else {
-            Modifier
-                .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.91f)
-        }
-
         Surface(
+            modifier = Modifier
+                .widthIn(max = if (isTablet) 760.dp else 440.dp)
+                .fillMaxWidth(if (isTablet) 0.90f else 0.96f)
+                .fillMaxHeight(if (isTablet) 0.93f else 0.94f)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .isolateOverlayTouches()
+                .border(width = 1.dp, color = pal.subtleBorder, shape = modalShape),
             shape = modalShape,
-            color = Color.Transparent,
-            border = BorderStroke(1.6.dp, outerNeonBorder),
-            shadowElevation = 28.dp,
-            modifier = sizeModifier
-                .pointerInput(Unit) {
-                    // Consume all taps inside modal so backdrop never dismisses accidentally
-                    detectTapGestures { }
-                }
+            color = pal.glassBackdropTop,
+            shadowElevation = 20.dp
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(modalBg)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(theme.primary.copy(alpha = 0.16f), Color.Transparent),
-                            center = Offset(180f, 80f),
-                            radius = 520f
-                        )
-                    )
-            ) {
-                Column(
+            Column(modifier = Modifier.fillMaxSize()) {
+                // ── Top Bar: Clean neutral Eloholic header ──
+                Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .fillMaxWidth()
+                        .background(pal.elevatedSurface)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // ── 1. PINNED HEADER ──
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    if (viewMode == ReviewSheetViewMode.Coach && !showReviewSettings) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            theme.primary.copy(alpha = 0.25f),
-                                            theme.secondary.copy(alpha = 0.25f)
-                                        )
-                                    )
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(pal.cardSurface)
+                                .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    isGuidedPlaying = false
+                                    retryState = RetryPanelState.Inactive
+                                    viewMode = ReviewSheetViewMode.Summary
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = tr("Summary", "সামারি", uiLanguageBn),
+                                    tint = pal.textPrimary,
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                .border(1.dp, theme.primary.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+                                Text(
+                                    text = tr("Summary", "সামারি", uiLanguageBn),
+                                    color = pal.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(pal.cardSurface)
+                                .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(8.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Assessment,
+                                imageVector = if (showReviewSettings) Icons.Rounded.Settings else Icons.Rounded.Search,
                                 contentDescription = null,
-                                tint = theme.primary,
-                                modifier = Modifier.size(22.dp)
+                                tint = pal.primary,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
+                    }
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Game Review",
-                                    color = Color.White,
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(99.dp),
-                                    color = theme.primary.copy(alpha = 0.18f),
-                                    border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.55f))
-                                ) {
-                                    Text(
-                                        text = "${summary.moveCount} moves",
-                                        color = Color(0xFFBAE6FD),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
-                                    )
-                                }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                showReviewSettings -> tr("Review Settings", "রিভিউ সেটিংস", uiLanguageBn)
+                                viewMode == ReviewSheetViewMode.Coach -> tr("Guided Review", "গাইডেড রিভিউ", uiLanguageBn)
+                                else -> tr("Game Report", "গেম রিপোর্ট", uiLanguageBn)
+                            },
+                            color = pal.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        val titleMeta = summary.sourceTitle?.takeIf { it.isNotBlank() }
+                            ?: openingName.takeIf { it.isNotBlank() && it != "—" && it != "Live Game" && it != "Starting Position" }
+                            ?: if (summary.moveCount > 0) "${summary.moveCount} plies" else tr("Ready to review", "রিভিউয়ের জন্য প্রস্তুত", uiLanguageBn)
+                        val engineTag = (fenSnapshot?.engineLabel ?: summary.reviewEngineLabel).ifBlank {
+                            reviewSettings.reviewEngine.label
+                        }
+                        Text(
+                            text = if (showReviewSettings) {
+                                tr("Stockfish 19 · Maia-3 · Depth", "স্টকফিশ ১৯ · Maia-3 · গভীরতা", uiLanguageBn)
+                            } else {
+                                "$titleMeta · $engineTag"
+                            },
+                            color = pal.textSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // PGN / FEN Paste Drawer toggle
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (showImportDrawer) pal.primary.copy(alpha = 0.18f) else pal.cardSurface)
+                            .border(
+                                0.8.dp,
+                                if (showImportDrawer) pal.primary.copy(alpha = 0.65f) else pal.subtleBorder,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable {
+                                showReviewSettings = false
+                                showImportDrawer = !showImportDrawer
                             }
-                            Text(
-                                text = openingName,
-                                color = Color(0xFF94A3B8),
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, theme.secondary.copy(alpha = 0.45f)),
-                            modifier = Modifier.size(36.dp)
+                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            IconButton(onClick = onClose, modifier = Modifier.fillMaxSize()) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close",
-                                    tint = Color(0xFFE2E8F0),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = tr("Import PGN or FEN", "PGN বা FEN পেস্ট", uiLanguageBn),
+                                tint = if (showImportDrawer) pal.primary else pal.textPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "PGN",
+                                color = if (showImportDrawer) pal.primary else pal.textPrimary,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.width(5.dp))
+                    // Settings Gear
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (showReviewSettings) pal.primary.copy(alpha = 0.18f) else pal.cardSurface)
+                            .border(
+                                0.8.dp,
+                                if (showReviewSettings) pal.primary.copy(alpha = 0.65f) else pal.subtleBorder,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable {
+                                showImportDrawer = false
+                                showReviewSettings = !showReviewSettings
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = tr("Engine Settings", "ইঞ্জিন সেটিংস", uiLanguageBn),
+                            tint = if (showReviewSettings) pal.primary else pal.textPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
 
-                    // ── 2. PINNED 2-TAB SEGMENTED SWITCHER (Overview | Key Moments) ──
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = pal.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+
+                // ── v29.0 Eloholic 3-Tab Hub Bar: Review | Games | Stats (No Chessboard) ──
+                if (!showReviewSettings) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(Color(0xFF0E162B))
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(13.dp))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            .background(pal.elevatedSurface.copy(alpha = 0.72f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val tabs = listOf(
-                            "Overview",
-                            "Key Moments (${summary.keyMoments.size})"
+                            Triple(ReviewHubTab.REVIEW, tr("Review", "রিভিউ", uiLanguageBn), null),
+                            Triple(ReviewHubTab.GAMES, tr("Games", "গেমস", uiLanguageBn), savedGames.size.takeIf { it > 0 }),
+                            Triple(ReviewHubTab.STATS, tr("Stats", "স্ট্যাটস", uiLanguageBn), null)
                         )
-                        tabs.forEachIndexed { idx, label ->
-                            val selected = activeTab == idx
+                        tabs.forEach { (tab, label, badgeCount) ->
+                            val selected = hubTab == tab
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (selected) {
-                                            Brush.horizontalGradient(
-                                                listOf(
-                                                    theme.primary.copy(alpha = 0.32f),
-                                                    theme.secondary.copy(alpha = 0.36f)
-                                                )
-                                            )
-                                        } else {
-                                            Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                                        }
-                                    )
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (selected) pal.primary.copy(alpha = 0.18f) else pal.cardSurface)
                                     .border(
-                                        width = if (selected) 1.dp else 0.dp,
-                                        color = if (selected) theme.primary.copy(alpha = 0.65f) else Color.Transparent,
-                                        shape = RoundedCornerShape(10.dp)
+                                        width = if (selected) 1.dp else 0.75.dp,
+                                        color = if (selected) pal.primary.copy(alpha = 0.65f) else pal.subtleBorder,
+                                        shape = RoundedCornerShape(9.dp)
                                     )
-                                    .clickable { activeTab = idx }
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        hubTab = tab
+                                        if (tab != ReviewHubTab.REVIEW) showImportDrawer = false
+                                    }
                                     .padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = label,
-                                    color = if (selected) Color.White else Color(0xFF94A3B8),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    text = if (badgeCount != null) "$label ($badgeCount)" else label,
+                                    color = if (selected) pal.primary else pal.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // ── 3. INDEPENDENTLY SCROLLABLE MIDDLE BODY WITH SUBTLE NEON SCROLLBAR ──
-                    val scrollState = rememberScrollState()
-                    Box(
+                    EngineBackendBadgeRow(
                         modifier = Modifier
-                            .weight(1f)
                             .fillMaxWidth()
-                            .drawWithContent {
-                                drawContent()
-                                val maxScroll = scrollState.maxValue.toFloat()
-                                if (maxScroll > 1f) {
-                                    val barW = 3.dp.toPx()
-                                    val viewH = size.height
-                                    val totalH = viewH + maxScroll
-                                    val thumbH = ((viewH / totalH) * viewH).coerceIn(28.dp.toPx(), viewH * 0.6f)
-                                    val thumbY = (scrollState.value / maxScroll) * (viewH - thumbH)
-                                    drawRoundRect(
-                                        color = theme.primary.copy(alpha = 0.42f),
-                                        topLeft = Offset(size.width - barW - 1.dp.toPx(), thumbY),
-                                        size = Size(barW, thumbH),
-                                        cornerRadius = CornerRadius(barW, barW)
-                                    )
-                                }
+                            .background(pal.elevatedSurface.copy(alpha = 0.55f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                    HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                }
+
+                AnimatedVisibility(visible = showImportDrawer && !showReviewSettings) {
+                    PgnFenImportCard(
+                        text = importText,
+                        onTextChange = { importText = it },
+                        errorText = importError,
+                        customImportActive = customImportActive || fenSnapshot != null,
+                        uiLanguageBn = uiLanguageBn,
+                        onPasteClipboard = {
+                            val clip = clipboard.getText()?.text?.toString().orEmpty().trim()
+                            if (clip.isNotEmpty()) {
+                                importText = clip
+                                onImportPgnOrFen(clip)
+                                showImportDrawer = false
                             }
+                        },
+                        onAnalyzeInput = {
+                            val clean = importText.trim()
+                            if (clean.isNotEmpty()) {
+                                onImportPgnOrFen(clean)
+                                showImportDrawer = false
+                            }
+                        },
+                        onResetToLive = {
+                            importText = ""
+                            onClearFenOrResetLive()
+                            showImportDrawer = false
+                        }
+                    )
+                }
+
+                AnimatedVisibility(visible = isAnalyzingFullGame && !showReviewSettings) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(pal.elevatedSurface)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(scrollState)
-                                .padding(end = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Inline Interactive Mini Chessboard Replay (opens when user taps Play/Inspect on any move)
-                            AnimatedVisibility(
-                                visible = inspectedMove != null,
-                                enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                                exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
-                            ) {
-                                inspectedMove?.let { mv ->
-                                    MiniBoardReplayCard(
-                                        move = mv,
-                                        uciMoves = summary.uciMoves,
-                                        isFlipped = isFlipped,
-                                        theme = theme,
-                                        allReviewed = summary.reviewedMoves,
-                                        onSelectMove = { inspectedMove = it },
-                                        onJumpOnSite = { onJumpToPly(mv.plyIndex) },
-                                        onDismiss = { inspectedMove = null }
-                                    )
-                                }
+                            val strengthName = when (reviewSettings.reviewStrength) {
+                                2 -> tr("Fast (D12)", "দ্রুত", uiLanguageBn)
+                                4 -> tr("Deep (D18)", "গভীর", uiLanguageBn)
+                                else -> tr("Balanced (D16)", "সাধারণ", uiLanguageBn)
                             }
+                            Text(
+                                text = "${reviewSettings.reviewEngine.label} · $strengthName…",
+                                color = pal.primary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${fullReviewProgressPct.coerceIn(0, 100)}%",
+                                color = pal.textPrimary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { (fullReviewProgressPct.coerceIn(0, 100)) / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = pal.primary,
+                            trackColor = pal.cardSurface
+                        )
+                    }
+                }
 
-                            AnimatedContent(
-                                targetState = activeTab,
-                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                                label = "reviewTabContent"
-                            ) { tab ->
-                                if (tab == 0) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        // Interactive Evaluation Graph (Tap & Scrub + Turning Point Dot)
-                                        InteractiveEvalGraphCard(
-                                            evalHistory = summary.evalHistoryWhiteCp,
-                                            reviewedMoves = summary.reviewedMoves,
-                                            selectedIndex = selectedGraphIndex,
-                                            theme = theme,
-                                            onSelectIndex = { idx ->
-                                                selectedGraphIndex = idx
-                                                summary.reviewedMoves.getOrNull(idx)?.let { rm ->
-                                                    // Keep graph selection snappy without forcing board open until tapped
-                                                }
-                                            },
-                                            onInspectSelected = { idx ->
-                                                summary.reviewedMoves.getOrNull(idx)?.let { rm ->
-                                                    inspectedMove = rm
-                                                }
+                if (showReviewSettings) {
+                    ReviewEngineSettingsPanel(
+                        initial = reviewSettings,
+                        uiLanguageBn = uiLanguageBn,
+                        modifier = Modifier.weight(1f),
+                        onApply = { updated ->
+                            onSaveReviewSettings(updated)
+                            showReviewSettings = false
+                        },
+                        onCancel = { showReviewSettings = false }
+                    )
+                } else if (hubTab == ReviewHubTab.GAMES) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        GamesLibraryTab(
+                            games = savedGames,
+                            analyses = savedAnalyses,
+                            accounts = syncAccounts,
+                            isSyncing = isSyncingLibrary,
+                            syncStatusMessage = syncStatusMsg,
+                            isWideLayout = isTablet,
+                            uiLanguageBn = uiLanguageBn,
+                            onAddAndSyncAccount = { platform, username ->
+                                scope.launch {
+                                    isSyncingLibrary = true
+                                    syncStatusMsg = "Importing from ${platform.label} for $username..."
+                                    val accountKey = "${platform.wire}:${username.lowercase()}"
+                                    val existing = syncAccounts.firstOrNull { it.accountKey == accountKey }
+                                    val res = if (platform == GamePlatform.CHESSCOM) {
+                                        OnlineGameImporters.fetchChessComGames(username, sinceMs = existing?.lastSyncedMs ?: 0L) {
+                                            syncStatusMsg = it
+                                        }
+                                    } else {
+                                        OnlineGameImporters.fetchLichessGames(username, sinceMs = existing?.lastSyncedMs ?: 0L) {
+                                            syncStatusMsg = it
+                                        }
+                                    }
+                                    res.onSuccess { fetched ->
+                                        withContext(Dispatchers.IO) {
+                                            libraryDb.upsertGames(fetched)
+                                            val totalForAcc = libraryDb.countGamesForOwner(accountKey)
+                                            libraryDb.upsertAccount(
+                                                SyncAccountRecord(
+                                                    accountKey = accountKey,
+                                                    platform = platform,
+                                                    username = username,
+                                                    lastSyncedMs = System.currentTimeMillis(),
+                                                    totalGames = totalForAcc
+                                                )
+                                            )
+                                        }
+                                        reloadLibrary()
+                                        syncStatusMsg = "Saved ${fetched.size} games from ${platform.label} ($username)"
+                                    }.onFailure { err ->
+                                        syncStatusMsg = "Import failed: ${err.message ?: "Check username & internet"}"
+                                    }
+                                    isSyncingLibrary = false
+                                }
+                            },
+                            onSyncAllAccounts = {
+                                scope.launch {
+                                    isSyncingLibrary = true
+                                    var totalFetched = 0
+                                    for (acc in syncAccounts) {
+                                        val res = if (acc.platform == GamePlatform.CHESSCOM) {
+                                            OnlineGameImporters.fetchChessComGames(acc.username, sinceMs = acc.lastSyncedMs) {
+                                                syncStatusMsg = it
                                             }
-                                        )
-
-                                        // White vs Black Accuracy Rings + Est. Rating
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            SideAccuracyGlassCard(
-                                                label = "WHITE",
-                                                knightGlyph = "♘",
-                                                glyphOnLeft = true,
-                                                accuracyPct = summary.whiteAccuracyPct,
-                                                estElo = summary.whiteEstElo,
-                                                ringStart = Color(0xFFF8FAFC),
-                                                ringEnd = Color(0xFFCBD5E1),
-                                                borderColor = theme.primary.copy(alpha = 0.45f),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            SideAccuracyGlassCard(
-                                                label = "BLACK",
-                                                knightGlyph = "♞",
-                                                glyphOnLeft = false,
-                                                accuracyPct = summary.blackAccuracyPct,
-                                                estElo = summary.blackEstElo,
-                                                ringStart = theme.primary,
-                                                ringEnd = theme.secondary,
-                                                borderColor = theme.secondary.copy(alpha = 0.55f),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-
-                                        // Game Phase Breakdown (Opening / Middlegame / Endgame)
-                                        if (summary.openingAccuracyPct != null) {
-                                            GamePhaseBreakdownCard(
-                                                openingPct = summary.openingAccuracyPct,
-                                                middlegamePct = summary.middlegameAccuracyPct,
-                                                endgamePct = summary.endgameAccuracyPct,
-                                                theme = theme
-                                            )
-                                        }
-
-                                        // 1-Line Smart Coach Takeaway
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = theme.primary.copy(alpha = 0.10f),
-                                            border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.30f)),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = buildCoachTakeaway(summary),
-                                                color = Color(0xFFE2E8F0),
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                                            )
-                                        }
-
-                                        // Tap-to-Filter 10-Tier Move Quality Breakdown Table
-                                        MoveQualityBreakdownCard(
-                                            summary = summary,
-                                            expandedCategory = expandedCategory,
-                                            theme = theme,
-                                            onToggleCategory = { cat ->
-                                                expandedCategory = if (expandedCategory == cat) null else cat
-                                            },
-                                            onPlayMove = { rm ->
-                                                inspectedMove = rm
+                                        } else {
+                                            OnlineGameImporters.fetchLichessGames(acc.username, sinceMs = acc.lastSyncedMs) {
+                                                syncStatusMsg = it
                                             }
-                                        )
-
-                                        // Key Moments Teaser Card (matching mockup)
-                                        if (summary.keyMoments.isNotEmpty()) {
-                                            Surface(
-                                                shape = RoundedCornerShape(18.dp),
-                                                color = Color.White.copy(alpha = 0.045f),
-                                                border = BorderStroke(1.dp, theme.secondary.copy(alpha = 0.35f)),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(11.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween
-                                                    ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.Star,
-                                                                contentDescription = null,
-                                                                tint = theme.secondary,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                            Text(
-                                                                text = "Key Moments",
-                                                                color = Color.White,
-                                                                fontSize = 12.5.sp,
-                                                                fontWeight = FontWeight.Bold
-                                                            )
-                                                        }
-                                                        Text(
-                                                            text = "View All →",
-                                                            color = theme.primary,
-                                                            fontSize = 11.5.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            modifier = Modifier
-                                                                .clip(RoundedCornerShape(8.dp))
-                                                                .clickable { activeTab = 1 }
-                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                    val topKm = summary.keyMoments.last()
-                                                    KeyMomentItemRow(
-                                                        km = topKm,
-                                                        theme = theme,
-                                                        onPlay = {
-                                                            val matched = summary.reviewedMoves.firstOrNull {
-                                                                it.plyIndex == topKm.plyIndex
-                                                            } ?: ReviewedMove(
-                                                                plyIndex = topKm.plyIndex,
-                                                                moveNumber = topKm.moveNumber,
-                                                                movedByWhite = topKm.movedByWhite,
-                                                                playedUci = topKm.playedUci,
-                                                                bestUci = topKm.bestUci,
-                                                                classification = topKm.classification,
-                                                                evalBeforeCp = topKm.evalBeforeCp,
-                                                                evalAfterCp = topKm.evalAfterCp,
-                                                                accuracyPct = 0
-                                                            )
-                                                            inspectedMove = matched
-                                                        }
-                                                    )
-                                                }
+                                        }
+                                        res.onSuccess { fetched ->
+                                            totalFetched += fetched.size
+                                            withContext(Dispatchers.IO) {
+                                                libraryDb.upsertGames(fetched)
+                                                val count = libraryDb.countGamesForOwner(acc.accountKey)
+                                                libraryDb.upsertAccount(acc.copy(lastSyncedMs = System.currentTimeMillis(), totalGames = count))
                                             }
                                         }
                                     }
-                                } else {
-                                    // TAB 1: FULL KEY MOMENTS LIST
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        if (summary.keyMoments.isEmpty()) {
-                                            Surface(
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = Color.White.copy(alpha = 0.04f),
-                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(vertical = 28.dp, horizontal = 16.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
+                                    reloadLibrary()
+                                    syncStatusMsg = "Synced $totalFetched new/updated games locally."
+                                    isSyncingLibrary = false
+                                }
+                            },
+                            onDeleteAccount = { key ->
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { libraryDb.deleteAccount(key) }
+                                    reloadLibrary()
+                                }
+                            },
+                            onOpenGameForAnalysis = { game ->
+                                activeLibraryGameId = game.id
+                                hubTab = ReviewHubTab.REVIEW
+                                viewMode = ReviewSheetViewMode.Summary
+                                onImportPgnOrFen(game.pgn)
+                            },
+                            onDeleteGame = { gameId ->
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { libraryDb.deleteGame(gameId) }
+                                    reloadLibrary()
+                                }
+                            },
+                            onImportPgnToLibrary = { rawPgn ->
+                                scope.launch {
+                                    val rec = OnlineGameImporters.fromPgn(rawPgn, platform = GamePlatform.PGN)
+                                    withContext(Dispatchers.IO) { libraryDb.upsertGames(listOf(rec)) }
+                                    reloadLibrary()
+                                    activeLibraryGameId = rec.id
+                                    hubTab = ReviewHubTab.REVIEW
+                                    onImportPgnOrFen(rec.pgn)
+                                }
+                            },
+                            onExportBackupToClipboard = {
+                                scope.launch {
+                                    val json = withContext(Dispatchers.IO) { libraryDb.exportBackupJson() }
+                                    clipboard.setText(AnnotatedString(json))
+                                    syncStatusMsg = "Backup JSON copied to clipboard (${savedGames.size} games)."
+                                }
+                            },
+                            onImportBackupFromClipboard = {
+                                scope.launch {
+                                    val clip = clipboard.getText()?.text?.toString().orEmpty().trim()
+                                    if (clip.startsWith("{")) {
+                                        val count = runCatching {
+                                            withContext(Dispatchers.IO) { libraryDb.importBackupJson(clip) }
+                                        }.getOrElse { -1 }
+                                        if (count >= 0) {
+                                            reloadLibrary()
+                                            syncStatusMsg = "Restored $count games from backup JSON."
+                                        } else {
+                                            syncStatusMsg = "Invalid backup JSON in clipboard."
+                                        }
+                                    } else {
+                                        syncStatusMsg = "Copy a MaiaVision backup JSON first, then tap Restore."
+                                    }
+                                }
+                            }
+                        )
+                    }
+                } else if (hubTab == ReviewHubTab.STATS) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        StatsTabUi(
+                            allGames = savedGames,
+                            analyses = savedAnalyses,
+                            accounts = syncAccounts,
+                            isWideLayout = isTablet,
+                            uiLanguageBn = uiLanguageBn,
+                            onOpenGameById = { gameId ->
+                                val target = savedGames.firstOrNull { it.id == gameId }
+                                if (target != null) {
+                                    activeLibraryGameId = target.id
+                                    hubTab = ReviewHubTab.REVIEW
+                                    viewMode = ReviewSheetViewMode.Summary
+                                    onImportPgnOrFen(target.pgn)
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (fenSnapshot != null) {
+                            FenPositionReviewCard(
+                                snapshot = fenSnapshot,
+                                uiLanguageBn = uiLanguageBn,
+                                onShowMoveArrows = { uci -> onShowBoardArrows?.invoke(uci, null) },
+                                onBackToGame = onClearFenOrResetLive
+                            )
+                        }
+
+                        if (summary.moveCount > 0 || fenSnapshot == null) {
+                            // Interactive Win% Eval Graph (exact Eloholic styling)
+                            EloholicEvalGraph(
+                                summary = summary,
+                                selectedPly = selectedGraphIndex,
+                                uiLanguageBn = uiLanguageBn,
+                                onSelectPly = { ply ->
+                                    isGuidedPlaying = false
+                                    selectedGraphIndex = ply
+                                    viewMode = ReviewSheetViewMode.Coach
+                                    onJumpToPly(ply)
+                                }
+                            )
+
+                            if (viewMode == ReviewSheetViewMode.Summary) {
+                                // ── ELOHOLIC SUMMARY VIEW (2-Column Master-Detail on Tablet, No Chessboard) ──
+                                val momentMoves = remember(summary.keyMoments, summary.reviewedMoves) {
+                                    val byPly = summary.reviewedMoves.associateBy { it.plyIndex }
+                                    summary.keyMoments.mapNotNull { byPly[it.plyIndex] }
+                                }
+                                if (isTablet) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(0.48f),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            EloholicPlayerTilesRow(
+                                                summary = summary,
+                                                uiLanguageBn = uiLanguageBn
+                                            )
+                                            if (summary.coachSummary.isNotBlank()) {
+                                                Text(
+                                                    text = summary.coachSummary,
+                                                    color = pal.textSecondary,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 15.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                            if (momentMoves.isNotEmpty()) {
+                                                HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                     Text(
-                                                        text = "No critical Blunders, Mistakes, Misses, or Brilliant moves yet!",
-                                                        color = Color(0xFF94A3B8),
-                                                        fontSize = 12.sp
+                                                        text = tr("Key moments", "মূল মুহূর্তগুলো", uiLanguageBn),
+                                                        color = pal.textPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(bottom = 2.dp)
                                                     )
+                                                    momentMoves.take(3).forEach { rm ->
+                                                        EloholicKeyMomentRow(
+                                                            move = rm,
+                                                            onClick = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                isGuidedPlaying = false
+                                                                selectedGraphIndex = rm.plyIndex
+                                                                viewMode = ReviewSheetViewMode.Coach
+                                                                onJumpToPly(rm.plyIndex)
+                                                                onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
+                                                            }
+                                                        )
+                                                    }
                                                 }
                                             }
-                                        } else {
-                                            summary.keyMoments.forEach { km ->
-                                                KeyMomentItemRow(
-                                                    km = km,
-                                                    theme = theme,
-                                                    onPlay = {
-                                                        val matched = summary.reviewedMoves.firstOrNull {
-                                                            it.plyIndex == km.plyIndex
-                                                        } ?: ReviewedMove(
-                                                            plyIndex = km.plyIndex,
-                                                            moveNumber = km.moveNumber,
-                                                            movedByWhite = km.movedByWhite,
-                                                            playedUci = km.playedUci,
-                                                            bestUci = km.bestUci,
-                                                            classification = km.classification,
-                                                            evalBeforeCp = km.evalBeforeCp,
-                                                            evalAfterCp = km.evalAfterCp,
-                                                            accuracyPct = 0
-                                                        )
-                                                        inspectedMove = matched
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(0.52f),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            EloholicTallySection(
+                                                summary = summary,
+                                                onlyNotable = true,
+                                                expandedCategory = expandedCategory,
+                                                selectedPly = selectedGraphIndex,
+                                                onToggleCategory = { cls ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    expandedCategory = if (expandedCategory == cls) null else cls
+                                                },
+                                                onSelectReviewedMove = { rm ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    isGuidedPlaying = false
+                                                    selectedGraphIndex = rm.plyIndex
+                                                    viewMode = ReviewSheetViewMode.Coach
+                                                    onJumpToPly(rm.plyIndex)
+                                                    onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    EloholicPlayerTilesRow(
+                                        summary = summary,
+                                        uiLanguageBn = uiLanguageBn
+                                    )
+                                    if (summary.coachSummary.isNotBlank()) {
+                                        Text(
+                                            text = summary.coachSummary,
+                                            color = pal.textSecondary,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 15.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    EloholicTallySection(
+                                        summary = summary,
+                                        onlyNotable = true,
+                                        expandedCategory = expandedCategory,
+                                        selectedPly = selectedGraphIndex,
+                                        onToggleCategory = { cls ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            expandedCategory = if (expandedCategory == cls) null else cls
+                                        },
+                                        onSelectReviewedMove = { rm ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isGuidedPlaying = false
+                                            selectedGraphIndex = rm.plyIndex
+                                            viewMode = ReviewSheetViewMode.Coach
+                                            onJumpToPly(rm.plyIndex)
+                                            onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
+                                        }
+                                    )
+                                    if (momentMoves.isNotEmpty()) {
+                                        HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = tr("Key moments", "মূল মুহূর্তগুলো", uiLanguageBn),
+                                                color = pal.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(bottom = 2.dp)
+                                            )
+                                            momentMoves.take(3).forEach { rm ->
+                                                EloholicKeyMomentRow(
+                                                    move = rm,
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        isGuidedPlaying = false
+                                                        selectedGraphIndex = rm.plyIndex
+                                                        viewMode = ReviewSheetViewMode.Coach
+                                                        onJumpToPly(rm.plyIndex)
+                                                        onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
                                                     }
                                                 )
                                             }
                                         }
                                     }
                                 }
+
+                                // Progressive Disclosure "More detail" toggle
+                                Surface(
+                                    onClick = { showMoreDetail = !showMoreDetail },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = pal.cardSurface,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (showMoreDetail) {
+                                                tr("Less detail", "সংক্ষিপ্ত দেখুন", uiLanguageBn)
+                                            } else {
+                                                tr("More detail", "আরও বিস্তারিত", uiLanguageBn)
+                                            },
+                                            color = pal.textSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = pal.textSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = showMoreDetail) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        if (momentMoves.size > 3) {
+                                            HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = tr("More moments", "আরও মুহূর্ত", uiLanguageBn),
+                                                    color = pal.textPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                momentMoves.drop(3).forEach { rm ->
+                                                    EloholicKeyMomentRow(
+                                                        move = rm,
+                                                        onClick = {
+                                                            isGuidedPlaying = false
+                                                            selectedGraphIndex = rm.plyIndex
+                                                            viewMode = ReviewSheetViewMode.Coach
+                                                            onJumpToPly(rm.plyIndex)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = tr("Other moves", "অন্যান্য চাল", uiLanguageBn),
+                                                color = pal.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            EloholicTallySection(
+                                                summary = summary,
+                                                onlyNotable = false,
+                                                expandedCategory = expandedCategory,
+                                                selectedPly = selectedGraphIndex,
+                                                onToggleCategory = { cls ->
+                                                    expandedCategory = if (expandedCategory == cls) null else cls
+                                                },
+                                                onSelectReviewedMove = { rm ->
+                                                    isGuidedPlaying = false
+                                                    selectedGraphIndex = rm.plyIndex
+                                                    viewMode = ReviewSheetViewMode.Coach
+                                                    onJumpToPly(rm.plyIndex)
+                                                }
+                                            )
+                                        }
+
+                                        HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                        EloholicPhaseBreakdownSection(
+                                            summary = summary,
+                                            uiLanguageBn = uiLanguageBn
+                                        )
+
+                                        val forcedTotal = summary.reviewedMoves.count { it.isForced }
+                                        val openingFooter = listOfNotNull(summary.openingEco, summary.sourceTitle)
+                                            .joinToString(" · ")
+                                            .ifBlank { openingName }
+                                        Text(
+                                            text = buildString {
+                                                append(openingFooter)
+                                                append(" · White ACPL ${summary.whiteAcpl} / Black ACPL ${summary.blackAcpl}")
+                                                if (forcedTotal > 0) append(" · $forcedTotal forced excluded")
+                                            },
+                                            color = pal.textMuted,
+                                            fontSize = 10.sp,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            } else {
+                                // ── ELOHOLIC GUIDED REVIEW & COACH VIEW ──
+                                val activeIndex = (selectedGraphIndex ?: 0).coerceIn(
+                                    0,
+                                    (summary.reviewedMoves.size - 1).coerceAtLeast(0)
+                                )
+                                val activeMove = summary.reviewedMoves.getOrNull(activeIndex)
+
+                                // Compact Guided Transport Bar (Play/Pause, Prev, Next, Jump Site)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            if (summary.reviewedMoves.isNotEmpty()) {
+                                                isGuidedPlaying = !isGuidedPlaying
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isGuidedPlaying) pal.primary else pal.cardSurface,
+                                        border = BorderStroke(0.75.dp, if (isGuidedPlaying) pal.primary else pal.subtleBorder)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isGuidedPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                tint = if (isGuidedPlaying) Color.White else pal.textPrimary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = if (isGuidedPlaying) "Pause" else "Play",
+                                                color = if (isGuidedPlaying) Color.White else pal.textPrimary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            isGuidedPlaying = false
+                                            val prev = (activeIndex - 1).coerceAtLeast(0)
+                                            selectedGraphIndex = prev
+                                            onJumpToPly(prev)
+                                        },
+                                        enabled = activeIndex > 0,
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = pal.cardSurface,
+                                        border = BorderStroke(0.75.dp, pal.subtleBorder)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronLeft,
+                                            contentDescription = "Previous",
+                                            tint = if (activeIndex > 0) pal.textPrimary else pal.textMuted,
+                                            modifier = Modifier.padding(6.dp).size(16.dp)
+                                        )
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            isGuidedPlaying = false
+                                            val next = (activeIndex + 1).coerceAtMost((summary.reviewedMoves.size - 1).coerceAtLeast(0))
+                                            selectedGraphIndex = next
+                                            onJumpToPly(next)
+                                        },
+                                        enabled = activeIndex < summary.reviewedMoves.lastIndex,
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = pal.cardSurface,
+                                        border = BorderStroke(0.75.dp, pal.subtleBorder)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = "Next",
+                                            tint = if (activeIndex < summary.reviewedMoves.lastIndex) pal.textPrimary else pal.textMuted,
+                                            modifier = Modifier.padding(6.dp).size(16.dp)
+                                        )
+                                    }
+
+                                    Spacer(Modifier.weight(1f))
+
+                                    if (activeMove != null) {
+                                        Surface(
+                                            onClick = { onJumpToPly(activeMove.plyIndex) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = pal.cardSurface,
+                                            border = BorderStroke(0.75.dp, pal.subtleBorder)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                    contentDescription = null,
+                                                    tint = pal.primary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = tr("Jump Site", "বোর্ডে যান", uiLanguageBn),
+                                                    color = pal.textPrimary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (activeMove != null) {
+                                    // Coach Card (exact Eloholic CoachCard.tsx layout + Retry integration)
+                                    EloholicCoachCard(
+                                        move = activeMove,
+                                        retryState = retryState,
+                                        showWhy = showWhyMove,
+                                        uiLanguageBn = uiLanguageBn
+                                    )
+
+                                    // Interactive Retry Chessboard when asking / graded
+                                    if (retryState is RetryPanelState.Asking ||
+                                        retryState is RetryPanelState.Grading ||
+                                        retryState is RetryPanelState.Graded
+                                    ) {
+                                        val boardBefore = remember(activeMove.fenBefore, activeMove.plyIndex) {
+                                            try {
+                                                if (activeMove.fenBefore.isNotBlank()) {
+                                                    ChessBoard.fromFen(activeMove.fenBefore)
+                                                } else null
+                                            } catch (_: Exception) {
+                                                null
+                                            } ?: reconstructBoardBeforePly(summary.uciMoves, activeMove.plyIndex, summary.startFen).first
+                                        }
+                                        val hintSquareIdx = (retryState as? RetryPanelState.Asking)
+                                            ?.takeIf { it.hinted }
+                                            ?.let { activeMove.bestUci?.let { u -> Move.fromUci(u)?.from?.index } }
+                                        val gradedHighlight = (retryState as? RetryPanelState.Graded)?.grade
+
+                                        InteractiveRetryBoard(
+                                            board = boardBefore,
+                                            flipForBlack = !activeMove.movedByWhite,
+                                            hintSquareIdx = hintSquareIdx,
+                                            gradedHighlight = gradedHighlight,
+                                            enabled = retryState is RetryPanelState.Asking,
+                                            onSubmitMove = { chosenMove ->
+                                                val san = BoardInsightsAnalyzer.moveToSan(boardBefore, chosenMove)
+                                                retryState = RetryPanelState.Grading(san)
+                                                scope.launch {
+                                                    val res = onGradeRetryMove(activeMove, chosenMove.toUci())
+                                                    if (res != null) {
+                                                        retryState = RetryPanelState.Graded(res)
+                                                        if (res.replyUci != null && res.verdict != ReviewRetryVerdict.SOLVED) {
+                                                            onShowBoardArrows?.invoke(null, res.replyUci)
+                                                        } else if (res.verdict == ReviewRetryVerdict.SOLVED) {
+                                                            onShowBoardArrows?.invoke(chosenMove.toUci(), null)
+                                                        }
+                                                    } else {
+                                                        retryState = RetryPanelState.Asking(hinted = false)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    // Guided Action Buttons (Retry / Hint / Best move / Show why / Explain / AI Prompt / Continue)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        val isBad = activeMove.classification in GUIDED_RETRY_CLASSES
+                                        when (val rs = retryState) {
+                                            is RetryPanelState.Asking -> {
+                                                if (activeMove.bestUci != null) {
+                                                    CompactGhostButton(
+                                                        label = tr("Hint", "হিন্ট", uiLanguageBn),
+                                                        icon = Icons.Rounded.Lightbulb,
+                                                        enabled = !rs.hinted,
+                                                        onClick = { retryState = RetryPanelState.Asking(hinted = true) }
+                                                    )
+                                                    CompactGhostButton(
+                                                        label = tr("Best move", "সেরা চাল", uiLanguageBn),
+                                                        icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                                                        onClick = {
+                                                            retryState = RetryPanelState.Inactive
+                                                            onShowBoardArrows?.invoke(activeMove.bestUci, activeMove.refutationLineUci.firstOrNull())
+                                                        }
+                                                    )
+                                                }
+                                                CompactGhostButton(
+                                                    label = tr("Continue", "চালিয়ে যান", uiLanguageBn),
+                                                    icon = Icons.Rounded.ChevronRight,
+                                                    onClick = {
+                                                        retryState = RetryPanelState.Inactive
+                                                        val nextStop = (activeIndex + 1 until summary.reviewedMoves.size)
+                                                            .firstOrNull { summary.reviewedMoves[it].classification in GUIDED_STOP_CLASSES }
+                                                            ?: (activeIndex + 1).coerceAtMost(summary.reviewedMoves.lastIndex)
+                                                        selectedGraphIndex = nextStop
+                                                        onJumpToPly(nextStop)
+                                                    }
+                                                )
+                                            }
+                                            is RetryPanelState.Graded -> {
+                                                CompactGhostButton(
+                                                    label = tr("Try again", "পুনরায় চেষ্টা", uiLanguageBn),
+                                                    icon = Icons.Rounded.Refresh,
+                                                    onClick = { retryState = RetryPanelState.Asking(hinted = false) }
+                                                )
+                                                if (rs.grade.verdict != ReviewRetryVerdict.SOLVED && activeMove.bestUci != null) {
+                                                    CompactGhostButton(
+                                                        label = tr("Best move", "সেরা চাল", uiLanguageBn),
+                                                        icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                                                        onClick = {
+                                                            retryState = RetryPanelState.Inactive
+                                                            onShowBoardArrows?.invoke(activeMove.bestUci, null)
+                                                        }
+                                                    )
+                                                }
+                                                CompactGhostButton(
+                                                    label = tr("Continue", "চালিয়ে যান", uiLanguageBn),
+                                                    icon = Icons.Rounded.ChevronRight,
+                                                    onClick = {
+                                                        retryState = RetryPanelState.Inactive
+                                                        val nextStop = (activeIndex + 1 until summary.reviewedMoves.size)
+                                                            .firstOrNull { summary.reviewedMoves[it].classification in GUIDED_STOP_CLASSES }
+                                                            ?: (activeIndex + 1).coerceAtMost(summary.reviewedMoves.lastIndex)
+                                                        selectedGraphIndex = nextStop
+                                                        onJumpToPly(nextStop)
+                                                    }
+                                                )
+                                            }
+                                            else -> {
+                                                if (isBad && activeMove.bestUci != null) {
+                                                    CompactGhostButton(
+                                                        label = tr("Retry", "আবার চেষ্টা করুন", uiLanguageBn),
+                                                        icon = Icons.Rounded.Refresh,
+                                                        accent = Color(0xFFE7C568),
+                                                        onClick = {
+                                                            isGuidedPlaying = false
+                                                            retryState = RetryPanelState.Asking(hinted = false)
+                                                        }
+                                                    )
+                                                }
+                                                if (activeMove.bestUci != null) {
+                                                    CompactGhostButton(
+                                                        label = tr("Best move", "সেরা চাল", uiLanguageBn),
+                                                        icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                                                        accent = Color(0xFF76A03A),
+                                                        onClick = {
+                                                            onShowBoardArrows?.invoke(activeMove.bestUci, null)
+                                                        }
+                                                    )
+                                                }
+                                                if (isBad && activeMove.refutationLineUci.isNotEmpty()) {
+                                                    CompactGhostButton(
+                                                        label = tr("Show why", "কারণ দেখুন", uiLanguageBn),
+                                                        icon = Icons.Rounded.Search,
+                                                        onClick = {
+                                                            showWhyMove = !showWhyMove
+                                                            onShowBoardArrows?.invoke(null, activeMove.refutationLineUci.firstOrNull())
+                                                        }
+                                                    )
+                                                }
+                                                CompactGhostButton(
+                                                    label = if (showDetailedExplain) "Hide Explain" else tr("Explain", "ব্যাখ্যা (Explain)", uiLanguageBn),
+                                                    icon = Icons.Rounded.AutoAwesome,
+                                                    onClick = { showDetailedExplain = !showDetailedExplain }
+                                                )
+                                                if (onCopyExplainPrompt != null) {
+                                                    CompactGhostButton(
+                                                        label = tr("AI Prompt", "AI প্রম্পট", uiLanguageBn),
+                                                        icon = Icons.Rounded.ContentCopy,
+                                                        onClick = {
+                                                            val (bBefore, opMatch) = reconstructBoardBeforePly(summary.uciMoves, activeMove.plyIndex, summary.startFen)
+                                                            onCopyExplainPrompt(ReviewCoachExplainer.buildGroundedExplainPrompt(bBefore, activeMove, opMatch))
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Optional expanded detailed explanation box
+                                    AnimatedVisibility(visible = showDetailedExplain) {
+                                        val detail = remember(activeMove.plyIndex, summary.uciMoves) {
+                                            val (bBefore, opMatch) = reconstructBoardBeforePly(summary.uciMoves, activeMove.plyIndex, summary.startFen)
+                                            val mv = Move.fromUci(activeMove.playedUci)
+                                            if (mv != null && mv in MoveGenerator.generateLegalMoves(bBefore)) {
+                                                ReviewCoachExplainer.explainMoveDetailed(bBefore, mv, activeMove, opMatch)
+                                            } else activeMove.shortCommentary
+                                        }
+                                        if (detail.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(pal.cardSurface)
+                                                    .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
+                                                    .padding(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = detail,
+                                                    color = pal.textPrimary,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 16.sp
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Maia-3 Human Moves Card (matching src/components/HumanMoves.tsx!)
+                                    if (activeMove.maiaTopMovesSanPct.isNotEmpty() || activeMove.maiaPlayedPct != null) {
+                                        HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                        EloholicHumanMovesCard(
+                                            move = activeMove,
+                                            uiLanguageBn = uiLanguageBn,
+                                            onPreviewMove = { uci -> onShowBoardArrows?.invoke(uci, null) }
+                                        )
+                                    }
+
+                                    // Horizontal Move Strip (quick navigation across all plies)
+                                    HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                    EloholicMoveStrip(
+                                        moves = summary.reviewedMoves,
+                                        selectedPly = activeMove.plyIndex,
+                                        onSelectPly = { ply ->
+                                            isGuidedPlaying = false
+                                            selectedGraphIndex = ply
+                                            onJumpToPly(ply)
+                                        }
+                                    )
+                                }
                             }
-                            Spacer(Modifier.height(4.dp))
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
-
-                    // ── 4. PINNED FOOTER: GLOWING GRADIENT COPY FULL PGN BUTTON ──
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(
-                            1.2.dp,
-                            Brush.horizontalGradient(
-                                listOf(theme.primary.copy(alpha = 0.9f), theme.secondary.copy(alpha = 0.9f))
-                            )
-                        ),
+                    // ── Sticky Bottom Bar ──
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .clickable { onCopyPgn() }
+                            .background(pal.elevatedSurface)
+                            .border(width = 0.75.dp, color = pal.divider, shape = RoundedCornerShape(0.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            theme.primary.copy(alpha = 0.72f),
-                                            Color(0xFF2563EB).copy(alpha = 0.78f),
-                                            theme.secondary.copy(alpha = 0.85f)
-                                        )
+                        val canRunReview = !isAnalyzingFullGame && summary.moveCount > 0
+                        if (viewMode == ReviewSheetViewMode.Summary && summary.fullGameAnalyzed && summary.reviewedMoves.isNotEmpty()) {
+                            // Primary Gold CTA starts Guided Review (just like Chess.com & Eloholic)
+                            Surface(
+                                onClick = {
+                                    val firstStop = summary.reviewedMoves
+                                        .indexOfFirst { it.classification in GUIDED_STOP_CLASSES }
+                                        .takeIf { it >= 0 } ?: 0
+                                    selectedGraphIndex = firstStop
+                                    viewMode = ReviewSheetViewMode.Coach
+                                    onJumpToPly(firstStop)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = goldBg
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = goldInk,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                ),
-                            contentAlignment = Alignment.Center
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = tr("Start Review", "রিভিউ শুরু করুন", uiLanguageBn),
+                                        color = goldInk,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+
+                            // Compact Re-Analyze icon button beside Start Review
+                            Surface(
+                                onClick = { if (canRunReview) onReanalyzeFullGame() },
+                                enabled = canRunReview,
+                                shape = RoundedCornerShape(10.dp),
+                                color = pal.cardSurface,
+                                border = BorderStroke(0.8.dp, pal.subtleBorder)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = tr("Re-Analyze", "পুনরায় বিশ্লেষণ", uiLanguageBn),
+                                    tint = if (canRunReview) pal.textPrimary else pal.textMuted,
+                                    modifier = Modifier.padding(10.dp).size(18.dp)
+                                )
+                            }
+                        } else {
+                            val primaryLabel = when {
+                                isAnalyzingFullGame -> tr("Analyzing… $fullReviewProgressPct%", "বিশ্লেষণ হচ্ছে… $fullReviewProgressPct%", uiLanguageBn)
+                                summary.fullGameAnalyzed -> tr("Re-Analyze", "পুনরায় বিশ্লেষণ", uiLanguageBn)
+                                else -> tr("Start Review", "রিভিউ শুরু করুন", uiLanguageBn)
+                            }
+                            Surface(
+                                onClick = { if (canRunReview) onReanalyzeFullGame() },
+                                enabled = canRunReview,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (canRunReview) goldBg else pal.cardSurface
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (summary.fullGameAnalyzed) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = if (canRunReview) goldInk else pal.textMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = primaryLabel,
+                                        color = if (canRunReview) goldInk else pal.textMuted,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = onCopyPgn,
+                            shape = RoundedCornerShape(10.dp),
+                            color = pal.cardSurface,
+                            border = BorderStroke(0.8.dp, pal.subtleBorder)
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ContentCopy,
                                     contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
+                                    tint = pal.textPrimary,
+                                    modifier = Modifier.size(14.dp)
                                 )
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "Copy Full PGN (${summary.moveCount} moves)",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
+                                    text = "PGN",
+                                    color = pal.textPrimary,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -709,209 +1629,344 @@ internal fun GameReviewModal(
 }
 
 @Composable
-private fun InteractiveEvalGraphCard(
-    evalHistory: List<Int>,
-    reviewedMoves: List<ReviewedMove>,
-    selectedIndex: Int?,
-    theme: StudioNeonTheme,
-    onSelectIndex: (Int) -> Unit,
-    onInspectSelected: (Int) -> Unit
+private fun EloholicEvalGraph(
+    summary: GameReviewSummary,
+    selectedPly: Int?,
+    uiLanguageBn: Boolean,
+    onSelectPly: (Int) -> Unit
 ) {
-    // Find biggest turning point (largest single-move eval swing)
-    val turningPointIdx = remember(evalHistory) {
-        if (evalHistory.size < 3) null
-        else {
-            var bestIdx = 1
-            var bestSwing = 0
-            for (i in 1 until evalHistory.size) {
-                val swing = abs(evalHistory[i] - evalHistory[i - 1])
-                if (swing > bestSwing) {
-                    bestSwing = swing
-                    bestIdx = i
-                }
+    val pal = LocalMvPalette.current
+    val winHistory = remember(summary.reviewedMoves, summary.evalHistoryWhiteCp) {
+        if (summary.reviewedMoves.isNotEmpty()) {
+            summary.reviewedMoves.map { rm ->
+                EloholicReviewMath.whiteWinPercent(rm.evalAfterCp, rm.evalAfterMate, 1.0).toFloat()
             }
-            if (bestSwing >= 150) bestIdx else null
+        } else {
+            summary.evalHistoryWhiteCp.map { cp ->
+                EloholicReviewMath.whiteWinPercent(cp, null, 1.0).toFloat()
+            }
         }
     }
+    val reviewedByPly = remember(summary.reviewedMoves) {
+        summary.reviewedMoves.associateBy { it.plyIndex }
+    }
+    val selectedEvalStr = selectedPly?.let { idx ->
+        reviewedByPly[idx]?.let { rm -> formatCpScore(rm.evalAfterCp, rm.evalAfterMate) }
+            ?: summary.evalHistoryWhiteCp.getOrNull(idx)?.let { formatCpScore(it) }
+    } ?: summary.reviewedMoves.lastOrNull()?.let { formatCpScore(it.evalAfterCp, it.evalAfterMate) }
+        ?: summary.evalHistoryWhiteCp.lastOrNull()?.let { formatCpScore(it) }
+        ?: "+0.0"
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0B1328).copy(alpha = 0.82f),
-        border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.36f)),
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF1E2024))
+            .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
-            if (evalHistory.size < 2) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(92.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Play 2+ moves to render Advantage Graph",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.5.sp
+        if (winHistory.size < 2) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = tr("Run Start Review to plot win probability & key moves", "রিভিউ গ্রাফ দেখতে Start Review চাপুন", uiLanguageBn),
+                    color = pal.textMuted,
+                    fontSize = 11.sp
+                )
+            }
+        } else {
+            val primaryColor = pal.primary
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(78.dp)
+                    .pointerInput(winHistory.size) {
+                        detectTapGestures { offset ->
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val idx = ((offset.x / w) * (winHistory.size - 1)).roundToInt().coerceIn(0, winHistory.lastIndex)
+                            onSelectPly(idx)
+                        }
+                    }
+                    .pointerInput(winHistory.size) {
+                        detectHorizontalDragGestures { change, _ ->
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val idx = ((change.position.x / w) * (winHistory.size - 1)).roundToInt().coerceIn(0, winHistory.lastIndex)
+                            onSelectPly(idx)
+                        }
+                    }
+            ) {
+                val w = size.width
+                val h = size.height
+                val denom = (winHistory.size - 1).coerceAtLeast(1).toFloat()
+                fun winToY(win: Float): Float = (h - (win / 100f) * h).coerceIn(2f, h - 2f)
+
+                val areaPath = Path().apply {
+                    moveTo(0f, h)
+                    winHistory.forEachIndexed { idx, wp ->
+                        lineTo((idx / denom) * w, winToY(wp))
+                    }
+                    lineTo(w, h)
+                    close()
+                }
+                drawPath(path = areaPath, color = Color(0xFFF1F1EE))
+
+                // 50% equal midline
+                drawLine(
+                    color = Color(0xFF888888),
+                    start = Offset(0f, h * 0.5f),
+                    end = Offset(w, h * 0.5f),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                )
+
+                // Classification dots (matches EvalGraph.tsx MARKED set)
+                winHistory.forEachIndexed { idx, wp ->
+                    val rm = reviewedByPly[idx] ?: return@forEachIndexed
+                    if (rm.classification !in GUIDED_STOP_CLASSES) return@forEachIndexed
+                    val cx = (idx / denom) * w
+                    val cy = winToY(wp)
+                    val dotColor = Color(AndroidColor.parseColor(rm.classification.colorHex))
+                    val r = if (selectedPly == idx) 4.5.dp.toPx() else 3.2.dp.toPx()
+                    drawCircle(color = dotColor, radius = r, center = Offset(cx, cy))
+                    drawCircle(
+                        color = Color.White,
+                        radius = r,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.dp.toPx())
                     )
                 }
-            } else {
+
+                if (selectedPly != null && selectedPly in winHistory.indices) {
+                    val sx = (selectedPly / denom) * w
+                    drawLine(
+                        color = primaryColor,
+                        start = Offset(sx, 0f),
+                        end = Offset(sx, h),
+                        strokeWidth = 1.75.dp.toPx()
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(5.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(pal.elevatedSurface.copy(alpha = 0.90f))
+                .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = selectedEvalStr,
+                color = pal.textPrimary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+    }
+}
+
+@Composable
+private fun EloholicPlayerTilesRow(
+    summary: GameReviewSummary,
+    uiLanguageBn: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        EloholicSideTile(
+            name = summary.whitePlayerName ?: "White",
+            accuracyF = summary.whiteAccuracyF,
+            ratingLabel = summary.whiteRatingLabel,
+            isWhite = true,
+            uiLanguageBn = uiLanguageBn,
+            modifier = Modifier.weight(1f)
+        )
+        EloholicSideTile(
+            name = summary.blackPlayerName ?: "Black",
+            accuracyF = summary.blackAccuracyF,
+            ratingLabel = summary.blackRatingLabel,
+            isWhite = false,
+            uiLanguageBn = uiLanguageBn,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun EloholicSideTile(
+    name: String,
+    accuracyF: Float,
+    ratingLabel: String,
+    isWhite: Boolean,
+    uiLanguageBn: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val pal = LocalMvPalette.current
+    val accColor = when {
+        accuracyF >= 85f -> Color(0xFF76A03A)
+        accuracyF >= 70f -> Color(0xFFD39C35)
+        else -> Color(0xFFC46A2C)
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(pal.cardSurface)
+            .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(if (isWhite) Color(0xFFF8FAFC) else Color(0xFF1F242D))
+                    .border(0.9.dp, pal.textMuted, CircleShape)
+            )
+            Text(
+                text = name,
+                color = pal.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = String.format(Locale.US, "%.1f%%", accuracyF),
+                color = accColor,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = tr("Played like", "রেটিং", uiLanguageBn),
+                    color = pal.textMuted,
+                    fontSize = 8.5.sp
+                )
+                Text(
+                    text = ratingLabel,
+                    color = pal.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EloholicTallySection(
+    summary: GameReviewSummary,
+    onlyNotable: Boolean,
+    expandedCategory: MoveClassification?,
+    selectedPly: Int?,
+    onToggleCategory: (MoveClassification) -> Unit,
+    onSelectReviewedMove: (ReviewedMove) -> Unit
+) {
+    val pal = LocalMvPalette.current
+    val rows = remember(summary.whiteCounts, summary.blackCounts, onlyNotable) {
+        ELOHOLIC_CLASS_ORDER.filter { cls ->
+            val inBucket = if (onlyNotable) cls in ELOHOLIC_NOTABLE_TALLY else cls !in ELOHOLIC_NOTABLE_TALLY
+            val used = tallyCountForClass(summary.whiteCounts, cls) + tallyCountForClass(summary.blackCounts, cls) > 0
+            inBucket && used
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.forEach { cls ->
+            val wCount = tallyCountForClass(summary.whiteCounts, cls)
+            val bCount = tallyCountForClass(summary.blackCounts, cls)
+            val clsColor = Color(AndroidColor.parseColor(cls.colorHex))
+            val isExpanded = expandedCategory == cls
+
+            Column {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(102.dp),
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (isExpanded) clsColor.copy(alpha = 0.14f) else Color.Transparent)
+                        .clickable { onToggleCategory(cls) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left Y-Axis Labels (+1 / 0 / -1) matching mockup
-                    Column(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(24.dp)
-                            .padding(vertical = 4.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                        horizontalAlignment = Alignment.End
+                    Text(
+                        text = wCount.toString(),
+                        color = if (wCount > 0) clsColor else pal.textMuted.copy(alpha = 0.35f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center
+                    )
+                    Row(
+                        modifier = Modifier.width(134.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Start
                     ) {
-                        Text("+1", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
-                        Text("0", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
-                        Text("-1", color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                        Image(
+                            painter = painterResource(reviewBadgeDrawable(cls)),
+                            contentDescription = cls.label,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = cls.label,
+                            color = pal.textPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
-                    Spacer(Modifier.width(6.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .pointerInput(evalHistory.size) {
-                                detectTapGestures { offset ->
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    val idx = ((offset.x / w) * (evalHistory.size - 1))
-                                        .roundToInt()
-                                        .coerceIn(0, evalHistory.lastIndex)
-                                    onSelectIndex(idx)
-                                }
-                            }
-                            .pointerInput(evalHistory.size) {
-                                detectHorizontalDragGestures { change, _ ->
-                                    change.consume()
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    val idx = ((change.position.x / w) * (evalHistory.size - 1))
-                                        .roundToInt()
-                                        .coerceIn(0, evalHistory.lastIndex)
-                                    onSelectIndex(idx)
-                                }
-                            }
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val w = size.width
-                            val h = size.height
-                            val midY = h / 2f
-                            val stepX = w / (evalHistory.size - 1).coerceAtLeast(1)
-                            val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-
-                            // Subtle Y-axis spine + dashed grid lines
-                            drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, 4f), Offset(0f, h - 4f), 1.2f)
-                            drawLine(Color.White.copy(alpha = 0.12f), Offset(0f, h * 0.22f), Offset(w, h * 0.22f), 1f, pathEffect = dash)
-                            drawLine(Color.White.copy(alpha = 0.24f), Offset(0f, midY), Offset(w, midY), 1.2f, pathEffect = dash)
-                            drawLine(Color.White.copy(alpha = 0.12f), Offset(0f, h * 0.78f), Offset(w, h * 0.78f), 1f, pathEffect = dash)
-
-                            fun yForCp(cp: Int): Float {
-                                val norm = (cp.coerceIn(-600, 600) / 600f)
-                                return (midY - norm * (h * 0.44f)).coerceIn(6f, h - 6f)
-                            }
-
-                            val fillPath = Path().apply {
-                                moveTo(0f, h)
-                                evalHistory.forEachIndexed { idx, cp ->
-                                    lineTo(idx * stepX, yForCp(cp))
-                                }
-                                lineTo(w, h)
-                                close()
-                            }
-                            drawPath(
-                                path = fillPath,
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        theme.primary.copy(alpha = 0.55f),
-                                        theme.primary.copy(alpha = 0.18f),
-                                        Color.Transparent
-                                    )
-                                )
-                            )
-
-                            val linePath = Path()
-                            evalHistory.forEachIndexed { idx, cp ->
-                                val x = idx * stepX
-                                val y = yForCp(cp)
-                                if (idx == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
-                            }
-                            drawPath(linePath, color = theme.primary.copy(alpha = 0.35f), style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                            drawPath(linePath, color = Color(0xFF7DD3FC), style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-                            // Turning Point Dot
-                            if (turningPointIdx != null && turningPointIdx in evalHistory.indices) {
-                                val tx = turningPointIdx * stepX
-                                val ty = yForCp(evalHistory[turningPointIdx])
-                                drawCircle(Color(0x55F59E0B), radius = 9f, center = Offset(tx, ty))
-                                drawCircle(Color(0xFFFBBF24), radius = 4f, center = Offset(tx, ty))
-                            }
-
-                            // Glowing Live End Dot
-                            val endX = (evalHistory.size - 1) * stepX
-                            val endY = yForCp(evalHistory.last())
-                            drawCircle(theme.primary.copy(alpha = 0.40f), radius = 9f, center = Offset(endX, endY))
-                            drawCircle(Color.White, radius = 3.8f, center = Offset(endX, endY))
-
-                            // Interactive Selected Scrub Cursor
-                            if (selectedIndex != null && selectedIndex in evalHistory.indices) {
-                                val sx = selectedIndex * stepX
-                                val sy = yForCp(evalHistory[selectedIndex])
-                                drawLine(theme.secondary.copy(alpha = 0.85f), Offset(sx, 2f), Offset(sx, h - 2f), 2f)
-                                drawCircle(theme.secondary.copy(alpha = 0.45f), radius = 10f, center = Offset(sx, sy))
-                                drawCircle(Color.White, radius = 4.5f, center = Offset(sx, sy))
-                            }
-                        }
-                    }
+                    Text(
+                        text = bCount.toString(),
+                        color = if (bCount > 0) clsColor else pal.textMuted.copy(alpha = 0.35f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center
+                    )
                 }
 
-                // Selected Move Tooltip Strip below graph when user taps/scrubs
-                if (selectedIndex != null && selectedIndex in evalHistory.indices) {
-                    val cp = evalHistory[selectedIndex]
-                    val rm = reviewedMoves.getOrNull(selectedIndex)
-                    val label = if (rm != null) {
-                        val side = if (rm.movedByWhite) "W" else "B"
-                        "M${rm.moveNumber} ($side) ${rm.playedUci} • ${rm.classification.label} • ${formatCpScore(cp)}"
-                    } else {
-                        "Ply ${selectedIndex + 1} • Eval ${formatCpScore(cp)}"
-                    }
-                    Spacer(Modifier.height(6.dp))
+                AnimatedVisibility(visible = isExpanded) {
+                    val matching = summary.reviewedMoves.filter { it.classification == cls }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text(
-                            text = label,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (rm != null) {
-                            Text(
-                                text = "Inspect ▶",
-                                color = theme.primary,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { onInspectSelected(selectedIndex) }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        matching.forEach { rm ->
+                            val lbl = if (rm.movedByWhite) "${rm.moveNumber}.${rm.san}" else "${rm.moveNumber}...${rm.san}"
+                            val active = rm.plyIndex == selectedPly
+                            Surface(
+                                onClick = { onSelectReviewedMove(rm) },
+                                shape = RoundedCornerShape(7.dp),
+                                color = if (active) clsColor.copy(alpha = 0.25f) else pal.cardSurface,
+                                border = BorderStroke(0.75.dp, if (active) clsColor else pal.subtleBorder)
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    color = pal.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -921,412 +1976,333 @@ private fun InteractiveEvalGraphCard(
 }
 
 @Composable
-private fun SideAccuracyGlassCard(
-    label: String,
-    knightGlyph: String,
-    glyphOnLeft: Boolean,
-    accuracyPct: Int,
-    estElo: Int,
-    ringStart: Color,
-    ringEnd: Color,
-    borderColor: Color,
-    modifier: Modifier
+private fun EloholicKeyMomentRow(
+    move: ReviewedMove,
+    onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0E1832).copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier
+    val pal = LocalMvPalette.current
+    val clsColor = Color(AndroidColor.parseColor(move.classification.colorHex))
+    val mvLbl = if (move.movedByWhite) "${move.moveNumber}. ${move.san}" else "${move.moveNumber}... ${move.san}"
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                text = label,
-                color = Color(0xFFCBD5E1),
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
+        Image(
+            painter = painterResource(reviewBadgeDrawable(move.classification)),
+            contentDescription = move.classification.label,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    text = mvLbl,
+                    color = pal.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "is ${ReviewCoachExplainer.verdictWord(move.classification)}",
+                    color = clsColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            if (move.shortCommentary.isNotBlank()) {
+                Text(
+                    text = move.shortCommentary,
+                    color = pal.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = pal.textMuted,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun EloholicPhaseBreakdownSection(
+    summary: GameReviewSummary,
+    uiLanguageBn: Boolean
+) {
+    val pal = LocalMvPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = tr("By phase", "পর্ব অনুযায়ী", uiLanguageBn),
+            color = pal.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+        )
+        val phases = listOf(
+            Triple(tr("Opening", "ওপেনিং", uiLanguageBn), summary.whitePhaseAccuracy.opening, summary.blackPhaseAccuracy.opening),
+            Triple(tr("Middlegame", "মিডলগেম", uiLanguageBn), summary.whitePhaseAccuracy.middlegame, summary.blackPhaseAccuracy.middlegame),
+            Triple(tr("Endgame", "এন্ডগেম", uiLanguageBn), summary.whitePhaseAccuracy.endgame, summary.blackPhaseAccuracy.endgame)
+        )
+        phases.forEach { (label, wVal, bVal) ->
             Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PhaseScoreBadge(value = wVal, modifier = Modifier.weight(1f))
+                Text(
+                    text = label,
+                    color = pal.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.width(120.dp),
+                    textAlign = TextAlign.Center
+                )
+                PhaseScoreBadge(value = bVal, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhaseScoreBadge(value: Float?, modifier: Modifier = Modifier) {
+    val pal = LocalMvPalette.current
+    val grade = value?.let { EloholicReviewMath.phaseGrade(it) }
+    val color = grade?.let { Color(AndroidColor.parseColor(it.colorHex)) } ?: pal.textMuted
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Text(
+            text = formatPhasePct(value),
+            color = color,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun EloholicCoachCard(
+    move: ReviewedMove,
+    retryState: RetryPanelState,
+    showWhy: Boolean,
+    uiLanguageBn: Boolean
+) {
+    val pal = LocalMvPalette.current
+    val evalShift = "${formatCpScore(move.evalBeforeCp, move.evalBeforeMate)} → ${formatCpScore(move.evalAfterCp, move.evalAfterMate)}"
+
+    when (retryState) {
+        is RetryPanelState.Asking -> {
+            val sideName = if (move.movedByWhite) "White" else "Black"
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.cardSurface)
+                    .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
+                    .padding(11.dp)
+            ) {
+                Text(
+                    text = tr(
+                        "You played ${move.san} (${move.classification.label.lowercase()}). Find a better move for $sideName on the board below.",
+                        "আপনি ${move.san} খেলেছেন (${move.classification.label})। নিচের বোর্ডে আরও ভালো চাল খুঁজে দিন।",
+                        uiLanguageBn
+                    ),
+                    color = pal.textPrimary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        is RetryPanelState.Grading -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(pal.cardSurface)
+                    .padding(11.dp)
+            ) {
+                Text(
+                    text = "Grading ${retryState.san}…",
+                    color = pal.textSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        is RetryPanelState.Graded -> {
+            val g = retryState.grade
+            val clsColor = Color(AndroidColor.parseColor(g.cls.colorHex))
+            val prefix = when (g.verdict) {
+                ReviewRetryVerdict.SOLVED -> "Correct! "
+                ReviewRetryVerdict.CLOSE -> "Close. "
+                ReviewRetryVerdict.WRONG -> ""
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(clsColor.copy(alpha = 0.14f))
+                    .padding(11.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Image(
+                    painter = painterResource(reviewBadgeDrawable(g.cls)),
+                    contentDescription = g.cls.label,
+                    modifier = Modifier.size(26.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "$prefix${ReviewCoachExplainer.verdictHeadline(g.triedSan, g.cls)}",
+                        color = clsColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (g.coachNote.isNotBlank()) {
+                        Text(
+                            text = g.coachNote,
+                            color = pal.textPrimary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    val gShift = "${formatCpScore(g.evalBeforeWhiteCp, g.evalBeforeWhiteMate)} → ${formatCpScore(g.evalAfterWhiteCp, g.evalAfterWhiteMate)}"
+                    Text(
+                        text = if (g.replySan != null && g.verdict != ReviewRetryVerdict.SOLVED) "Reply: ${g.replySan} · $gShift" else gShift,
+                        color = pal.textMuted,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+        is RetryPanelState.Inactive -> {
+            val clsColor = Color(AndroidColor.parseColor(move.classification.colorHex))
+            val mvHeader = if (move.movedByWhite) "${move.moveNumber}. ${move.san}" else "${move.moveNumber}... ${move.san}"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(clsColor.copy(alpha = 0.14f))
+                    .padding(11.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Image(
+                    painter = painterResource(reviewBadgeDrawable(move.classification)),
+                    contentDescription = move.classification.label,
+                    modifier = Modifier.size(26.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = ReviewCoachExplainer.verdictHeadline(mvHeader, move.classification, move.isForced),
+                        color = clsColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (move.shortCommentary.isNotBlank()) {
+                        Text(
+                            text = move.shortCommentary,
+                            color = pal.textPrimary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    val replyNote = if (move.replySan != null && (move.classification in GUIDED_RETRY_CLASSES || showWhy)) {
+                        "The reply: ${move.replySan} · $evalShift"
+                    } else {
+                        evalShift
+                    }
+                    Text(
+                        text = replyNote,
+                        color = pal.textSecondary,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EloholicHumanMovesCard(
+    move: ReviewedMove,
+    uiLanguageBn: Boolean,
+    onPreviewMove: (String) -> Unit
+) {
+    val pal = LocalMvPalette.current
+    val elo = move.maiaEloUsed ?: 1500
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = tr("Human moves (Maia-3 · $elo Elo)", "মানবিক চাল (Maia-3 · $elo Elo)", uiLanguageBn),
+            color = pal.textSecondary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        if (move.maiaPlayedPct != null) {
+            val bestPart = if (move.bestMoveSan != null && move.bestMoveSan != move.san && move.maiaBestPct != null) {
+                "; best move ${move.bestMoveSan} is found by ${move.maiaBestPct}%"
+            } else ""
+            Text(
+                text = "${move.maiaPlayedPct}% of $elo-rated players play ${move.san} here$bestPart.",
+                color = pal.textPrimary,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp
+            )
+        }
+        move.maiaTopMovesSanPct.take(4).forEach { (uci, san, pct) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onPreviewMove(uci) }
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (glyphOnLeft) {
-                    Text(
-                        text = knightGlyph,
-                        color = Color(0xFFF1F5F9),
-                        fontSize = 30.sp
-                    )
-                }
-                Box(modifier = Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokeW = 7f
-                        val inset = strokeW / 2f + 2f
-                        val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                        val topLeft = Offset(inset, inset)
-                        drawArc(
-                            color = Color.White.copy(alpha = 0.12f),
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                        )
-                        val sweep = (accuracyPct.coerceIn(0, 100) / 100f) * 360f
-                        drawArc(
-                            brush = Brush.sweepGradient(listOf(ringStart, ringEnd, ringStart)),
-                            startAngle = -90f,
-                            sweepAngle = sweep,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                        )
-                    }
-                    Text(
-                        text = "${accuracyPct}%",
-                        color = Color.White,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-                if (!glyphOnLeft) {
-                    Text(
-                        text = knightGlyph,
-                        color = Color(0xFF94A3B8),
-                        fontSize = 30.sp
-                    )
-                }
-            }
-            Text(
-                text = "Est. $estElo",
-                color = Color(0xFFCBD5E1),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-@Composable
-private fun GamePhaseBreakdownCard(
-    openingPct: Int?,
-    middlegamePct: Int?,
-    endgamePct: Int?,
-    theme: StudioNeonTheme
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color.White.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PhaseMiniStat("Opening", openingPct, theme.primary, Modifier.weight(1f))
-            PhaseMiniStat("Middlegame", middlegamePct, theme.secondary, Modifier.weight(1f))
-            PhaseMiniStat("Endgame", endgamePct, Color(0xFF34D399), Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun PhaseMiniStat(
-    title: String,
-    pct: Int?,
-    accent: Color,
-    modifier: Modifier
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(title, color = Color(0xFF94A3B8), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = if (pct != null) "$pct%" else "—",
-                color = if (pct != null) Color.White else Color(0xFF475569),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .background(Color.White.copy(alpha = 0.10f))
-        ) {
-            if (pct != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth((pct.coerceIn(0, 100) / 100f))
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(accent)
+                Text(
+                    text = san,
+                    color = pal.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.width(44.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MoveQualityBreakdownCard(
-    summary: GameReviewSummary,
-    expandedCategory: MoveClassification?,
-    theme: StudioNeonTheme,
-    onToggleCategory: (MoveClassification) -> Unit,
-    onPlayMove: (ReviewedMove) -> Unit
-) {
-    val wc = summary.whiteCounts
-    val bc = summary.blackCounts
-    val rows = listOf(
-        Triple(MoveClassification.BRILLIANT, wc.brilliant, bc.brilliant),
-        Triple(MoveClassification.GREAT, wc.great, bc.great),
-        Triple(MoveClassification.BEST, wc.best, bc.best),
-        Triple(MoveClassification.EXCELLENT, wc.excellent, bc.excellent),
-        Triple(MoveClassification.GOOD, wc.good, bc.good),
-        Triple(MoveClassification.BOOK, wc.book, bc.book),
-        Triple(MoveClassification.INACCURACY, wc.inaccuracy, bc.inaccuracy),
-        Triple(MoveClassification.MISTAKE, wc.mistake, bc.mistake),
-        Triple(MoveClassification.MISS, wc.miss, bc.miss),
-        Triple(MoveClassification.BLUNDER, wc.blunder, bc.blunder)
-    )
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0A1226).copy(alpha = 0.80f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            rows.forEachIndexed { idx, (cls, whiteCount, blackCount) ->
-                val accent = Color(AndroidColor.parseColor(cls.colorHex))
-                val total = whiteCount + blackCount
-                val isExpanded = expandedCategory == cls
-                val rowBg = when {
-                    isExpanded -> accent.copy(alpha = 0.14f)
-                    idx % 2 == 1 -> Color.White.copy(alpha = 0.03f)
-                    else -> Color.Transparent
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(rowBg)
-                        .clickable(enabled = total > 0) { onToggleCategory(cls) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.CenterStart) {
-                            Text(
-                                text = "$whiteCount",
-                                color = if (whiteCount > 0) accent else Color(0xFF475569),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Image(
-                                painter = painterResource(reviewBadgeDrawable(cls)),
-                                contentDescription = cls.label,
-                                modifier = Modifier
-                                    .size(21.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = cls.label,
-                                color = Color(0xFFE2E8F0),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            if (total > 0) {
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = Color(0xFF64748B),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                        Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.CenterEnd) {
-                            Text(
-                                text = "$blackCount",
-                                color = if (blackCount > 0) accent else Color(0xFF475569),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    // Expandable Filtered Moves Accordion
-                    AnimatedVisibility(
-                        visible = isExpanded,
-                        enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-                        exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
-                    ) {
-                        val filtered = summary.reviewedMoves.filter { it.classification == cls }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            if (filtered.isEmpty()) {
-                                Text(
-                                    text = "Move details recorded for recent moves only.",
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 10.sp,
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
-                            } else {
-                                filtered.forEach { rm ->
-                                    val sideTag = if (rm.movedByWhite) "W" else "B"
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF0B1328))
-                                            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
-                                            .clickable { onPlayMove(rm) }
-                                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text(
-                                                text = "M${rm.moveNumber} ($sideTag) ${rm.playedUci}",
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            if (!rm.bestUci.isNullOrBlank() && rm.bestUci != rm.playedUci) {
-                                                Text(
-                                                    text = "– Best ${rm.bestUci}",
-                                                    color = Color(0xFF34D399),
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = "Inspect Move",
-                                            tint = theme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun KeyMomentItemRow(
-    km: KeyMoment,
-    theme: StudioNeonTheme,
-    onPlay: () -> Unit
-) {
-    val badgeCol = Color(AndroidColor.parseColor(km.classification.colorHex))
-    val sideTag = if (km.movedByWhite) "W" else "B"
-    Surface(
-        shape = RoundedCornerShape(13.dp),
-        color = badgeCol.copy(alpha = 0.10f),
-        border = BorderStroke(1.dp, badgeCol.copy(alpha = 0.34f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(13.dp))
-            .clickable { onPlay() }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Image(
-                painter = painterResource(reviewBadgeDrawable(km.classification)),
-                contentDescription = km.classification.label,
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(6.dp))
-            )
-            Column(modifier = Modifier.weight(1f)) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(
-                        text = "M${km.moveNumber} ($sideTag) ${km.playedUci}",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                    val barFrac = (pct.coerceIn(2, 100) / 100f)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth(barFrac)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0xFF9A9DA2))
                     )
-                    if (!km.bestUci.isNullOrBlank() && km.bestUci != km.playedUci) {
-                        Text(
-                            text = "– Best ${km.bestUci}",
-                            color = Color(0xFF34D399),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (uci == move.bestUci) {
+                        HumanMoveTag("best", Color(0xFF76A03A))
+                    }
+                    if (uci == move.playedUci) {
+                        HumanMoveTag("played", pal.primary)
                     }
                 }
-                if (km.evalBeforeCp != 0 || km.evalAfterCp != 0) {
-                    Text(
-                        text = "${km.classification.label} • ${formatCpScore(km.evalBeforeCp)} → ${formatCpScore(km.evalAfterCp)}",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 10.sp
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(theme.primary.copy(alpha = 0.18f))
-                    .border(1.dp, theme.primary.copy(alpha = 0.65f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Play Move",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = "$pct%",
+                    color = pal.textSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.width(34.dp),
+                    textAlign = TextAlign.End
                 )
             }
         }
@@ -1334,261 +2310,709 @@ private fun KeyMomentItemRow(
 }
 
 @Composable
-private fun MiniBoardReplayCard(
-    move: ReviewedMove,
-    uciMoves: List<String>,
-    isFlipped: Boolean,
-    theme: StudioNeonTheme,
-    allReviewed: List<ReviewedMove>,
-    onSelectMove: (ReviewedMove) -> Unit,
-    onJumpOnSite: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val boardBefore = remember(uciMoves, move.plyIndex) {
-        reconstructBoardBeforePly(uciMoves, move.plyIndex)
+private fun HumanMoveTag(label: String, tint: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(tint.copy(alpha = 0.18f))
+            .border(0.6.dp, tint.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+    ) {
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
-    val playedMv = remember(move.playedUci) { Move.fromUci(move.playedUci) }
-    val bestMv = remember(move.bestUci) { move.bestUci?.let { Move.fromUci(it) } }
-    val currentListIdx = allReviewed.indexOfFirst { it.plyIndex == move.plyIndex }
-    val sideTag = if (move.movedByWhite) "White" else "Black"
-    val badgeCol = Color(AndroidColor.parseColor(move.classification.colorHex))
+}
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0A1329),
-        border = BorderStroke(1.2.dp, theme.primary.copy(alpha = 0.55f)),
-        modifier = Modifier.fillMaxWidth()
+@Composable
+private fun EloholicMoveStrip(
+    moves: List<ReviewedMove>,
+    selectedPly: Int,
+    onSelectPly: (Int) -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        moves.forEach { rm ->
+            val selected = rm.plyIndex == selectedPly
+            val clsColor = Color(AndroidColor.parseColor(rm.classification.colorHex))
+            val lbl = if (rm.movedByWhite) "${rm.moveNumber}.${rm.san}" else "${rm.moveNumber}...${rm.san}"
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (selected) clsColor.copy(alpha = 0.24f) else pal.cardSurface)
+                    .border(
+                        0.75.dp,
+                        if (selected) clsColor else pal.subtleBorder,
+                        RoundedCornerShape(7.dp)
+                    )
+                    .clickable { onSelectPly(rm.plyIndex) }
+                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(clsColor)
+                )
+                Text(
+                    text = lbl,
+                    color = pal.textPrimary,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact interactive tap-to-move chessboard for Guided Review Retry drills.
+ * Automatically oriented to the mover's perspective; Hint highlights the best move's piece square.
+ */
+@Composable
+private fun InteractiveRetryBoard(
+    board: ChessBoard,
+    flipForBlack: Boolean,
+    hintSquareIdx: Int?,
+    gradedHighlight: ReviewRetryGrade?,
+    enabled: Boolean,
+    onSubmitMove: (Move) -> Unit
+) {
+    val pal = LocalMvPalette.current
+    var selectedSqIdx by remember(board.toFen(), enabled) { mutableStateOf<Int?>(null) }
+    val legalMoves = remember(board.toFen()) { MoveGenerator.generateLegalMoves(board) }
+    val legalDestsFromSelected = remember(selectedSqIdx, legalMoves) {
+        val sel = selectedSqIdx ?: return@remember emptyMap<Int, Move>()
+        val out = LinkedHashMap<Int, Move>()
+        for (mv in legalMoves) {
+            if (mv.from.index == sel) {
+                // Default promotion to Queen if pawn promotes
+                if (!out.containsKey(mv.to.index) || mv.promotion == PieceType.QUEEN) {
+                    out[mv.to.index] = mv
+                }
+            }
+        }
+        out
+    }
+
+    val gradedFromIdx = gradedHighlight?.let { Move.fromUci(it.triedUci)?.from?.index }
+    val gradedToIdx = gradedHighlight?.let { Move.fromUci(it.triedUci)?.to?.index }
+    val gradedColor = gradedHighlight?.let { Color(AndroidColor.parseColor(it.cls.colorHex)) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, pal.subtleBorder, RoundedCornerShape(8.dp))
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            for (rowStep in 0 until 8) {
+                val rank = if (flipForBlack) rowStep else (7 - rowStep)
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    for (colStep in 0 until 8) {
+                        val file = if (flipForBlack) (7 - colStep) else colStep
+                        val sqIdx = (rank shl 3) or file
+                        val isLight = (file + rank) % 2 != 0
+                        val baseBg = if (isLight) Color(0xFFEEEED2) else Color(0xFF769656)
+                        val overlayBg = when {
+                            selectedSqIdx == sqIdx -> Color(0x8014551E)
+                            hintSquareIdx == sqIdx -> Color(0x992882E6)
+                            gradedColor != null && (sqIdx == gradedFromIdx || sqIdx == gradedToIdx) ->
+                                gradedColor.copy(alpha = 0.55f)
+                            else -> Color.Transparent
+                        }
+                        val piece = board.pieceAtIndex(sqIdx)
+                        val targetMove = legalDestsFromSelected[sqIdx]
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(baseBg)
+                                .background(overlayBg)
+                                .then(
+                                    if (hintSquareIdx == sqIdx) {
+                                        Modifier.border(2.dp, Color(0xFF1560BD))
+                                    } else Modifier
+                                )
+                                .clickable(enabled = enabled) {
+                                    if (targetMove != null) {
+                                        selectedSqIdx = null
+                                        onSubmitMove(targetMove)
+                                    } else if (piece != null && piece.color == board.sideToMove) {
+                                        selectedSqIdx = if (selectedSqIdx == sqIdx) null else sqIdx
+                                    } else {
+                                        selectedSqIdx = null
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (targetMove != null) {
+                                if (piece != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize(0.86f)
+                                            .border(2.5.dp, Color(0x6614551E), CircleShape)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x6614551E))
+                                    )
+                                }
+                            }
+                            if (piece != null) {
+                                val glyph = when (piece.type) {
+                                    PieceType.KING -> "♚"
+                                    PieceType.QUEEN -> "♛"
+                                    PieceType.ROOK -> "♜"
+                                    PieceType.BISHOP -> "♝"
+                                    PieceType.KNIGHT -> "♞"
+                                    PieceType.PAWN -> "♟"
+                                }
+                                Text(
+                                    text = glyph,
+                                    color = if (piece.color == ChessColor.WHITE) Color(0xFFFFFFFF) else Color(0xFF141517),
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactGhostButton(
+    label: String,
+    icon: ImageVector,
+    accent: Color? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    val tint = accent ?: pal.textPrimary
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        color = if (accent != null) accent.copy(alpha = 0.14f) else pal.cardSurface,
+        border = BorderStroke(0.75.dp, if (accent != null) accent.copy(alpha = 0.45f) else pal.subtleBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) tint else pal.textMuted,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = label,
+                color = if (enabled) pal.textPrimary else pal.textMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReviewEngineSettingsPanel(
+    initial: ReviewEngineSettings,
+    uiLanguageBn: Boolean,
+    modifier: Modifier = Modifier,
+    onApply: (ReviewEngineSettings) -> Unit,
+    onCancel: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    var draft by remember(initial) { mutableStateOf(initial) }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "GAME REVIEW",
+                color = pal.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF0284C7).copy(alpha = 0.18f),
+                border = BorderStroke(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = tr(
+                        "Choose Stockfish 19 (Eloholic Chess.com standard), Maia Torch, or Hybrid",
+                        "গেম রিভিউয়ের জন্য Stockfish 19, Maia Torch বা Hybrid বাছুন",
+                        uiLanguageBn
+                    ),
+                    color = pal.textPrimary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+
+            ReviewSettingBlock(
+                label = tr("Chess Engine", "চেস ইঞ্জিন", uiLanguageBn),
+                options = listOf(
+                    ReviewEngineKind.MAIA_TORCH to "Maia Torch",
+                    ReviewEngineKind.STOCKFISH_19 to "Stockfish 19",
+                    ReviewEngineKind.HYBRID to tr("Hybrid", "হাইব্রিড", uiLanguageBn)
+                ),
+                selected = draft.reviewEngine,
+                onSelect = { draft = draft.copy(reviewEngine = it) }
+            )
+
+            ReviewSettingBlock(
+                label = tr("Depth / Strength", "শক্তি / গভীরতা", uiLanguageBn),
+                options = listOf(
+                    2 to tr("Fast (D12)", "দ্রুত (D12)", uiLanguageBn),
+                    3 to tr("Balanced (D16)", "সাধারণ (D16)", uiLanguageBn),
+                    4 to tr("Deep (D18)", "গভীর (D18)", uiLanguageBn)
+                ),
+                selected = draft.reviewStrength,
+                onSelect = { draft = draft.copy(reviewStrength = it) }
+            )
+
+            HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+
+            Text(
+                text = "ANALYSIS (FEN)",
+                color = pal.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.8.sp
+            )
+
+            ReviewSettingBlock(
+                label = tr("Chess Engine", "অ্যানালাইসিস ইঞ্জিন", uiLanguageBn),
+                options = listOf(
+                    true to "Stockfish 19 Lite",
+                    false to "Maia Torch (2600)"
+                ),
+                selected = draft.analysisUseStockfish,
+                onSelect = { draft = draft.copy(analysisUseStockfish = it) }
+            )
+
+            ReviewSettingBlock(
+                label = tr("Maximum Time", "সর্বোচ্চ সময়", uiLanguageBn),
+                options = listOf(
+                    1 to "1 sec",
+                    3 to "3 sec",
+                    5 to "5 sec"
+                ),
+                selected = draft.analysisMaxTimeSec,
+                onSelect = { draft = draft.copy(analysisMaxTimeSec = it) }
+            )
+
+            ReviewSettingBlock(
+                label = tr("Number of Lines", "লাইনের সংখ্যা", uiLanguageBn),
+                options = listOf(
+                    1 to "1",
+                    2 to "2",
+                    3 to "3"
+                ),
+                selected = draft.analysisNumLines,
+                onSelect = { draft = draft.copy(analysisNumLines = it) }
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(pal.elevatedSurface)
+                .border(width = 0.75.dp, color = pal.divider, shape = RoundedCornerShape(0.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = onCancel,
+                shape = RoundedCornerShape(10.dp),
+                color = pal.cardSurface,
+                border = BorderStroke(0.8.dp, pal.subtleBorder)
+            ) {
+                Text(
+                    text = tr("Back", "ফিরুন", uiLanguageBn),
+                    color = pal.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+            val goldBg = Color(0xFFE7C568)
+            val goldInk = Color(0xFF111827)
+            Surface(
+                onClick = { onApply(draft) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                color = goldBg
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Image(
-                        painter = painterResource(reviewBadgeDrawable(move.classification)),
-                        contentDescription = move.classification.label,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                    )
-                    Column {
-                        Text(
-                            text = "Move ${move.moveNumber} ($sideTag) • ${move.classification.label}",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Eval: ${formatCpScore(move.evalBeforeCp)} → ${formatCpScore(move.evalAfterCp)}",
-                            color = badgeCol,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close Preview", tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
-                }
-            }
-
-            // Played vs Best Side-by-Side Comparison Pills
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0x28EF4444),
-                    border = BorderStroke(1.dp, Color(0x77EF4444)),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Played: ${move.playedUci}",
-                        color = Color(0xFFFCA5A5),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        text = tr("Save & Analyze", "সেভ ও বিশ্লেষণ", uiLanguageBn),
+                        color = goldInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
-                if (!move.bestUci.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0x2810B981),
-                        border = BorderStroke(1.dp, Color(0x7710B981)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "Best: ${move.bestUci}",
-                            color = Color(0xFF6EE7B7),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> ReviewSettingBlock(
+    label: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            color = pal.textPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            options.forEach { (value, title) ->
+                val isSelected = value == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) pal.primary.copy(alpha = 0.22f) else pal.cardSurface)
+                        .border(
+                            width = 0.9.dp,
+                            color = if (isSelected) pal.primary else pal.subtleBorder,
+                            shape = RoundedCornerShape(8.dp)
                         )
-                    }
+                        .clickable { onSelect(value) }
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = title,
+                        color = if (isSelected) pal.primary else pal.textSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+        }
+    }
+}
 
-            // Crisp Mini Chessboard with Played (Red) & Best (Emerald) Arrows
+@Composable
+private fun PgnFenImportCard(
+    text: String,
+    onTextChange: (String) -> Unit,
+    errorText: String?,
+    customImportActive: Boolean,
+    uiLanguageBn: Boolean,
+    onPasteClipboard: () -> Unit,
+    onAnalyzeInput: () -> Unit,
+    onResetToLive: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(pal.cardSurface)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            placeholder = {
+                Text(
+                    text = tr(
+                        "Paste Chess.com / Lichess PGN, SAN moves, or FEN…",
+                        "Chess.com / Lichess PGN, চাল অথবা FEN পেস্ট করুন…",
+                        uiLanguageBn
+                    ),
+                    fontSize = 11.5.sp,
+                    color = pal.textMuted
+                )
+            },
+            minLines = 2,
+            maxLines = 4,
+            singleLine = false,
+            textStyle = androidx.compose.ui.text.TextStyle(
+                color = pal.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = pal.primary,
+                unfocusedBorderColor = pal.subtleBorder,
+                focusedContainerColor = pal.elevatedSurface,
+                unfocusedContainerColor = pal.elevatedSurface
+            ),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (!errorText.isNullOrBlank()) {
+            Text(
+                text = errorText,
+                color = Color(0xFFEF4444),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = onPasteClipboard,
+                shape = RoundedCornerShape(8.dp),
+                color = pal.elevatedSurface,
+                border = BorderStroke(0.8.dp, pal.subtleBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = null,
+                        tint = pal.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = tr("Paste & Review", "পেস্ট ও রিভিউ", uiLanguageBn),
+                        color = pal.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Surface(
+                onClick = onAnalyzeInput,
+                enabled = text.isNotBlank(),
+                shape = RoundedCornerShape(8.dp),
+                color = if (text.isNotBlank()) pal.primary else pal.elevatedSurface,
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("Analyze PGN / FEN", "PGN / FEN বিশ্লেষণ", uiLanguageBn),
+                        color = if (text.isNotBlank()) Color.White else pal.textMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (customImportActive) {
+                Surface(
+                    onClick = onResetToLive,
+                    shape = RoundedCornerShape(8.dp),
+                    color = pal.elevatedSurface,
+                    border = BorderStroke(0.8.dp, pal.subtleBorder)
+                ) {
+                    Text(
+                        text = tr("Live", "লাইভ", uiLanguageBn),
+                        color = pal.textPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FenPositionReviewCard(
+    snapshot: FenReviewSnapshot,
+    uiLanguageBn: Boolean,
+    onShowMoveArrows: (String) -> Unit,
+    onBackToGame: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    val evalLabel = formatCpScore(snapshot.evalWhiteCp, snapshot.evalWhiteMate)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(pal.cardSurface)
+            .border(0.8.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tr("FEN Position Review", "FEN পজিশন বিশ্লেষণ", uiLanguageBn),
+                    color = pal.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = snapshot.engineLabel + " · " + if (snapshot.sideToMoveWhite) {
+                        tr("White to move", "সাদার চাল", uiLanguageBn)
+                    } else {
+                        tr("Black to move", "কালোর চাল", uiLanguageBn)
+                    },
+                    color = pal.textSecondary,
+                    fontSize = 10.5.sp
+                )
+            }
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .aspectRatio(1f)
-                    .align(Alignment.CenterHorizontally)
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(pal.elevatedSurface)
+                    .border(0.8.dp, pal.subtleBorder, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val sq = size.width / 8f
-                    val lightSq = Color(0xFF334155)
-                    val darkSq = Color(0xFF1E293B)
-
-                    for (vRow in 0..7) {
-                        for (vCol in 0..7) {
-                            val isLight = (vRow + vCol) % 2 == 0
-                            drawRect(
-                                color = if (isLight) lightSq else darkSq,
-                                topLeft = Offset(vCol * sq, vRow * sq),
-                                size = Size(sq, sq)
-                            )
-                        }
-                    }
-
-                    // Draw pieces via native canvas for razor-sharp Unicode chess glyphs
-                    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        textAlign = Paint.Align.CENTER
-                        textSize = sq * 0.72f
-                        typeface = Typeface.DEFAULT_BOLD
-                    }
-                    val fm = textPaint.fontMetrics
-                    val yOffset = -(fm.ascent + fm.descent) / 2f
-
-                    for (idx in 0 until 64) {
-                        val p = boardBefore.pieceAtIndex(idx) ?: continue
-                        val file = idx and 7
-                        val rank = idx ushr 3
-                        val vCol = if (isFlipped) 7 - file else file
-                        val vRow = if (isFlipped) rank else 7 - rank
-                        val cx = (vCol + 0.5f) * sq
-                        val cy = (vRow + 0.5f) * sq + yOffset
-
-                        textPaint.color = AndroidColor.argb(140, 0, 0, 0)
-                        drawContext.canvas.nativeCanvas.drawText(pieceUnicodeSymbol(p), cx + 1.5f, cy + 2f, textPaint)
-                        textPaint.color = if (p.color == ChessColor.WHITE) AndroidColor.WHITE else AndroidColor.parseColor("#0F172A")
-                        drawContext.canvas.nativeCanvas.drawText(pieceUnicodeSymbol(p), cx, cy, textPaint)
-                    }
-
-                    fun drawMiniArrow(mv: Move, col: Color) {
-                        val fCol = if (isFlipped) 7 - mv.from.file else mv.from.file
-                        val fRow = if (isFlipped) mv.from.rank else 7 - mv.from.rank
-                        val tCol = if (isFlipped) 7 - mv.to.file else mv.to.file
-                        val tRow = if (isFlipped) mv.to.rank else 7 - mv.to.rank
-                        val x1 = (fCol + 0.5f) * sq
-                        val y1 = (fRow + 0.5f) * sq
-                        val x2 = (tCol + 0.5f) * sq
-                        val y2 = (tRow + 0.5f) * sq
-                        val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
-                        val headLen = sq * 0.38f
-                        val shaftEndX = x2 - (headLen * 0.65f * cos(angle)).toFloat()
-                        val shaftEndY = y2 - (headLen * 0.65f * sin(angle)).toFloat()
-
-                        drawLine(
-                            color = col.copy(alpha = 0.88f),
-                            start = Offset(x1, y1),
-                            end = Offset(shaftEndX, shaftEndY),
-                            strokeWidth = sq * 0.16f,
-                            cap = StrokeCap.Round
-                        )
-                        val p1x = x2 - (headLen * cos(angle - 0.52)).toFloat()
-                        val p1y = y2 - (headLen * sin(angle - 0.52)).toFloat()
-                        val p2x = x2 - (headLen * cos(angle + 0.52)).toFloat()
-                        val p2y = y2 - (headLen * sin(angle + 0.52)).toFloat()
-                        val head = Path().apply {
-                            moveTo(x2, y2)
-                            lineTo(p1x, p1y)
-                            lineTo(p2x, p2y)
-                            close()
-                        }
-                        drawPath(head, color = col.copy(alpha = 0.94f))
-                    }
-
-                    playedMv?.let { drawMiniArrow(it, Color(0xFFEF4444)) }
-                    if (bestMv != null && bestMv != playedMv) {
-                        drawMiniArrow(bestMv, Color(0xFF10B981))
-                    }
-                }
+                Text(
+                    text = evalLabel,
+                    color = pal.primary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
             }
+        }
 
-            // Prev / Next + Jump on Live Site Controls
+        val w = snapshot.wdl.whitePct.coerceAtLeast(1)
+        val d = snapshot.wdl.drawPct.coerceAtLeast(1)
+        val b = snapshot.wdl.blackPct.coerceAtLeast(1)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+        ) {
+            Box(modifier = Modifier.weight(w.toFloat()).fillMaxHeight().background(Color(0xFFF1F5F9)))
+            Box(modifier = Modifier.weight(d.toFloat()).fillMaxHeight().background(Color(0xFF64748B)))
+            Box(modifier = Modifier.weight(b.toFloat()).fillMaxHeight().background(Color(0xFF1E293B)))
+        }
+        Text(
+            text = "W ${snapshot.wdl.whitePct}% · D ${snapshot.wdl.drawPct}% · B ${snapshot.wdl.blackPct}%",
+            color = pal.textMuted,
+            fontSize = 10.sp
+        )
+
+        Text(
+            text = snapshot.coachNote,
+            color = pal.textPrimary,
+            fontSize = 11.5.sp,
+            lineHeight = 15.sp
+        )
+
+        snapshot.candidates.forEachIndexed { idx, cand ->
+            val cEval = formatCpScore(cand.evalWhiteCp, cand.evalWhiteMate)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(pal.elevatedSurface)
+                    .clickable { onShowMoveArrows(cand.uci) }
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val hasPrev = currentListIdx > 0
-                val hasNext = currentListIdx in 0 until (allReviewed.size - 1)
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = Color.White.copy(alpha = if (hasPrev) 0.09f else 0.03f),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable(enabled = hasPrev) { onSelectMove(allReviewed[currentListIdx - 1]) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.ChevronLeft, contentDescription = null, tint = if (hasPrev) Color.White else Color(0xFF475569), modifier = Modifier.size(16.dp))
-                        Text("Prev", color = if (hasPrev) Color.White else Color(0xFF475569), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                Text(
+                    text = "#${idx + 1} ${cand.san}",
+                    color = if (idx == 0) pal.primary else pal.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (cand.maiaProbPct != null) {
+                    HumanMoveTag("Maia ${cand.maiaProbPct}%", pal.secondary)
                 }
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = Color.White.copy(alpha = if (hasNext) 0.09f else 0.03f),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable(enabled = hasNext) { onSelectMove(allReviewed[currentListIdx + 1]) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Next", color = if (hasNext) Color.White else Color(0xFF475569), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = if (hasNext) Color.White else Color(0xFF475569), modifier = Modifier.size(16.dp))
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = theme.primary.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, theme.primary.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .weight(1.25f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable { onJumpOnSite() }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = theme.primary, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Jump Site", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
+                Text(
+                    text = cand.pvSan,
+                    color = pal.textSecondary,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = cEval,
+                    color = pal.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
             }
+        }
+
+        Surface(
+            onClick = onBackToGame,
+            shape = RoundedCornerShape(8.dp),
+            color = pal.elevatedSurface,
+            border = BorderStroke(0.75.dp, pal.subtleBorder)
+        ) {
+            Text(
+                text = tr("Close FEN Card", "FEN কার্ড বন্ধ করুন", uiLanguageBn),
+                color = pal.textSecondary,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            )
         }
     }
 }

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>SF19 Worker</title></head>
+<body>
+<script>
+(function() {
+  var worker = null;
+  function sendToHost(line) {
+    try {
+      if (window.SfBridge && window.SfBridge.onUciLine) {
+        window.SfBridge.onUciLine(String(line));
+      }
+    } catch (e) {}
+  }
+
+  function boot() {
+    try {
+      worker = new Worker("https://stockfish.local/stockfish-19-lite-single.js#https://stockfish.local/stockfish-19-lite-single.wasm");
+      worker.onmessage = function(ev) {
+        if (typeof ev.data === "string") {
+          sendToHost(ev.data);
+        }
+      };
+      worker.onerror = function(err) {
+        sendToHost("error worker " + (err && err.message ? err.message : "unknown"));
+      };
+      worker.postMessage("uci");
+    } catch (e) {
+      sendToHost("error boot " + (e && e.message ? e.message : "unknown"));
+    }
+  }
+
+  window.__sfSend = function(cmd) {
+    if (!worker) return false;
+    try {
+      worker.postMessage(String(cmd));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
+
+  boot();
+})();
+</script>
+</body>
+</html>

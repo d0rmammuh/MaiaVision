@@ -18,7 +18,11 @@ internal data class BotProfileSpec(
     val humanEnhance: Boolean = true,
     val instantAnim: Boolean = false,
     val openingBook: Boolean = true,
+    val openingVariety: Boolean = true,
     val humanTimeManagement: Boolean = true,
+    val humanAccuracyGovernor: Boolean = true,
+    val eloScaledBookDepth: Boolean = true,
+    val humanTouchPhysics: Boolean = true,
     val isCustom: Boolean = false
 )
 
@@ -28,7 +32,7 @@ internal object BotProfiles {
             id = "bullet_human",
             title = "Bullet Human",
             engineStyle = BotEngineStyle.MAIA_HUMAN,
-            moveDelayMs = 160,
+            moveDelayMs = 150,
             blunderGuard = true,
             humanVariation = true,
             bulletTurbo = false,
@@ -41,9 +45,9 @@ internal object BotProfiles {
             id = "bullet_turbo",
             title = "Bullet Turbo",
             engineStyle = BotEngineStyle.MAIA_BALANCED,
-            moveDelayMs = 75,
+            moveDelayMs = 90,
             blunderGuard = true,
-            humanVariation = false,
+            humanVariation = true,
             bulletTurbo = true,
             humanEnhance = true,
             instantAnim = true,
@@ -74,7 +78,9 @@ internal object BotProfiles {
             humanEnhance = false,
             instantAnim = true,
             openingBook = true,
-            humanTimeManagement = true
+            humanTimeManagement = true,
+            humanAccuracyGovernor = false,
+            eloScaledBookDepth = false
         )
     )
 
@@ -105,7 +111,11 @@ internal object BotProfiles {
                     .put("humanEnhance", p.humanEnhance)
                     .put("instantAnim", p.instantAnim)
                     .put("openingBook", p.openingBook)
+                    .put("openingVariety", p.openingVariety)
                     .put("humanTimeManagement", p.humanTimeManagement)
+                    .put("humanAccuracyGovernor", p.humanAccuracyGovernor)
+                    .put("eloScaledBookDepth", p.eloScaledBookDepth)
+                    .put("humanTouchPhysics", p.humanTouchPhysics)
             )
         }
         return arr.toString()
@@ -131,7 +141,11 @@ internal object BotProfiles {
                         humanEnhance = o.optBoolean("humanEnhance", true),
                         instantAnim = o.optBoolean("instantAnim", false),
                         openingBook = o.optBoolean("openingBook", true),
+                        openingVariety = o.optBoolean("openingVariety", true),
                         humanTimeManagement = o.optBoolean("humanTimeManagement", true),
+                        humanAccuracyGovernor = o.optBoolean("humanAccuracyGovernor", true),
+                        eloScaledBookDepth = o.optBoolean("eloScaledBookDepth", true),
+                        humanTouchPhysics = o.optBoolean("humanTouchPhysics", true),
                         isCustom = true
                     )
                 )

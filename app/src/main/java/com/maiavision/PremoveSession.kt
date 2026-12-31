@@ -147,6 +147,12 @@ internal class PremoveSession(
     fun blackArrowMove(): Move? = blackArrowUci()?.let { Move.fromUci(it) }
 
     @Synchronized
+    fun branchPlans(): List<SmartPremoveOption> {
+        if (siteCancelRequested || phase != PremovePhase.ARMED_SMART) return emptyList()
+        return plans
+    }
+
+    @Synchronized
     fun statusText(): String = when (phase) {
         PremovePhase.IDLE -> "Premove idle"
         PremovePhase.PREPARING -> "Maia is preparing smart premove..."
@@ -299,7 +305,12 @@ internal class PremoveSession(
         val expectedColor = if (ourSideIsWhite) Color.WHITE else Color.BLACK
         if (piece.color != expectedColor) return false
         val promoType = mv.promotion
-        return if (promoType != null) piece.type == promoType else piece.type == expectedPieceType
+        if (promoType != null) return piece.type == promoType
+        if (expectedPieceType == PieceType.PAWN && (mv.to.rank == 0 || mv.to.rank == 7)) {
+            return piece.type == PieceType.QUEEN || piece.type == PieceType.ROOK ||
+                piece.type == PieceType.BISHOP || piece.type == PieceType.KNIGHT
+        }
+        return piece.type == expectedPieceType
     }
 
     @Synchronized
@@ -376,9 +387,23 @@ internal class PremoveSession(
                     } else {
                         PremoveEvent(PremoveEventType.CANCELLED_SESSION, message = "Turn moved before queued premove — premove state cleared")
                     }
-                } else if (positionKey(board.toFen()) != positionKey(rootFen) && opponentSeenAtMs == null) {
-                    opponentSeenAtMs = nowMs
-                    PremoveEvent.NONE
+                } else if (positionKey(board.toFen()) != positionKey(rootFen)) {
+                    // Fast 2-ply/3-ply jump: opp moved, our premove executed, and opp recaptured/replied in one DOM tick.
+                    // If our piece's origin square is now empty (and not an EP-victim square), our premove already fired!
+                    val fromSqIdx = queuedFromTo?.first
+                    val originNowEmpty = fromSqIdx != null && board.pieceAtIndex(fromSqIdx) == null
+                    val rootEpVictim = expectedPieceType == PieceType.PAWN && runCatching {
+                        val rootEp = ChessBoard.fromFen(rootFen).enPassantSquare
+                        rootEp != null && fromSqIdx != null && fromSqIdx / 8 == (if (ourSideIsWhite) 4 else 3) && fromSqIdx % 8 == rootEp.file
+                    }.getOrDefault(false)
+                    if (originNowEmpty && !rootEpVictim) {
+                        val uci = queuedMoveUci
+                        clearInternalLocked()
+                        PremoveEvent(PremoveEventType.NATIVE_CONFIRMED, moveUci = uci, message = "Manual premove played (fast reply): $uci")
+                    } else {
+                        if (opponentSeenAtMs == null) opponentSeenAtMs = nowMs
+                        PremoveEvent.NONE
+                    }
                 } else {
                     PremoveEvent.NONE
                 }
