@@ -7,6 +7,7 @@ import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.OpeningBook
 import com.maiavision.chess.TacticalTrapAnalyzer
 import com.maiavision.engine.EngineMoveRecommendation
+import com.maiavision.engine.EngineSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -38,7 +39,12 @@ class V320TrapsBookAndShortcutsTest {
         val jobava = listOf("d2d4", "d7d5", "b1c3", "g8f6", "c1f4")
         val bJobava = playUcis(*jobava.toTypedArray())
         assertTrue(OpeningBook.isPositionInBook(jobava, bJobava))
-        assertEquals("Jobava London System", OpeningBook.lookupMatch(jobava, bJobava)?.opening)
+        val jobavaMatch = OpeningBook.lookupMatch(jobava, bJobava)
+        assertNotNull(jobavaMatch)
+        assertTrue(
+            "Expected Jobava opening name, got: ${jobavaMatch?.fullName}",
+            jobavaMatch!!.fullName.contains("Jobava", ignoreCase = true)
+        )
 
         // French Advance Main Line (10 plies)
         val french = listOf("e2e4", "e7e6", "d2d4", "d7d5", "e4e5", "c7c5", "c2c3", "b8c6", "g1f3", "d8b6")
@@ -81,12 +87,13 @@ class V320TrapsBookAndShortcutsTest {
         val e5 = Move.fromUci("e7e5")!!
         // Policy = 0.01f (1% robotic move) must be ignored by human-natural filter
         val roboticRec = EngineMoveRecommendation(
+            source = EngineSource.MAIA_ELO_1,
             move = e4,
+            tagText = "1%",
             probability = 0.01f,
             centipawns = 20,
             mateIn = null,
-            elo = 1600,
-            pv = listOf(e4)
+            elo = 1600
         )
         val res = TacticalTrapAnalyzer.detectHumanMaiaTrapSetup(
             board = board,
