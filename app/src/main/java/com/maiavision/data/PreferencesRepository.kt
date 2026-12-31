@@ -10,11 +10,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "maia_overlay_prefs",
@@ -834,6 +840,64 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.MAIA_DOWNLOAD_URL] = cleanMaia
             prefs[Keys.CLASSIFIER_DOWNLOAD_URL] = cleanClassifier
+        }
+    }
+
+    /**
+     * Exports every stored DataStore preference key/value into a typed JSONObject
+     * so MaiaProfileBackupManager can persist & restore 100% of app settings.
+     */
+    suspend fun exportAllAsJson(): JSONObject {
+        val prefs = context.dataStore.data.first()
+        val out = JSONObject()
+        for ((key, value) in prefs.asMap()) {
+            val item = JSONObject()
+            when (value) {
+                is Boolean -> { item.put("t", "B"); item.put("v", value) }
+                is Int -> { item.put("t", "I"); item.put("v", value) }
+                is Long -> { item.put("t", "L"); item.put("v", value) }
+                is Float -> { item.put("t", "F"); item.put("v", value.toDouble()) }
+                is Double -> { item.put("t", "D"); item.put("v", value) }
+                is String -> { item.put("t", "S"); item.put("v", value) }
+                is Set<*> -> {
+                    item.put("t", "SS")
+                    val arr = JSONArray()
+                    value.forEach { if (it is String) arr.put(it) }
+                    item.put("v", arr)
+                }
+                else -> continue
+            }
+            out.put(key.name, item)
+        }
+        return out
+    }
+
+    /**
+     * Restores all typed DataStore preference entries from a previously exported JSONObject.
+     */
+    suspend fun importAllFromJson(json: JSONObject) {
+        context.dataStore.edit { prefs ->
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                val item = json.optJSONObject(name) ?: continue
+                when (item.optString("t")) {
+                    "B" -> prefs[booleanPreferencesKey(name)] = item.optBoolean("v")
+                    "I" -> prefs[intPreferencesKey(name)] = item.optInt("v")
+                    "L" -> prefs[longPreferencesKey(name)] = item.optLong("v")
+                    "F" -> prefs[floatPreferencesKey(name)] = item.optDouble("v").toFloat()
+                    "D" -> prefs[doublePreferencesKey(name)] = item.optDouble("v")
+                    "S" -> prefs[stringPreferencesKey(name)] = item.optString("v")
+                    "SS" -> {
+                        val arr = item.optJSONArray("v")
+                        val set = LinkedHashSet<String>()
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) set.add(arr.optString(i))
+                        }
+                        prefs[stringSetPreferencesKey(name)] = set
+                    }
+                }
+            }
         }
     }
 }

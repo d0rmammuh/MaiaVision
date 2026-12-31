@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -212,7 +213,17 @@ internal fun WebStudioHudOverlay(
     onClearFenOrResetLive: () -> Unit = {},
     onSaveReviewSettings: (ReviewEngineSettings) -> Unit = {},
     onCancelAutoNextMatch: () -> Unit = {},
-    onGradeRetryMove: suspend (com.maiavision.chess.ReviewedMove, String) -> com.maiavision.chess.ReviewRetryGrade? = { _, _ -> null }
+    onGradeRetryMove: suspend (com.maiavision.chess.ReviewedMove, String) -> com.maiavision.chess.ReviewRetryGrade? = { _, _ -> null },
+    onWebViewBack: () -> Unit = {},
+    onSelectReviewWindowSize: (ReviewWindowSize) -> Unit = {},
+    onSaveReviewWindowOffset: (Float, Float) -> Unit = { _, _ -> },
+    onSaveDeviceProfileNow: () -> Unit = {},
+    onSaveNamedDeviceProfile: (String) -> Unit = {},
+    onLoadNamedDeviceProfile: (String) -> Unit = {},
+    onDeleteNamedDeviceProfile: (String) -> Unit = {},
+    onExportDeviceProfileFile: () -> Unit = {},
+    onImportDeviceProfileFile: () -> Unit = {},
+    onTogglePureMaiaRaw: (Boolean) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -911,6 +922,13 @@ internal fun WebStudioHudOverlay(
                         onSetOpeningBookMode = onSetOpeningBookMode,
                         onApplyDisplayProfile = onApplyDisplayProfile,
                         onSaveDisplayProfile = onSaveDisplayProfile,
+                        onSaveDeviceProfileNow = onSaveDeviceProfileNow,
+                        onSaveNamedDeviceProfile = onSaveNamedDeviceProfile,
+                        onLoadNamedDeviceProfile = onLoadNamedDeviceProfile,
+                        onDeleteNamedDeviceProfile = onDeleteNamedDeviceProfile,
+                        onExportDeviceProfileFile = onExportDeviceProfileFile,
+                        onImportDeviceProfileFile = onImportDeviceProfileFile,
+                        onTogglePureMaiaRaw = onTogglePureMaiaRaw,
                         onDragPanelDelta = { dx, dy ->
                             val oW = overlaySize.width.toFloat().coerceAtLeast(360f)
                             val oH = overlaySize.height.toFloat().coerceAtLeast(360f)
@@ -986,8 +1004,9 @@ internal fun WebStudioHudOverlay(
                     }
                 }
 
-                // 1-Tap Round Master Hide/Show Button (Stealth Clean Mode)
-                if (!state.isReviewOpen && !state.isChangelogOpen) {
+                // 1-Tap Round Master Hide/Show Eye Button + WebView Back Button right underneath
+                val hideFabStack = state.isChangelogOpen || (state.isReviewOpen && state.reviewWindowSize == ReviewWindowSize.FULL)
+                if (!hideFabStack) {
                     StealthMasterToggleFab(
                         isHidden = state.isMasterHudHidden,
                         fabOpacity = state.prefs.stealthFabOpacity,
@@ -995,6 +1014,7 @@ internal fun WebStudioHudOverlay(
                         savedOffsetY = state.savedMasterFabY,
                         overlaySize = overlaySize,
                         onToggle = onToggleMasterHudHidden,
+                        onWebViewBack = onWebViewBack,
                         onSaveOffset = onSaveMasterFabOffset,
                         onBoundsChanged = { rect -> onReportOverlayBounds("master_fab", rect) },
                         modifier = Modifier.align(Alignment.TopEnd)
@@ -1030,7 +1050,14 @@ internal fun WebStudioHudOverlay(
                         onClearFenOrResetLive = onClearFenOrResetLive,
                         reviewSettings = state.reviewSettings,
                         onSaveReviewSettings = onSaveReviewSettings,
-                        onGradeRetryMove = onGradeRetryMove
+                        onGradeRetryMove = onGradeRetryMove,
+                        windowSize = state.reviewWindowSize,
+                        savedWindowOffsetX = state.reviewWindowOffsetX,
+                        savedWindowOffsetY = state.reviewWindowOffsetY,
+                        overlaySize = overlaySize,
+                        onSelectWindowSize = onSelectReviewWindowSize,
+                        onSaveWindowOffset = onSaveReviewWindowOffset,
+                        onBoundsChanged = { rect -> onReportOverlayBounds("review_panel", rect) }
                     )
                 }
 
@@ -1059,6 +1086,7 @@ private fun StealthMasterToggleFab(
     savedOffsetY: Float,
     overlaySize: IntSize,
     onToggle: () -> Unit,
+    onWebViewBack: () -> Unit,
     onSaveOffset: (Float, Float) -> Unit,
     onBoundsChanged: (RectF?) -> Unit,
     modifier: Modifier = Modifier
@@ -1072,7 +1100,7 @@ private fun StealthMasterToggleFab(
         val oW = overlaySize.width.toFloat().coerceAtLeast(360f)
         val oH = overlaySize.height.toFloat().coerceAtLeast(360f)
         val fW = fabSize.width.toFloat().coerceAtLeast(44f)
-        val fH = fabSize.height.toFloat().coerceAtLeast(44f)
+        val fH = fabSize.height.toFloat().coerceAtLeast(92f)
         val minX = -(oW - fW - 24f).coerceAtLeast(0f)
         val maxY = (oH - fH - 24f).coerceAtLeast(0f)
         return x.coerceIn(minX, 0f) to y.coerceIn(0f, maxY)
@@ -1092,14 +1120,10 @@ private fun StealthMasterToggleFab(
     val ringColor = if (isHidden) pal.primary else pal.divider
     val bgColor = pal.cardSurface.copy(alpha = 0.94f)
 
-    Surface(
-        onClick = onToggle,
-        shape = CircleShape,
-        color = bgColor,
-        border = BorderStroke(1.dp, ringColor),
-        shadowElevation = (10f * safeOpacity).dp,
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .size(40.dp)
             .onSizeChanged { fabSize = it }
             .offset { IntOffset(fabOffsetX.roundToInt(), fabOffsetY.roundToInt()) }
             .onGloballyPositioned { coords ->
@@ -1117,13 +1141,42 @@ private fun StealthMasterToggleFab(
             )
             .isolateOverlayTouches()
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                contentDescription = if (isHidden) "Show HUD & Arrows" else "Hide Everything",
-                tint = if (isHidden) pal.primary else pal.textSecondary,
-                modifier = Modifier.size(19.dp)
-            )
+        // Top FAB: Master Hide/Show Eye Button
+        Surface(
+            onClick = onToggle,
+            shape = CircleShape,
+            color = bgColor,
+            border = BorderStroke(1.dp, ringColor),
+            shadowElevation = (10f * safeOpacity).dp,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                    contentDescription = if (isHidden) "Show HUD & Arrows" else "Hide Everything",
+                    tint = if (isHidden) pal.primary else pal.textSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+
+        // Bottom FAB: WebView Back Button (native + SPA history.back)
+        Surface(
+            onClick = onWebViewBack,
+            shape = CircleShape,
+            color = bgColor,
+            border = BorderStroke(1.dp, pal.divider),
+            shadowElevation = (8f * safeOpacity).dp,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "WebView Back",
+                    tint = pal.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

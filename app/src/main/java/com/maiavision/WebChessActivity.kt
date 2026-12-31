@@ -348,6 +348,42 @@ class WebChessActivity : ComponentActivity() {
         executeMoveOnWebBoard(mv, BotMoveOrigin.ARROW_TAP)
     }
 
+    private val profileExportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val ok = com.maiavision.data.MaiaProfileBackupManager.exportToUri(applicationContext, prefsRepo, uri)
+                Toast.makeText(
+                    this@WebChessActivity,
+                    if (ok) botUiText("Profile exported cleanly", "প্রোফাইল সফলভাবে এক্সপোর্ট হয়েছে")
+                    else botUiText("Export failed", "এক্সপোর্ট ব্যর্থ হয়েছে"),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private val profileImportPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val outcome = com.maiavision.data.MaiaProfileBackupManager.importFromUri(applicationContext, prefsRepo, uri)
+                if (outcome.restored) {
+                    reloadAllRestoredSettingsUi(outcome.profileName)
+                    Toast.makeText(
+                        this@WebChessActivity,
+                        botUiText("Restored profile: ${outcome.profileName}", "প্রোফাইল রিস্টোর হয়েছে: ${outcome.profileName}"),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        this@WebChessActivity,
+                        botUiText("Invalid backup file", "ব্যাকআপ ফাইলটি সঠিক নয়"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     private val maiaModelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val targetSlot = pendingImportSlot
@@ -513,6 +549,11 @@ class WebChessActivity : ComponentActivity() {
             showBookIndicatorBar = initialShowBookBar,
             savedTelemetryX = savedTelemetryX,
             savedTelemetryY = savedTelemetryY,
+            reviewWindowSize = ReviewWindowSize.fromName(studioSp.getString("review_window_size", null)),
+            reviewWindowOffsetX = studioSp.getFloat("review_window_offset_x", 16f),
+            reviewWindowOffsetY = studioSp.getFloat("review_window_offset_y", 72f),
+            activeDeviceProfileName = com.maiavision.data.MaiaProfileBackupManager.getActiveProfileName(applicationContext),
+            lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext),
             savedMasterFabX = savedMasterFabX,
             savedMasterFabY = savedMasterFabY,
             reviewDepth = savedReviewDepth,
@@ -568,7 +609,7 @@ class WebChessActivity : ComponentActivity() {
         val rootContainer = TouchGuardedRootLayout(
             context = this,
             isModalBlockingAll = {
-                hudState.isReviewOpen ||
+                (hudState.isReviewOpen && hudState.reviewWindowSize == ReviewWindowSize.FULL) ||
                     hudState.isChangelogOpen ||
                     hudState.isPanelOpen
             },
@@ -1072,42 +1113,134 @@ class WebChessActivity : ComponentActivity() {
                                 moverRating = listedElo ?: hudState.opponentRating,
                                 useStockfish = hudState.reviewSettings.reviewEngine != ReviewEngineKind.MAIA_TORCH
                             )
+                        },
+                        onWebViewBack = { navigateWebViewBack() },
+                        onSelectReviewWindowSize = { sz ->
+                            getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
+                                .edit().putString("review_window_size", sz.name).apply()
+                            if (sz == ReviewWindowSize.FULL) overlayTouchBounds.remove("review_panel")
+                            hudState = hudState.copy(reviewWindowSize = sz)
+                            triggerProfileAutoSave()
+                        },
+                        onSaveReviewWindowOffset = { rx, ry ->
+                            getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
+                                .edit()
+                                .putFloat("review_window_offset_x", rx)
+                                .putFloat("review_window_offset_y", ry)
+                                .apply()
+                            hudState = hudState.copy(reviewWindowOffsetX = rx, reviewWindowOffsetY = ry)
+                            triggerProfileAutoSave()
+                        },
+                        onSaveDeviceProfileNow = {
+                            lifecycleScope.launch {
+                                val ts = com.maiavision.data.MaiaProfileBackupManager.performAutoSaveNow(applicationContext, prefsRepo)
+                                if (ts > 0L) {
+                                    hudState = hudState.copy(lastProfileAutoSaveMs = ts)
+                                    Toast.makeText(
+                                        this@WebChessActivity,
+                                        botUiText("Profile saved to Documents/MaiaVision", "প্রোফাইল ডিভাইসে সেভ হয়েছে"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        },
+                        onSaveNamedDeviceProfile = { name ->
+                            lifecycleScope.launch {
+                                val meta = com.maiavision.data.MaiaProfileBackupManager.saveNamedProfile(applicationContext, prefsRepo, name)
+                                hudState = hudState.copy(
+                                    activeDeviceProfileName = meta.name,
+                                    lastProfileAutoSaveMs = meta.savedAtMs
+                                )
+                                Toast.makeText(
+                                    this@WebChessActivity,
+                                    botUiText("Saved profile: ${meta.name}", "প্রোফাইল সেভ হয়েছে: ${meta.name}"),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        onLoadNamedDeviceProfile = { name ->
+                            lifecycleScope.launch {
+                                val outcome = com.maiavision.data.MaiaProfileBackupManager.loadNamedProfile(applicationContext, prefsRepo, name)
+                                if (outcome.restored) {
+                                    reloadAllRestoredSettingsUi(outcome.profileName)
+                                    Toast.makeText(
+                                        this@WebChessActivity,
+                                        botUiText("Switched profile: ${outcome.profileName}", "প্রোফাইল চালু হয়েছে: ${outcome.profileName}"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        },
+                        onDeleteNamedDeviceProfile = { name ->
+                            com.maiavision.data.MaiaProfileBackupManager.deleteNamedProfile(applicationContext, name)
+                            triggerProfileAutoSave()
+                        },
+                        onExportDeviceProfileFile = {
+                            val active = com.maiavision.data.MaiaProfileBackupManager.getActiveProfileName(applicationContext)
+                                .lowercase().replace(Regex("[^a-z0-9_\-]"), "_")
+                            profileExportPicker.launch("maia_vision_${active}_backup.json")
+                        },
+                        onImportDeviceProfileFile = {
+                            profileImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        onTogglePureMaiaRaw = { enableRaw ->
+                            userModifiedPrefsBeforeInitialLoad = true
+                            val nextShield = !enableRaw
+                            currentPrefs = currentPrefs.copy(
+                                blunderShieldEnabled = nextShield,
+                                botBlunderGuard = nextShield
+                            )
+                            hudState = hudState.copy(prefs = currentPrefs)
+                            lifecycleScope.launch {
+                                prefsRepo.setArrowVisibility(blunderShieldEnabled = nextShield)
+                                prefsRepo.setBotConfig(botBlunderGuard = nextShield)
+                                triggerProfileAutoSave()
+                            }
+                            showShortcutToast(
+                                if (enableRaw) botUiText("Pure Maia-3 Raw: ON (Shield OFF)", "Pure Maia-3 Raw: চালু")
+                                else botUiText("Maia Blunder Shield: ON", "Maia Blunder Shield: চালু")
+                            )
                         }
                     )
                 }
             }
         }
 
-        // Accidental Back-Gesture Guard during active live games
+        // v34.0 Back-Navigation & Accidental Exit Guard (Review closes ONLY via Cross button)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (hudState.isChangelogOpen) {
                     hudState = hudState.copy(isChangelogOpen = false)
                     return
                 }
-                if (hudState.isReviewOpen) {
-                    hudState = hudState.copy(isReviewOpen = false)
-                    autoResumeIfModalPaused()
-                    return
-                }
                 if (hudState.isPanelOpen) {
                     hudState = hudState.copy(isPanelOpen = false)
                     return
                 }
-                val inLiveGame = !hudState.isPuzzleMode && hudState.reviewSummary.moveCount >= 2
-                if (inLiveGame) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastBackPressMs > 2000L) {
-                        lastBackPressMs = now
-                        Toast.makeText(this@WebChessActivity, botUiText("Press back again to leave live game", "লাইভ খেলা ছাড়তে আবার ব্যাক চাপুন"), Toast.LENGTH_SHORT).show()
-                        return
-                    }
+                // Match Lab stays open until the user explicitly taps the Cross (✕) button
+                if (hudState.isReviewOpen && hudState.reviewWindowSize == ReviewWindowSize.FULL) {
+                    Toast.makeText(
+                        this@WebChessActivity,
+                        botUiText("Tap ✕ to close Match Lab", "ম্যাচ ল্যাব বন্ধ করতে ✕ বাটনে চাপুন"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return
                 }
                 if (webView.canGoBack()) {
                     webView.goBack()
-                } else {
-                    finish()
+                    return
                 }
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs > 2000L) {
+                    lastBackPressMs = now
+                    Toast.makeText(
+                        this@WebChessActivity,
+                        botUiText("Press back again to exit Maia Vision", "অ্যাপ থেকে বের হতে আবার ব্যাক চাপুন"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return
+                }
+                finish()
             }
         })
 
@@ -1140,12 +1273,62 @@ class WebChessActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch(startupExceptionHandler) {
+            val autoRestored = runCatching {
+                com.maiavision.data.MaiaProfileBackupManager.tryAutoRestoreOnFreshInstall(applicationContext, prefsRepo)
+            }.getOrNull()
             val loadedPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrElse { OverlayPreferences() }
             if (!userModifiedPrefsBeforeInitialLoad) {
                 currentPrefs = loadedPrefs
             }
-            hudState = hudState.copy(prefs = currentPrefs)
+            hudState = hudState.copy(
+                prefs = currentPrefs,
+                activeDeviceProfileName = com.maiavision.data.MaiaProfileBackupManager.getActiveProfileName(applicationContext),
+                lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext)
+            )
+            if (autoRestored != null && autoRestored.restored) {
+                reloadAllRestoredSettingsUi(autoRestored.profileName)
+                Toast.makeText(
+                    this@WebChessActivity,
+                    botUiText("Auto-restored profile: ${autoRestored.profileName}", "অটো-রিস্টোর হয়েছে: ${autoRestored.profileName}"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             applyKeepScreenOn()
+            // Continuous debounced auto-save whenever any DataStore preference changes
+            lifecycleScope.launch(Dispatchers.IO) {
+                var firstEmission = true
+                prefsRepo.preferencesFlow.collect {
+                    if (firstEmission) {
+                        firstEmission = false
+                    } else {
+                        triggerProfileAutoSave()
+                    }
+                }
+            }
+            // Silent background Chess.com / Lichess game sync 5s after startup
+            lifecycleScope.launch(Dispatchers.IO) {
+                delay(5000L)
+                runCatching {
+                    val db = com.maiavision.data.local.GameLibraryDatabase.getInstance(applicationContext)
+                    val accounts = db.listAccounts()
+                    val nowMs = System.currentTimeMillis()
+                    for (acc in accounts) {
+                        if (nowMs - acc.lastSyncedMs < 120_000L) continue
+                        val res = if (acc.platform == com.maiavision.data.local.GamePlatform.CHESSCOM) {
+                            com.maiavision.data.importer.OnlineGameImporters.fetchChessComGames(acc.username, sinceMs = acc.lastSyncedMs) {}
+                        } else {
+                            com.maiavision.data.importer.OnlineGameImporters.fetchLichessGames(acc.username, sinceMs = acc.lastSyncedMs) {}
+                        }
+                        res.onSuccess { fetched ->
+                            if (fetched.isNotEmpty()) {
+                                db.upsertGames(fetched)
+                                val count = db.countGamesForOwner(acc.accountKey)
+                                db.upsertAccount(acc.copy(lastSyncedMs = System.currentTimeMillis(), totalGames = count))
+                            }
+                        }
+                    }
+                }
+            }
             val preSlots = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
                     modelManager.refreshStatus()
@@ -6643,5 +6826,78 @@ private class TouchGuardedRootLayout(
             return true
         }
         return super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun navigateWebViewBack() {
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            if (webView.canGoBack()) {
+                webView.goBack()
+                return@runOnUiThread
+            }
+            webView.evaluateJavascript(
+                "(function(){ if (window.history && window.history.length > 1) { window.history.back(); return 'ok'; } return 'none'; })()"
+            ) { res ->
+                if (res == null || res.contains("none")) {
+                    Toast.makeText(
+                        this@WebChessActivity,
+                        botUiText("Already on first page", "আগের কোনো পেজ নেই"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun triggerProfileAutoSave() {
+        com.maiavision.data.MaiaProfileBackupManager.scheduleAutoSave(
+            context = applicationContext,
+            prefsRepo = prefsRepo,
+            debounceMs = 1500L
+        ) { savedTs ->
+            runOnUiThread {
+                if (!isDestroyed) {
+                    hudState = hudState.copy(lastProfileAutoSaveMs = savedTs)
+                }
+            }
+        }
+    }
+
+    private fun reloadAllRestoredSettingsUi(profileName: String) {
+        lifecycleScope.launch {
+            val loadedPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrElse { currentPrefs }
+            currentPrefs = loadedPrefs
+            val sp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
+            adBlockEnabled = sp.getBoolean("ad_block", true)
+            zenMode = sp.getBoolean("zen_mode", false)
+            trapTendency = sp.getInt("trap_tendency", 50).coerceIn(0, 100)
+            soundAlertsEnabled = sp.getBoolean("sound_alerts", true)
+            showPassedPawns = sp.getBoolean("show_passed_pawns", true)
+            arrowPalette = loadArrowPalette()
+            hudState = hudState.copy(
+                prefs = loadedPrefs,
+                palette = arrowPalette,
+                adBlockEnabled = adBlockEnabled,
+                zenMode = zenMode,
+                trapTendency = trapTendency,
+                soundAlertsEnabled = soundAlertsEnabled,
+                showPassedPawns = showPassedPawns,
+                arrowsEnabled = sp.getBoolean("arrows_enabled", true),
+                myTurnOnly = sp.getBoolean("my_turn_only", true),
+                showMultiPv = sp.getBoolean("show_multipv", true),
+                showMoveBadges = sp.getBoolean("show_move_badges", true),
+                showTactics = sp.getBoolean("show_tactics", true),
+                uiLanguageBn = sp.getBoolean("ui_language_bn", false),
+                themeMode = AppThemeMode.fromName(sp.getString("theme_mode", null)),
+                showBookIndicatorBar = sp.getBoolean("show_book_indicator_bar", true),
+                reviewWindowSize = ReviewWindowSize.fromName(sp.getString("review_window_size", null)),
+                reviewWindowOffsetX = sp.getFloat("review_window_offset_x", 16f),
+                reviewWindowOffsetY = sp.getFloat("review_window_offset_y", 72f),
+                activeDeviceProfileName = profileName,
+                lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext)
+            )
+            applyKeepScreenOn()
+            pushCanvasState()
+        }
     }
 }

@@ -349,6 +349,13 @@ internal fun ProSettingsDrawer(
     onSetOpeningBookMode: (String) -> Unit = {},
     onApplyDisplayProfile: (String) -> Unit = {},
     onSaveDisplayProfile: (String) -> Unit = {},
+    onSaveDeviceProfileNow: () -> Unit = {},
+    onSaveNamedDeviceProfile: (String) -> Unit = {},
+    onLoadNamedDeviceProfile: (String) -> Unit = {},
+    onDeleteNamedDeviceProfile: (String) -> Unit = {},
+    onExportDeviceProfileFile: () -> Unit = {},
+    onImportDeviceProfileFile: () -> Unit = {},
+    onTogglePureMaiaRaw: (Boolean) -> Unit = {},
     onDragPanelDelta: (Float, Float) -> Unit = { _, _ -> },
     onDragPanelEnd: () -> Unit = {},
     onDrawerBoundsChanged: (RectF?) -> Unit = {}
@@ -750,7 +757,8 @@ internal fun ProSettingsDrawer(
                                 onSetHumanRealismIntensity = onSetHumanRealismIntensity,
                                 onApplyRealismPreset = onApplyRealismPreset,
                                 onSetOpeningBookMode = onSetOpeningBookMode,
-                                onOpenEngineTab = { onSelectTab(1) }
+                                onOpenEngineTab = { onSelectTab(1) },
+                                onTogglePureMaiaRaw = onTogglePureMaiaRaw
                             )
 
                             else -> proDisplayTabItems(
@@ -780,7 +788,13 @@ internal fun ProSettingsDrawer(
                                 onToggleShortcutsSheet = onToggleShortcutsSheet,
                                 onResetBookBarOffset = onResetBookBarOffset,
                                 onApplyDisplayProfile = onApplyDisplayProfile,
-                                onSaveDisplayProfile = onSaveDisplayProfile
+                                onSaveDisplayProfile = onSaveDisplayProfile,
+                                onSaveDeviceProfileNow = onSaveDeviceProfileNow,
+                                onSaveNamedDeviceProfile = onSaveNamedDeviceProfile,
+                                onLoadNamedDeviceProfile = onLoadNamedDeviceProfile,
+                                onDeleteNamedDeviceProfile = onDeleteNamedDeviceProfile,
+                                onExportDeviceProfileFile = onExportDeviceProfileFile,
+                                onImportDeviceProfileFile = onImportDeviceProfileFile
                             )
                         }
                     }
@@ -2602,13 +2616,32 @@ private fun LazyListScope.proDisplayTabItems(
     onToggleShortcutsSheet: () -> Unit = {},
     onResetBookBarOffset: () -> Unit,
     onApplyDisplayProfile: (String) -> Unit = {},
-    onSaveDisplayProfile: (String) -> Unit = {}
+    onSaveDisplayProfile: (String) -> Unit = {},
+    onSaveDeviceProfileNow: () -> Unit = {},
+    onSaveNamedDeviceProfile: (String) -> Unit = {},
+    onLoadNamedDeviceProfile: (String) -> Unit = {},
+    onDeleteNamedDeviceProfile: (String) -> Unit = {},
+    onExportDeviceProfileFile: () -> Unit = {},
+    onImportDeviceProfileFile: () -> Unit = {}
 ) {
     val bn = state.uiLanguageBn
 
     when (category) {
         // ── 0: APPEARANCE ──────────────────────────────────────────────────────
         0 -> {
+            item(key = "device_profile_auto_backup") {
+                DeviceProfileBackupCard(
+                    activeProfileName = state.activeDeviceProfileName,
+                    lastAutoSavedMs = state.lastProfileAutoSaveMs,
+                    uiLanguageBn = bn,
+                    onSaveAutoNow = onSaveDeviceProfileNow,
+                    onSaveNamedProfile = onSaveNamedDeviceProfile,
+                    onLoadNamedProfile = onLoadNamedDeviceProfile,
+                    onDeleteNamedProfile = onDeleteNamedDeviceProfile,
+                    onExportJsonFile = onExportDeviceProfileFile,
+                    onImportJsonFile = onImportDeviceProfileFile
+                )
+            }
             item(key = "display_appearance") {
                 val pal = LocalMvPalette.current
                 val mvType = LocalMvTypography.current
@@ -3711,13 +3744,22 @@ private fun LazyListScope.proBotTabItems(
     onSetHumanRealismIntensity: (Int) -> Unit = {},
     onApplyRealismPreset: (String) -> Unit = {},
     onSetOpeningBookMode: (String) -> Unit = {},
-    onOpenEngineTab: () -> Unit = {}
+    onOpenEngineTab: () -> Unit = {},
+    onTogglePureMaiaRaw: (Boolean) -> Unit = {}
 ) {
     val bn = state.uiLanguageBn
 
     when (category) {
         // ── 0: OVERVIEW ────────────────────────────────────────────────────────
         0 -> {
+            item(key = "live_maia_verification") {
+                LiveMaiaVerificationCard(
+                    blunderShieldEnabled = state.prefs.blunderShieldEnabled,
+                    botBlunderGuard = state.prefs.botBlunderGuard,
+                    uiLanguageBn = bn,
+                    onTogglePureMaiaRaw = onTogglePureMaiaRaw
+                )
+            }
             item(key = "bot_live_control") {
                 val pal = LocalMvPalette.current
                 val mvType = LocalMvTypography.current

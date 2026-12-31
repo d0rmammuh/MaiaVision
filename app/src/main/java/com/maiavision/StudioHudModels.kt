@@ -317,8 +317,24 @@ internal data class WebHudUiState(
     val reviewSettings: ReviewEngineSettings = ReviewEngineSettings(),
     val detectedTimeControlBucket: com.maiavision.data.TimeControlBucket = com.maiavision.data.TimeControlBucket.BLITZ,
     val autoNextMatchCountdownLabel: String? = null,
-    val autoGamesPlayedSession: Int = 0
+    val autoGamesPlayedSession: Int = 0,
+    val reviewWindowSize: ReviewWindowSize = ReviewWindowSize.FULL,
+    val reviewWindowOffsetX: Float = 0f,
+    val reviewWindowOffsetY: Float = 0f,
+    val activeDeviceProfileName: String = "Default",
+    val lastProfileAutoSaveMs: Long = 0L
 )
+
+internal enum class ReviewWindowSize(val shortLabel: String) {
+    COMPACT("S"),
+    MEDIUM("M"),
+    FULL("L");
+
+    companion object {
+        fun fromName(raw: String?): ReviewWindowSize =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: FULL
+    }
+}
 
 internal enum class ReviewEngineKind(val label: String) {
     MAIA_TORCH("Maia Torch"),

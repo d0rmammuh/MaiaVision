@@ -15,6 +15,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 import android.graphics.Color as AndroidColor
+import android.graphics.RectF
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -269,7 +278,14 @@ internal fun GameReviewModal(
     onClearFenOrResetLive: () -> Unit = {},
     reviewSettings: ReviewEngineSettings = ReviewEngineSettings(),
     onSaveReviewSettings: (ReviewEngineSettings) -> Unit = {},
-    onGradeRetryMove: suspend (ReviewedMove, String) -> ReviewRetryGrade? = { _, _ -> null }
+    onGradeRetryMove: suspend (ReviewedMove, String) -> ReviewRetryGrade? = { _, _ -> null },
+    windowSize: ReviewWindowSize = ReviewWindowSize.FULL,
+    savedWindowOffsetX: Float = 0f,
+    savedWindowOffsetY: Float = 0f,
+    overlaySize: IntSize = IntSize.Zero,
+    onSelectWindowSize: (ReviewWindowSize) -> Unit = {},
+    onSaveWindowOffset: (Float, Float) -> Unit = { _, _ -> },
+    onBoundsChanged: (RectF?) -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
     val config = LocalConfiguration.current
@@ -299,6 +315,38 @@ internal fun GameReviewModal(
 
     LaunchedEffect(Unit) {
         reloadLibrary()
+        val nowMs = System.currentTimeMillis()
+        val staleAccounts = syncAccounts.filter { nowMs - it.lastSyncedMs > 120_000L }
+        if (staleAccounts.isNotEmpty() && !isSyncingLibrary) {
+            isSyncingLibrary = true
+            var addedCount = 0
+            for (acc in staleAccounts) {
+                val res = if (acc.platform == GamePlatform.CHESSCOM) {
+                    OnlineGameImporters.fetchChessComGames(acc.username, sinceMs = acc.lastSyncedMs) {
+                        syncStatusMsg = it
+                    }
+                } else {
+                    OnlineGameImporters.fetchLichessGames(acc.username, sinceMs = acc.lastSyncedMs) {
+                        syncStatusMsg = it
+                    }
+                }
+                res.onSuccess { fetched ->
+                    addedCount += fetched.size
+                    withContext(Dispatchers.IO) {
+                        libraryDb.upsertGames(fetched)
+                        val totalForAcc = libraryDb.countGamesForOwner(acc.accountKey)
+                        libraryDb.upsertAccount(acc.copy(lastSyncedMs = System.currentTimeMillis(), totalGames = totalForAcc))
+                    }
+                }
+            }
+            reloadLibrary()
+            if (addedCount > 0) {
+                syncStatusMsg = if (uiLanguageBn) "অটো-সিঙ্ক: $addedCountটি নতুন গেম অ্যাড হয়েছে" else "Auto-synced $addedCount new games"
+            } else {
+                syncStatusMsg = null
+            }
+            isSyncingLibrary = false
+        }
     }
 
     // Persist completed analysis digest (both library games AND live reviewed games) into local SQLite
@@ -410,31 +458,105 @@ internal fun GameReviewModal(
     val goldBg = Color(0xFFE7C568)
     val goldInk = Color(0xFF111827)
 
+    val isFloatingWindow = windowSize != ReviewWindowSize.FULL
+    var winOffsetX by remember(savedWindowOffsetX) { mutableFloatStateOf(savedWindowOffsetX) }
+    var winOffsetY by remember(savedWindowOffsetY) { mutableFloatStateOf(savedWindowOffsetY) }
+    var winMeasuredSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampWindow(x: Float, y: Float): Pair<Float, Float> {
+        val oW = overlaySize.width.toFloat().coerceAtLeast(360f)
+        val oH = overlaySize.height.toFloat().coerceAtLeast(360f)
+        val wW = winMeasuredSize.width.toFloat().coerceAtLeast(240f)
+        val wH = winMeasuredSize.height.toFloat().coerceAtLeast(220f)
+        val maxX = (oW - wW).coerceAtLeast(0f)
+        val maxY = (oH - wH).coerceAtLeast(0f)
+        return x.coerceIn(0f, maxX) to y.coerceIn(0f, maxY)
+    }
+
+    LaunchedEffect(savedWindowOffsetX, savedWindowOffsetY, overlaySize, winMeasuredSize, windowSize) {
+        if (isFloatingWindow) {
+            val (cx, cy) = clampWindow(savedWindowOffsetX, savedWindowOffsetY)
+            winOffsetX = cx
+            winOffsetY = cy
+        } else {
+            onBoundsChanged(null)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onBoundsChanged(null) }
+    }
+
+    val screenWdp = config.screenWidthDp.coerceAtLeast(320)
+    val screenHdp = config.screenHeightDp.coerceAtLeast(480)
+    val floatingWidthDp = when (windowSize) {
+        ReviewWindowSize.COMPACT -> minOf((screenWdp * 0.86f).toInt(), 360).dp
+        ReviewWindowSize.MEDIUM -> minOf((screenWdp * 0.94f).toInt(), 520).dp
+        ReviewWindowSize.FULL -> screenWdp.dp
+    }
+    val floatingHeightDp = when (windowSize) {
+        ReviewWindowSize.COMPACT -> minOf((screenHdp * 0.44f).toInt(), 390).dp
+        ReviewWindowSize.MEDIUM -> minOf((screenHdp * 0.64f).toInt(), 580).dp
+        ReviewWindowSize.FULL -> screenHdp.dp
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(pal.scrim)
-            .padding(horizontal = if (isTablet) 8.dp else 0.dp, vertical = if (isTablet) 8.dp else 0.dp),
-        contentAlignment = Alignment.Center
+            .then(
+                if (isFloatingWindow) Modifier
+                else Modifier
+                    .background(pal.scrim)
+                    .padding(horizontal = if (isTablet) 8.dp else 0.dp, vertical = if (isTablet) 8.dp else 0.dp)
+            ),
+        contentAlignment = if (isFloatingWindow) Alignment.TopStart else Alignment.Center
     ) {
-        val fullShape = if (isTablet) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp)
-        Surface(
-            modifier = Modifier
+        val fullShape = if (isFloatingWindow || isTablet) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp)
+        val surfaceModifier = if (isFloatingWindow) {
+            Modifier
+                .width(floatingWidthDp)
+                .height(floatingHeightDp)
+                .onSizeChanged { winMeasuredSize = it }
+                .offset { IntOffset(winOffsetX.roundToInt(), winOffsetY.roundToInt()) }
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    onBoundsChanged(RectF(b.left, b.top, b.right, b.bottom))
+                }
+                .pointerInput(Unit) { detectTapGestures { } }
+                .isolateOverlayTouches()
+                .border(width = 1.25.dp, color = pal.primary.copy(alpha = 0.55f), shape = fullShape)
+        } else {
+            Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) { detectTapGestures { } }
                 .isolateOverlayTouches()
-                .border(width = if (isTablet) 1.dp else 0.dp, color = pal.subtleBorder, shape = fullShape),
+                .border(width = if (isTablet) 1.dp else 0.dp, color = pal.subtleBorder, shape = fullShape)
+        }
+        Surface(
+            modifier = surfaceModifier,
             shape = fullShape,
             color = pal.glassBackdropTop,
             shadowElevation = 20.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // ── Top Bar: Clean Maia Vision Match Lab header ──
+                // ── Top Bar: Clean Maia Vision Match Lab header (draggable in S / M modes) ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(pal.elevatedSurface)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .then(
+                            if (isFloatingWindow) {
+                                Modifier.draggableOverlayInRoot(
+                                    onDragDelta = { dx, dy ->
+                                        val (nx, ny) = clampWindow(winOffsetX + dx, winOffsetY + dy)
+                                        winOffsetX = nx
+                                        winOffsetY = ny
+                                    },
+                                    onDragEnd = { onSaveWindowOffset(winOffsetX, winOffsetY) }
+                                )
+                            } else Modifier
+                        )
+                        .padding(horizontal = if (windowSize == ReviewWindowSize.COMPACT) 8.dp else 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (viewMode == ReviewSheetViewMode.Coach && !showReviewSettings) {
@@ -581,6 +703,37 @@ internal fun GameReviewModal(
                             tint = if (showReviewSettings) pal.primary else pal.textPrimary,
                             modifier = Modifier.size(15.dp)
                         )
+                    }
+
+                    Spacer(Modifier.width(5.dp))
+                    // 3-Size Switcher Pill: S (Compact) | M (Medium) | L (Full)
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(pal.cardSurface)
+                            .border(0.8.dp, pal.subtleBorder, RoundedCornerShape(8.dp))
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ReviewWindowSize.entries.forEach { sz ->
+                            val selected = windowSize == sz
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (selected) pal.primary else Color.Transparent)
+                                    .clickable { onSelectWindowSize(sz) }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = sz.shortLabel,
+                                    color = if (selected) Color(0xFF081018) else pal.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
                     }
 
                     Spacer(Modifier.width(4.dp))
