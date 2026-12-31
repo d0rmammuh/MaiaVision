@@ -315,7 +315,7 @@ object OnlineGameImporters {
     }
 
     private fun extractPgnTag(pgn: String, tag: String): String {
-        val regex = Regex("""\[$tag\s+"([^"]*)"]""")
+        val regex = Regex("""\[$tag\s+"([^"]*")\]""")
         return regex.find(pgn)?.groupValues?.getOrNull(1)?.trim().orEmpty()
     }
 
@@ -323,7 +323,7 @@ object OnlineGameImporters {
         val body = pgn.lines()
             .filterNot { it.trimStart().startsWith("[") }
             .joinToString(" ")
-            .replace(Regex("""\{[^}]*}"""), " ")
+            .replace(Regex("""\{[^\}]*\}"""), " ")
             .replace(Regex("""\([^)]*\)"""), " ")
         return body.split(Regex("""\s+""")).count { tok ->
             tok.isNotBlank() &&
