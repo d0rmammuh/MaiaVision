@@ -181,7 +181,12 @@ class WebChessActivity : ComponentActivity() {
     private var lastBestBeforeMove: String? = null
     private val webMoveHandler = Handler(Looper.getMainLooper())
     private val webMoveCallbackToken = Any()
+    private var activeWebViewBridgeToken: Any = Any()
     private var activeNativeDragToken: Any? = null
+    private var activeNativeDragLastX: Float = 0f
+    private var activeNativeDragLastY: Float = 0f
+    private var activeNativeDragDownTime: Long = 0L
+    @Volatile private var userModifiedPrefsBeforeInitialLoad: Boolean = false
     private var lastArrowTapAtMs: Long = 0L
     @Volatile private var lastSiteBoardRect: Rect? = null
     @Volatile private var lastSiteBoardFlipped: Boolean = false
@@ -195,6 +200,7 @@ class WebChessActivity : ComponentActivity() {
     private var botActiveTurnFenKey: String? = null
     private var botActiveTurnStartedAtMs: Long = 0L
     private val openingVarietyMemory = OpeningVarietyMemory()
+    private val gamePositionCounts = LinkedHashMap<String, Int>()
     private val appSessionStartUptimeMs = SystemClock.uptimeMillis()
     private var unconfirmedRecoveryFen: String? = null
     private var unconfirmedRecoveryCount: Int = 0
@@ -428,11 +434,21 @@ class WebChessActivity : ComponentActivity() {
         rootEngineProfileOnly = studioSp.getBoolean("root_engine_profile_only", false)
         preferredMaiaSlot = MaiaModelSlot.fromKey(studioSp.getString("preferred_maia_slot", null))
         arrowPalette = loadArrowPalette()
+        val initialArrowsEnabled = studioSp.getBoolean("arrows_enabled", true)
+        val initialMyTurnOnly = studioSp.getBoolean("my_turn_only", true)
+        val initialShowMultiPv = studioSp.getBoolean("show_multipv", true)
+        val initialShowMoveBadges = studioSp.getBoolean("show_move_badges", true)
+        val initialShowTactics = studioSp.getBoolean("show_tactics", true)
         val savedDisplaySlots = setOf("BULLET", "RAPID", "STUDY").filter {
             studioSp.contains("display_profile_$it")
         }.toSet()
         hudState = hudState.copy(
             palette = arrowPalette,
+            arrowsEnabled = initialArrowsEnabled,
+            myTurnOnly = initialMyTurnOnly,
+            showMultiPv = initialShowMultiPv,
+            showMoveBadges = initialShowMoveBadges,
+            showTactics = initialShowTactics,
             adBlockEnabled = adBlockEnabled,
             zenMode = zenMode,
             savedDockX = savedDockX,
@@ -485,7 +501,7 @@ class WebChessActivity : ComponentActivity() {
                 if (rootRefresh144) {
                     @Suppress("DEPRECATION")
                     val maxHz = RootTurboManager.resolveMaxRefreshRateHz(windowManager?.defaultDisplay)
-                    RootTurboManager.applyRefreshRate144Lock(true, maxHz)
+                    RootTurboManager.applyRefreshRate144Lock(true, maxHz, applicationContext)
                 }
             }
             refreshRootTelemetryAsync()
@@ -520,114 +536,7 @@ class WebChessActivity : ComponentActivity() {
             )
         }
 
-        webView = WebView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        val inBoard = hudState.boardRightPx > hudState.boardLeftPx &&
-                            event.x >= hudState.boardLeftPx && event.x <= hudState.boardRightPx &&
-                            event.y >= hudState.boardTopPx && event.y <= hudState.boardBottomPx
-                        if (inBoard && currentPrefs.focusTouchDimming && !hudState.isPanelOpen) {
-                            arrowCanvas.setUserBoardTouchActive(true)
-                        }
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        arrowCanvas.setUserBoardTouchActive(false)
-                    }
-                }
-                false
-            }
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                cacheMode = WebSettings.LOAD_DEFAULT
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                mediaPlaybackRequiresUserGesture = false
-            }
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            addJavascriptInterface(MaiaJsBridge(), "MaiaBridge")
-            webChromeClient = WebChromeClient()
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    val target = request?.url?.toString() ?: return true
-                    if (isAllowedChessUrl(target) || isOAuthFlowUrl(target)) return false
-                    handleExternalNavigation(target)
-                    return true
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                    val target = url ?: return true
-                    if (isAllowedChessUrl(target) || isOAuthFlowUrl(target)) return false
-                    handleExternalNavigation(target)
-                    return true
-                }
-
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                    if (adBlockEnabled) {
-                        val host = request?.url?.host?.lowercase() ?: ""
-                        val full = request?.url?.toString()?.lowercase() ?: ""
-                        if (isAdUrl(host, full)) {
-                            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                        }
-                    }
-                    return super.shouldInterceptRequest(view, request)
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    if (isOAuthFlowUrl(url)) {
-                        return
-                    }
-                    if (!isAllowedChessUrl(url)) {
-                        view?.stopLoading()
-                        view?.loadUrl(URL_CHESS_COM)
-                        return
-                    }
-                    handleUrlContextChange(url)
-                    injectDomObserverJs()
-                    injectCleanCssJs()
-                    if ((rootAntiKillRam || rootCpuBoost) && hudState.rootAvailable == true) {
-                        lifecycleScope.launch(Dispatchers.IO) {
-                            RootTurboManager.applyWebViewRendererLock(true)
-                        }
-                    }
-                }
-
-                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                    super.doUpdateVisitedHistory(view, url, isReload)
-                    handleUrlContextChange(url)
-                }
-
-                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                    Log.w("WebChessActivity", "WebView renderer exited (didCrash=${detail?.didCrash()}); recovering")
-                    runOnUiThread {
-                        if (!isDestroyed && view != null) {
-                            val fallbackUrl = sanitizeChessUrl(view.url)
-                            view.stopLoading()
-                            view.loadUrl(fallbackUrl)
-                            hudState = hudState.copy(
-                                onnxBanner = OnnxBannerState(
-                                    kind = OnnxBannerKind.ERROR,
-                                    message = botUiText("Board page reloaded after memory pressure", "মেমরি চাপের কারণে বোর্ড পেজ রিলোড হয়েছে"),
-                                    tick = System.currentTimeMillis()
-                                )
-                            )
-                        }
-                    }
-                    return true
-                }
-            }
-        }
+        webView = createConfiguredWebView(rootContainer)
 
         rootContainerRef = rootContainer
         arrowCanvas = WebBoardArrowView(this).apply {
@@ -666,6 +575,7 @@ class WebChessActivity : ComponentActivity() {
                         onLoadSite = { url -> resetStateAndLoad(url) },
                         onToggleArrows = {
                             val next = !hudState.arrowsEnabled
+                            studioSp.edit().putBoolean("arrows_enabled", next).apply()
                             hudState = hudState.copy(arrowsEnabled = next)
                             updateArrowCanvasVisibility()
                         },
@@ -682,7 +592,9 @@ class WebChessActivity : ComponentActivity() {
                             cycleTurnOverride()
                         },
                         onToggleMyTurn = {
-                            hudState = hudState.copy(myTurnOnly = !hudState.myTurnOnly)
+                            val next = !hudState.myTurnOnly
+                            studioSp.edit().putBoolean("my_turn_only", next).apply()
+                            hudState = hudState.copy(myTurnOnly = next)
                             updateArrowCanvasVisibility()
                         },
                         onToggleFlip = {
@@ -710,6 +622,7 @@ class WebChessActivity : ComponentActivity() {
                             ).show()
                         },
                         onElo1Change = { elo ->
+                            userModifiedPrefsBeforeInitialLoad = true
                             currentPrefs = currentPrefs.copy(maiaElo1 = elo)
                             hudState = hudState.copy(prefs = currentPrefs, activeBotPresetId = "")
                             updateHudFromAnalysis(lastAnalysis)
@@ -722,6 +635,7 @@ class WebChessActivity : ComponentActivity() {
                             )
                         },
                         onElo2Change = { elo ->
+                            userModifiedPrefsBeforeInitialLoad = true
                             currentPrefs = currentPrefs.copy(maiaElo2 = elo)
                             hudState = hudState.copy(prefs = currentPrefs)
                             markLiveAdapted(botUiText("Secondary ELO $elo", "সেকেন্ডারি ELO $elo"))
@@ -741,6 +655,7 @@ class WebChessActivity : ComponentActivity() {
                             )
                         },
                         onOpacityChange = { op ->
+                            userModifiedPrefsBeforeInitialLoad = true
                             currentPrefs = currentPrefs.copy(arrowOpacity = op)
                             hudState = hudState.copy(prefs = currentPrefs)
                             pushCanvasState()
@@ -749,6 +664,7 @@ class WebChessActivity : ComponentActivity() {
                             lifecycleScope.launch { prefsRepo.setArrowOpacity(currentPrefs.arrowOpacity) }
                         },
                         onTogglePref = { updater ->
+                            userModifiedPrefsBeforeInitialLoad = true
                             val before = currentPrefs
                             val updated = updater(before)
                             currentPrefs = updated
@@ -835,15 +751,21 @@ class WebChessActivity : ComponentActivity() {
                             }
                         },
                         onToggleMultiPv = {
-                            hudState = hudState.copy(showMultiPv = !hudState.showMultiPv)
+                            val next = !hudState.showMultiPv
+                            studioSp.edit().putBoolean("show_multipv", next).apply()
+                            hudState = hudState.copy(showMultiPv = next)
                             pushCanvasState()
                         },
                         onToggleMoveBadges = {
-                            hudState = hudState.copy(showMoveBadges = !hudState.showMoveBadges)
+                            val next = !hudState.showMoveBadges
+                            studioSp.edit().putBoolean("show_move_badges", next).apply()
+                            hudState = hudState.copy(showMoveBadges = next)
                             pushCanvasState()
                         },
                         onToggleTactics = {
-                            hudState = hudState.copy(showTactics = !hudState.showTactics)
+                            val next = !hudState.showTactics
+                            studioSp.edit().putBoolean("show_tactics", next).apply()
+                            hudState = hudState.copy(showTactics = next)
                             pushCanvasState()
                         },
                         onOpenReview = {
@@ -1150,7 +1072,10 @@ class WebChessActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch(startupExceptionHandler) {
-            currentPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrElse { OverlayPreferences() }
+            val loadedPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrElse { OverlayPreferences() }
+            if (!userModifiedPrefsBeforeInitialLoad) {
+                currentPrefs = loadedPrefs
+            }
             hudState = hudState.copy(prefs = currentPrefs)
             applyKeepScreenOn()
             val preSlots = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -2148,6 +2073,7 @@ class WebChessActivity : ComponentActivity() {
         tiltMomentum = 0f
         fastMoveTimestamps.clear()
         botMoveDelaysMs.clear()
+        gamePositionCounts.clear()
         botMovesPlayedCount = 0
         botTop1MatchesCount = 0
         easyMoveAccuracies.clear()
@@ -2990,10 +2916,10 @@ class WebChessActivity : ComponentActivity() {
 
     private fun performNativeBoardDrag(move: Move, promotionChar: String): Boolean {
         cancelActiveNativeDrag()
-        val dragToken = Any()
-        activeNativeDragToken = dragToken
         val rect = lastSiteBoardRect ?: return false
         if (rect.width() < 80 || rect.height() < 80) return false
+        val dragToken = Any()
+        activeNativeDragToken = dragToken
         val sqW = rect.width() / 8f
         val sqH = rect.height() / 8f
         val (fromRow, fromCol) = ChessBoard.squareToVisualRowCol(move.from, lastSiteBoardFlipped)
@@ -3004,6 +2930,9 @@ class WebChessActivity : ComponentActivity() {
         val ex = rect.left + (toCol + 0.5f + if (useCurvedHuman) humanSquareJitter() else 0f) * sqW
         val ey = rect.top + (toRow + 0.5f + if (useCurvedHuman) humanSquareJitter() else 0f) * sqH
         val downTime = SystemClock.uptimeMillis()
+        activeNativeDragDownTime = downTime
+        activeNativeDragLastX = sx
+        activeNativeDragLastY = sy
 
         val fastTouch = isBotBulletFastMode() || currentPrefs.botInstantMoveAnim
         val rng = kotlin.random.Random.Default
@@ -3032,7 +2961,9 @@ class WebChessActivity : ComponentActivity() {
             val jitterMs = if (useCurvedHuman) rng.nextLong(-3L, 5L) else 0L
             webMoveHandler.postAtTime(
                 Runnable {
-                    if (!isDestroyed) {
+                    if (!isDestroyed && activeNativeDragToken === dragToken) {
+                        activeNativeDragLastX = px
+                        activeNativeDragLastY = py
                         dispatchWebTouch(MotionEvent.ACTION_MOVE, px, py, downTime)
                     }
                 },
@@ -3042,11 +2973,12 @@ class WebChessActivity : ComponentActivity() {
         }
         webMoveHandler.postAtTime(
             Runnable {
-                if (isDestroyed) return@Runnable
+                if (isDestroyed || activeNativeDragToken !== dragToken) return@Runnable
+                activeNativeDragToken = null
                 dispatchWebTouch(MotionEvent.ACTION_UP, ex, ey, downTime)
                 webMoveHandler.postAtTime(
-                    Runnable { if (!isDestroyed && activeNativeDragToken === dragToken) afterWebMoveDispatched(promotionChar) },
-                    dragToken,
+                    Runnable { if (!isDestroyed) afterWebMoveDispatched(promotionChar) },
+                    webMoveCallbackToken,
                     SystemClock.uptimeMillis() + afterTickMs
                 )
             },
@@ -3057,8 +2989,17 @@ class WebChessActivity : ComponentActivity() {
     }
 
     private fun cancelActiveNativeDrag() {
+        val hadToken = activeNativeDragToken != null
         activeNativeDragToken?.let { token -> webMoveHandler.removeCallbacksAndMessages(token) }
         activeNativeDragToken = null
+        if (hadToken && !isDestroyed) {
+            runCatching {
+                dispatchWebTouch(MotionEvent.ACTION_CANCEL, activeNativeDragLastX, activeNativeDragLastY, activeNativeDragDownTime)
+            }
+        }
+        if (::arrowCanvas.isInitialized) {
+            arrowCanvas.setUserBoardTouchActive(false)
+        }
     }
 
     private fun dispatchWebTouch(action: Int, x: Float, y: Float, downTime: Long) {
@@ -3102,6 +3043,7 @@ class WebChessActivity : ComponentActivity() {
         markCustom: Boolean = true,
         updater: (OverlayPreferences) -> OverlayPreferences
     ) {
+        userModifiedPrefsBeforeInitialLoad = true
         currentPrefs = updater(currentPrefs)
         hudState = hudState.copy(
             prefs = currentPrefs,
@@ -3597,7 +3539,11 @@ class WebChessActivity : ComponentActivity() {
             } else if (postTankFastFollowupsRemaining > 0) {
                 postTankFastFollowupsRemaining--
             }
-            val floorMs = if (fastBullet) tcProfile.minDelayMs.toLong().coerceAtLeast(35L) else tcProfile.minDelayMs.toLong().coerceAtLeast(120L)
+            val floorMs = when {
+                myClockMs in 1L..4_999L -> 25L
+                fastBullet -> tcProfile.minDelayMs.toLong().coerceAtLeast(35L)
+                else -> tcProfile.minDelayMs.toLong().coerceAtLeast(120L)
+            }
             val remainingDelayMs = if (elapsedOnTurnMs > 0L) {
                 (timing.delayMs - elapsedOnTurnMs).coerceIn(floorMs, maxOf(timing.delayMs, floorMs))
             } else timing.delayMs
@@ -3647,7 +3593,8 @@ class WebChessActivity : ComponentActivity() {
             policyBoostWeight = gov.policyBoostWeight,
             maxSampleCandidates = gov.maxSampleCandidates,
             targetElo = currentPrefs.maiaElo1,
-            ownClockMs = myClockMs
+            ownClockMs = myClockMs,
+            recentPositionCounts = gamePositionCounts
         )
         val move = decision?.move
         if (move == null) {
@@ -3698,7 +3645,11 @@ class WebChessActivity : ComponentActivity() {
         } else if (postTankFastFollowupsRemaining > 0) {
             postTankFastFollowupsRemaining--
         }
-        val floorMs = if (fastBullet) tcProfile.minDelayMs.toLong().coerceAtLeast(35L) else tcProfile.minDelayMs.toLong().coerceAtLeast(120L)
+        val floorMs = when {
+            myClockMs in 1L..4_999L -> 25L
+            fastBullet -> tcProfile.minDelayMs.toLong().coerceAtLeast(35L)
+            else -> tcProfile.minDelayMs.toLong().coerceAtLeast(120L)
+        }
         val remainingDelayMs = if (elapsedOnTurnMs > 0L) {
             (timing.delayMs - elapsedOnTurnMs).coerceIn(floorMs, maxOf(timing.delayMs, floorMs))
         } else timing.delayMs
@@ -4049,7 +4000,7 @@ class WebChessActivity : ComponentActivity() {
         premoveWatchJob = lifecycleScope.launch {
             while (isActive) {
                 delay(120L)
-                val grace = if (isBotBulletFastMode()) 650L else 900L
+                val grace = if (isBotBulletFastMode()) 1100L else 1350L
                 val event = premoveSession.onTick(
                     board = lastBoard,
                     nowMs = SystemClock.uptimeMillis(),
@@ -4142,6 +4093,7 @@ class WebChessActivity : ComponentActivity() {
             return
         }
         if (!userInitiated && premoveSession.currentPhase() != PremovePhase.IDLE) return
+        smartPremoveJob?.cancel()
         val positionKey = PremoveSession.positionKey(board.toFen())
         val token = premoveSession.beginSmartPreparation(board, SystemClock.uptimeMillis())
         if (token < 0L) return
@@ -4300,7 +4252,7 @@ class WebChessActivity : ComponentActivity() {
                 ) { result ->
                     if (isDestroyed) return@evaluateJavascript
                     val cleanResult = result?.trim('"') ?: "none"
-                    if (cleanResult == "method" || cleanResult == "button") {
+                    if (cleanResult == "method" || cleanResult == "button" || cleanResult == "lichess-click") {
                         premoveSession.confirmSiteCancelCompleted()
                         lastPremovePlanSummary = ""
                         syncPremoveUi(message = "Manual premove cancelled on site", force = true)
@@ -5438,7 +5390,7 @@ class WebChessActivity : ComponentActivity() {
                 refreshRootTelemetryAsync()
                 return@launch
             }
-            val ok = RootTurboManager.applyRefreshRate144Lock(next, maxHz)
+            val ok = RootTurboManager.applyRefreshRate144Lock(next, maxHz, applicationContext)
             if (ok || !next) {
                 rootRefresh144 = next
                 getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
@@ -5613,15 +5565,145 @@ class WebChessActivity : ComponentActivity() {
         }
     }
 
-    private inner class MaiaJsBridge {
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(rootContainer: ViewGroup): WebView {
+        val bridgeToken = Any()
+        activeWebViewBridgeToken = bridgeToken
+        return WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        val inBoard = hudState.boardRightPx > hudState.boardLeftPx &&
+                            event.x >= hudState.boardLeftPx && event.x <= hudState.boardRightPx &&
+                            event.y >= hudState.boardTopPx && event.y <= hudState.boardBottomPx
+                        if (inBoard && currentPrefs.focusTouchDimming && !hudState.isPanelOpen) {
+                            arrowCanvas.setUserBoardTouchActive(true)
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        arrowCanvas.setUserBoardTouchActive(false)
+                    }
+                }
+                false
+            }
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                cacheMode = WebSettings.LOAD_DEFAULT
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                mediaPlaybackRequiresUserGesture = false
+            }
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            addJavascriptInterface(MaiaJsBridge(bridgeToken), "MaiaBridge")
+            webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val target = request?.url?.toString() ?: return true
+                    if (isAllowedChessUrl(target) || isOAuthFlowUrl(target)) return false
+                    handleExternalNavigation(target)
+                    return true
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    val target = url ?: return true
+                    if (isAllowedChessUrl(target) || isOAuthFlowUrl(target)) return false
+                    handleExternalNavigation(target)
+                    return true
+                }
+
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    if (adBlockEnabled) {
+                        val host = request?.url?.host?.lowercase() ?: ""
+                        val full = request?.url?.toString()?.lowercase() ?: ""
+                        if (isAdUrl(host, full)) {
+                            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        }
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (view !== webView || isDestroyed) return
+                    if (isOAuthFlowUrl(url)) {
+                        return
+                    }
+                    if (!isAllowedChessUrl(url)) {
+                        view?.stopLoading()
+                        view?.loadUrl(URL_CHESS_COM)
+                        return
+                    }
+                    handleUrlContextChange(url)
+                    injectDomObserverJs()
+                    injectCleanCssJs()
+                    if ((rootAntiKillRam || rootCpuBoost) && hudState.rootAvailable == true) {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            RootTurboManager.applyWebViewRendererLock(true)
+                        }
+                    }
+                }
+
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    if (view === webView && !isDestroyed) {
+                        handleUrlContextChange(url)
+                    }
+                }
+
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    Log.w("WebChessActivity", "WebView renderer exited (didCrash=${detail?.didCrash()}); recreating WebView")
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        val host = rootContainerRef ?: rootContainer
+                        val deadView = view ?: webView
+                        val fallbackUrl = sanitizeChessUrl(deadView.url ?: lastGameUrlKey.ifBlank { URL_CHESS_COM })
+                        cancelActiveNativeDrag()
+                        activeWebViewBridgeToken = Any()
+                        runCatching {
+                            host.removeView(deadView)
+                            deadView.removeJavascriptInterface("MaiaBridge")
+                            deadView.stopLoading()
+                            deadView.destroy()
+                        }
+                        val replacement = createConfiguredWebView(host)
+                        webView = replacement
+                        host.addView(replacement, 0)
+                        replacement.loadUrl(fallbackUrl)
+                        hudState = hudState.copy(
+                            onnxBanner = OnnxBannerState(
+                                kind = OnnxBannerKind.ERROR,
+                                message = botUiText("Board reloaded after renderer reset", "রেন্ডারার রিসেটের পর বোর্ড পুনরায় লোড হয়েছে"),
+                                tick = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    return true
+                }
+            }
+        }
+    }
+
+    private inner class MaiaJsBridge(private val bridgeToken: Any) {
         @JavascriptInterface
         fun onBoardState(jsonStr: String) {
             // JavascriptInterface runs on a background thread: parse plain JSON here, then
             // post every board/bot/HUD state mutation to the main looper as one atomic snapshot.
             val payload = ChessSiteDomBridge.parseBridgePayload(jsonStr) ?: return
-            webMoveHandler.post {
-                if (!isDestroyed && isAllowedChessUrl(webView.url)) handleBoardPayload(payload)
-            }
+            webMoveHandler.postAtTime({
+                if (!isDestroyed && !isFinishing && bridgeToken === activeWebViewBridgeToken && isAllowedChessUrl(webView.url)) {
+                    handleBoardPayload(payload)
+                }
+            }, bridgeToken, SystemClock.uptimeMillis())
         }
     }
 
@@ -5924,6 +6006,16 @@ class WebChessActivity : ComponentActivity() {
 
         lastFen = positionKey
         lastBoard = parsed
+        if (prevBoard == null) {
+            gamePositionCounts.clear()
+        } else if (transitionMove != null &&
+            (prevBoard.pieceAt(transitionMove.from)?.type == com.maiavision.chess.PieceType.PAWN ||
+                prevBoard.pieceAt(transitionMove.to) != null)
+        ) {
+            gamePositionCounts.clear()
+        }
+        val repKeyNow = parsed.repetitionKey()
+        gamePositionCounts[repKeyNow] = (gamePositionCounts[repKeyNow] ?: 0) + 1
         historyBuffer.addLast(parsed)
         while (historyBuffer.size > 16) historyBuffer.removeFirst()
 
@@ -6022,7 +6114,7 @@ class WebChessActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             RootTurboManager.applyWindowPreferredRefreshRate(window, windowManager?.defaultDisplay, false)
             kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                RootTurboManager.revertAllBoosts()
+                RootTurboManager.revertAllBoosts(applicationContext)
             }
         }
         super.onPause()
@@ -6042,16 +6134,17 @@ class WebChessActivity : ComponentActivity() {
         manualSuggestionJob?.cancel()
         premoveSession.forceReset()
         isDestroyed = true
+        activeWebViewBridgeToken = Any()
         botJob?.cancel()
         botJob = null
         playNowJob?.cancel()
         playNowJob = null
         botSession.invalidateTurn(clearPendingMove = true)
-        webMoveHandler.removeCallbacksAndMessages(webMoveCallbackToken)
+        webMoveHandler.removeCallbacksAndMessages(null)
         arrowCanvas.onArrowTap = null
         if (rootRefresh144 || RootTurboManager.isCpuBoostCurrentlyApplied) {
             kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                RootTurboManager.revertAllBoosts()
+                RootTurboManager.revertAllBoosts(applicationContext)
             }
         }
         engineCoordinator.close()

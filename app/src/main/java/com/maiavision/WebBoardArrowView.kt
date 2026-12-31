@@ -293,6 +293,12 @@ internal class WebBoardArrowView(context: Context) : View(context) {
     private val arrowPath = Path()
     private val headPath = Path()
     private val evalRect = RectF()
+    private val dangerWaveRect = RectF()
+    private val dangerCenteredRect = RectF()
+    private var cachedDangerShaderRadius: Float = -1f
+    private var cachedDangerGradCritical: RadialGradient? = null
+    private var cachedDangerGradHigh: RadialGradient? = null
+    private var cachedDangerGradMed: RadialGradient? = null
     private val squareRect = RectF()
     private val markerPath = Path()
     private val telemetryClipPath = Path()
@@ -546,12 +552,42 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         touchDimAnimator?.cancel(); touchDimAnimator = null
     }
 
-    override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        super.onVisibilityChanged(changedView, visibility)
-        if (visibility != VISIBLE || !isShown) {
+    private var lastDangerTargetPeriodMs: Long = 720L
+    private var hasActivePulseTarget: Boolean = false
+
+    private fun syncDangerPulseAnimator() {
+        if (!hasActivePulseTarget || visibility != VISIBLE || !isShown) {
             dangerPulseAnimator?.cancel()
             dangerPulseAnimator = null
+            if (!hasActivePulseTarget) dangerPulsePhase = 0.85f
+            return
         }
+        val targetPeriod = lastDangerTargetPeriodMs
+        if (dangerPulseAnimator == null || dangerPulseAnimator?.isRunning != true || dangerPulseAnimator?.duration != targetPeriod) {
+            dangerPulseAnimator?.cancel()
+            dangerPulseAnimator = ValueAnimator.ofFloat(0.28f, 1.0f).apply {
+                duration = targetPeriod
+                repeatMode = ValueAnimator.REVERSE
+                repeatCount = ValueAnimator.INFINITE
+                addUpdateListener {
+                    val nowMs = SystemClock.uptimeMillis()
+                    val minFrameMs = if (prefs.batterySaverAnimations) 33L else 16L
+                    if (nowMs - lastContinuousFrameMs >= minFrameMs) {
+                        lastContinuousFrameMs = nowMs
+                        dangerPulsePhase = it.animatedValue as Float
+                        dangerOrbitOffset = (dangerOrbitOffset + (if (prefs.batterySaverAnimations) 2.2f else 1.4f)) % 64f
+                        pinPhaseOffset = (pinPhaseOffset + (if (prefs.batterySaverAnimations) 2.0f else 1.2f)) % 24f
+                        invalidate()
+                    }
+                }
+                start()
+            }
+        }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncDangerPulseAnimator()
     }
 
     fun updateVisualState(
@@ -713,39 +749,17 @@ internal class WebBoardArrowView(context: Context) : View(context) {
                 boardInsights.blackInCheck ||
                 trapGuidance != null
             )
+        hasActivePulseTarget = hasAnimatedOverlay
         if (hasAnimatedOverlay) {
             val maxGain = danger.maxOfOrNull { it.netGainPawns }
                 ?: immediateThreats.maxOfOrNull { it.gainPawns } ?: 1
-            val targetPeriod = when {
+            lastDangerTargetPeriodMs = when {
                 p.batterySaverAnimations -> 900L
                 maxGain >= 5 -> 540L
                 else -> 720L
             }
-            if (dangerPulseAnimator == null || dangerPulseAnimator?.isRunning != true || dangerPulseAnimator?.duration != targetPeriod) {
-                dangerPulseAnimator?.cancel()
-                dangerPulseAnimator = ValueAnimator.ofFloat(0.28f, 1.0f).apply {
-                    duration = targetPeriod
-                    repeatMode = ValueAnimator.REVERSE
-                    repeatCount = ValueAnimator.INFINITE
-                    addUpdateListener {
-                        val nowMs = SystemClock.uptimeMillis()
-                        val minFrameMs = if (prefs.batterySaverAnimations) 33L else 16L
-                        if (nowMs - lastContinuousFrameMs >= minFrameMs) {
-                            lastContinuousFrameMs = nowMs
-                            dangerPulsePhase = it.animatedValue as Float
-                            dangerOrbitOffset = (dangerOrbitOffset + (if (prefs.batterySaverAnimations) 2.2f else 1.4f)) % 64f
-                            pinPhaseOffset = (pinPhaseOffset + (if (prefs.batterySaverAnimations) 2.0f else 1.2f)) % 24f
-                            invalidate()
-                        }
-                    }
-                    start()
-                }
-            }
-        } else {
-            dangerPulseAnimator?.cancel()
-            dangerPulseAnimator = null
-            dangerPulsePhase = 0.85f
         }
+        syncDangerPulseAnimator()
 
         if (res.evalWhiteCp != null || res.evalWhiteMate != null) {
             lastKnownEvalCp = res.evalWhiteCp
@@ -1586,6 +1600,26 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         dangerOrbitPaint.strokeWidth = (sqSize * 0.024f).coerceIn(1.6f, 3.2f)
         dangerOrbitPaint.pathEffect = DashPathEffect(floatArrayOf(dashLen, gapLen), if (prefs.arrowAnimationEnabled) dangerOrbitOffset else 0f)
 
+        val gradRadius = (sqSize * 0.56f).coerceAtLeast(16f)
+        if (abs(gradRadius - cachedDangerShaderRadius) > 0.5f || cachedDangerGradCritical == null) {
+            cachedDangerShaderRadius = gradRadius
+            cachedDangerGradCritical = RadialGradient(
+                0f, 0f, gradRadius,
+                intArrayOf(Color.argb(128, 239, 68, 68), Color.argb(225, 220, 38, 38)),
+                null, Shader.TileMode.CLAMP
+            )
+            cachedDangerGradHigh = RadialGradient(
+                0f, 0f, gradRadius,
+                intArrayOf(Color.argb(105, 249, 115, 22), Color.argb(195, 220, 38, 38)),
+                null, Shader.TileMode.CLAMP
+            )
+            cachedDangerGradMed = RadialGradient(
+                0f, 0f, gradRadius,
+                intArrayOf(Color.argb(95, 245, 158, 11), Color.argb(175, 220, 38, 38)),
+                null, Shader.TileMode.CLAMP
+            )
+        }
+
         for (item in dangerPieces) {
             val isCritical = item.netGainPawns >= 5
             val (row, col) = ChessBoard.squareToVisualRowCol(Square(item.squareIdx), isFlipped)
@@ -1599,26 +1633,20 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             val b = sqTop + sqH - basePad
             squareRect.set(l, t, r, b)
 
-            // 1. Severity-scaled danger heatmap radial inner glow
+            // 1. Severity-scaled danger heatmap radial inner glow (zero per-frame shader allocs)
             if (prefs.showDangerHeatmap) {
-                val innerAlpha = ((if (isCritical) 52 else 34) + anim * (if (isCritical) 54 else 38)).toInt().coerceIn(26, 120)
-                val rimAlpha = ((if (isCritical) 96 else 68) + anim * 62).toInt().coerceIn(52, 182)
-                val coreRgb = when {
-                    isCritical -> Triple(239, 68, 68)
-                    item.netGainPawns >= 3 -> Triple(249, 115, 22)
-                    else -> Triple(245, 158, 11)
+                val glowAlpha = ((if (isCritical) 140 else 108) + anim * (if (isCritical) 96 else 72)).toInt().coerceIn(80, 236)
+                dangerCenteredRect.set(l - cx, t - cy, r - cx, b - cy)
+                dangerFillPaint.alpha = glowAlpha
+                dangerFillPaint.shader = when {
+                    isCritical -> cachedDangerGradCritical
+                    item.netGainPawns >= 3 -> cachedDangerGradHigh
+                    else -> cachedDangerGradMed
                 }
-                dangerFillPaint.alpha = 255
-                dangerFillPaint.shader = RadialGradient(
-                    cx, cy, sqSize * 0.56f,
-                    intArrayOf(
-                        Color.argb((innerAlpha * 0.48f).toInt(), coreRgb.first, coreRgb.second, coreRgb.third),
-                        Color.argb(rimAlpha, 220, 38, 38)
-                    ),
-                    null,
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawRoundRect(squareRect, cornerR, cornerR, dangerFillPaint)
+                canvas.save()
+                canvas.translate(cx, cy)
+                canvas.drawRoundRect(dangerCenteredRect, cornerR, cornerR, dangerFillPaint)
+                canvas.restore()
                 dangerFillPaint.shader = null
             }
 

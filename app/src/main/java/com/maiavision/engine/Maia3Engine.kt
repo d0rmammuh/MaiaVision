@@ -17,8 +17,10 @@ import com.maiavision.chess.Piece
 import com.maiavision.chess.PieceType
 import com.maiavision.chess.Square
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.nio.FloatBuffer
@@ -129,6 +131,7 @@ class Maia3Engine : AutoCloseable {
 
     private val mutex = Mutex()
     private val diagLock = Any()
+    @Volatile private var isDisposing: Boolean = false
     private var ortEnv: OrtEnvironment? = null
     private var session: OrtSession? = null
     private var loadedModelPath: String? = null
@@ -230,6 +233,7 @@ class Maia3Engine : AutoCloseable {
                 return@withLock false
             }
             if (!forceReload && loadedModelPath == modelFile.absolutePath && session != null) return@withLock true
+            isDisposing = false
 
             closeInternal()
             RootTurboManager.prewarmModelFilePageCache(modelFile)
@@ -252,7 +256,11 @@ class Maia3Engine : AutoCloseable {
                         }
                     }
                 }
-                return env.createSession(modelFile.absolutePath, opts)
+                return try {
+                    env.createSession(modelFile.absolutePath, opts)
+                } finally {
+                    runCatching { opts.close() }
+                }
             }
 
             try {
@@ -1638,7 +1646,18 @@ class Maia3Engine : AutoCloseable {
     }
 
     override fun close() {
-        closeInternal()
+        isDisposing = true
+        runBlocking {
+            val acquired = withTimeoutOrNull(750L) {
+                mutex.withLock {
+                    closeInternal()
+                }
+                true
+            }
+            if (acquired != true) {
+                closeInternal()
+            }
+        }
     }
 
     companion object {

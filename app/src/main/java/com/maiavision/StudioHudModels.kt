@@ -1,5 +1,6 @@
 package com.maiavision
 
+import androidx.compose.runtime.Immutable
 import com.maiavision.assets.MaiaModelSlot
 import com.maiavision.assets.MaiaSlotStatus
 import com.maiavision.chess.BoardInsights
@@ -176,6 +177,7 @@ internal data class HumanRealismSnapshot(
     val lastBrainReason: String = ""
 )
 
+@Immutable
 internal data class WebHudUiState(
     val prefs: OverlayPreferences = OverlayPreferences(),
     val botEnabled: Boolean = false,

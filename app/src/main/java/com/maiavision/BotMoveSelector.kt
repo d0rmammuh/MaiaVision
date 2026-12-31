@@ -1,6 +1,8 @@
 package com.maiavision
 
 import com.maiavision.chess.ChessBoard
+import com.maiavision.chess.Color
+import com.maiavision.chess.LocalTacticalEvaluator
 import com.maiavision.chess.Move
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.PieceType
@@ -21,7 +23,7 @@ internal data class BotMoveDecision(
 )
 
 /**
- * Maia-only bot move selector. Never invents a non-Maia fallback move.
+ * Maia-only bot move selector with anti-blunder safety and anti-threefold-repetition discipline.
  * Balances calibrated Maia policy distribution with lookahead/value and Accuracy Governor
  * feedback so lower/mid ELOs sample naturally from human moves instead of locking on #1.
  */
@@ -29,12 +31,12 @@ internal object BotMoveSelector {
     fun isBotTurn(board: ChessBoard, mode: BotPlayMode, playerIsWhite: Boolean): Boolean {
         return when (mode) {
             BotPlayMode.MY_SIDE -> board.sideToMove == if (playerIsWhite) {
-                com.maiavision.chess.Color.WHITE
+                Color.WHITE
             } else {
-                com.maiavision.chess.Color.BLACK
+                Color.BLACK
             }
-            BotPlayMode.WHITE -> board.sideToMove == com.maiavision.chess.Color.WHITE
-            BotPlayMode.BLACK -> board.sideToMove == com.maiavision.chess.Color.BLACK
+            BotPlayMode.WHITE -> board.sideToMove == Color.WHITE
+            BotPlayMode.BLACK -> board.sideToMove == Color.BLACK
             BotPlayMode.BOTH -> true
         }
     }
@@ -56,7 +58,8 @@ internal object BotMoveSelector {
         policyBoostWeight: Float = 0f,
         maxSampleCandidates: Int = 4,
         targetElo: Int = 1500,
-        ownClockMs: Long = 60_000L
+        ownClockMs: Long = 60_000L,
+        recentPositionCounts: Map<String, Int> = emptyMap()
     ): Move? = selectMoveDetailed(
         board = board,
         analysis = analysis,
@@ -74,7 +77,8 @@ internal object BotMoveSelector {
         policyBoostWeight = policyBoostWeight,
         maxSampleCandidates = maxSampleCandidates,
         targetElo = targetElo,
-        ownClockMs = ownClockMs
+        ownClockMs = ownClockMs,
+        recentPositionCounts = recentPositionCounts
     )?.move
 
     fun selectMoveDetailed(
@@ -94,7 +98,8 @@ internal object BotMoveSelector {
         policyBoostWeight: Float = 0f,
         maxSampleCandidates: Int = 4,
         targetElo: Int = 1500,
-        ownClockMs: Long = 60_000L
+        ownClockMs: Long = 60_000L,
+        recentPositionCounts: Map<String, Int> = emptyMap()
     ): BotMoveDecision? {
         val legalMoves = MoveGenerator.generateLegalMoves(board)
         if (legalMoves.isEmpty()) return null
@@ -122,9 +127,16 @@ internal object BotMoveSelector {
         val hasLookahead = humanEnhance && analysis.maiaLookaheadScores.isNotEmpty()
         val extraPolShift = policyBoostWeight.coerceIn(0f, 0.35f)
         val highEloMaster = targetElo >= 1950
-        val healthyClock = ownClockMs <= 0L || ownClockMs >= 14_000L
-        val masterDiscipline = highEloMaster && healthyClock
-        val masterBlendScale = if (masterDiscipline) ((2400 - targetElo.coerceIn(1950, 2400)) / 900f).coerceIn(0.15f, 0.50f) else 1.0f
+        // Smooth clock ramp (6s..18s) replaces sudden 14s cliff
+        val clockDisciplineFactor = when {
+            !highEloMaster -> 0f
+            ownClockMs <= 0L || ownClockMs >= 18_000L -> 1f
+            ownClockMs <= 6_000L -> 0f
+            else -> ((ownClockMs - 6_000L) / 12_000f).coerceIn(0f, 1f)
+        }
+        val masterDiscipline = highEloMaster && clockDisciplineFactor >= 0.35f
+        val masterTargetBlend = ((2400 - targetElo.coerceIn(1950, 2400)) / 900f).coerceIn(0.15f, 0.50f)
+        val masterBlendScale = 1f - clockDisciplineFactor * (1f - masterTargetBlend)
         val fallbackPolicyWeight = when {
             !humanEnhance -> 1.0f
             style == BotEngineStyle.MAIA_HUMAN -> (0.72f + extraPolShift * 0.5f).coerceAtMost(0.92f)
@@ -134,15 +146,23 @@ internal object BotMoveSelector {
         val bestLookahead = analysis.maiaLookaheadScores.values.maxOrNull() ?: 0.75f
 
         val tendency = trapTendency.coerceIn(0, 100) / 100f
-        val bestVWin = analysis.maiaMoveWinProbs.values.maxOrNull()
+        // Scope initial pool best win probability to actual pool moves rather than arbitrary map entries
+        val poolBestVWin = pool.mapNotNull { analysis.maiaMoveWinProbs[it.move] }.maxOrNull()
+            ?: analysis.maiaMoveWinProbs.values.maxOrNull()
         val openingTrap = OpeningTrapBookCounter.moveUciFor(board, moveCountPlies)
 
         var totalPieces = 0
         var heavyMinorCount = 0
+        var ownMat = 0
+        var oppMat = 0
         for (i in 0 until 64) {
             val p = board.pieceAtIndex(i) ?: continue
             totalPieces++
             if (p.type != PieceType.KING && p.type != PieceType.PAWN) heavyMinorCount++
+            if (p.type != PieceType.KING) {
+                val pv = pieceValuePawns(p.type)
+                if (p.color == board.sideToMove) ownMat += pv else oppMat += pv
+            }
         }
         val isSyzygyLiteEndgame = humanEnhance && totalPieces <= 7
         val isPawnOrLightEndgame = isSyzygyLiteEndgame && heavyMinorCount <= 2
@@ -150,6 +170,31 @@ internal object BotMoveSelector {
             com.maiavision.chess.BoardInsightsAnalyzer.findPassedPawns(board).map { it.square }.toSet()
         } else emptySet()
         val stabilizingMode = humanEnhance && tiltMomentum <= -0.35f
+
+        val evalStmCp = analysis.evalWhiteCp?.let { if (board.sideToMove == Color.WHITE) it else -it }
+        val evalStmMate = analysis.evalWhiteMate?.let { if (board.sideToMove == Color.WHITE) it else -it }
+        val stmWinEstimate = poolBestVWin ?: evalStmCp?.let { cp ->
+            (1.0 / (1.0 + exp(-0.00368208 * cp.coerceIn(-1000, 1000)))).toFloat()
+        }
+        val isWinningOrBetter = (evalStmMate != null && evalStmMate > 0) ||
+            (stmWinEstimate != null && stmWinEstimate >= 0.54f) ||
+            (evalStmCp != null && evalStmCp >= 65) ||
+            (ownMat - oppMat >= 2)
+        val isStrongAdvantage = (evalStmMate != null && evalStmMate > 0) ||
+            (stmWinEstimate != null && stmWinEstimate >= 0.60f) ||
+            (evalStmCp != null && evalStmCp >= 110) ||
+            (ownMat - oppMat >= 3)
+        val isLosingBadly = (evalStmMate != null && evalStmMate < 0) ||
+            (stmWinEstimate != null && stmWinEstimate <= 0.34f) ||
+            (evalStmCp != null && evalStmCp <= -150)
+
+        val repCountByMove = HashMap<Move, Int>(pool.size)
+        if (recentPositionCounts.isNotEmpty()) {
+            for (rec in pool) {
+                val afterMv = runCatching { board.applyMove(rec.move) }.getOrNull() ?: continue
+                repCountByMove[rec.move] = recentPositionCounts[afterMv.repetitionKey()] ?: 0
+            }
+        }
 
         val scored = pool.mapIndexed { idx, rec ->
             val polNorm = ((rec.probability ?: 0.01f).coerceAtLeast(0.005f) / maxPol).coerceIn(0f, 1f)
@@ -177,9 +222,9 @@ internal object BotMoveSelector {
             }
             val after = runCatching { board.applyMove(rec.move) }.getOrNull()
             val givesCheck = after != null && after.isInCheck(after.sideToMove)
-            val hasMoveWin = bestVWin != null && vWin != null
-            val winDrop = if (hasMoveWin) (bestVWin!! - vWin!!).coerceAtLeast(0f) else 0f
-            val swindleMode = humanEnhance && bestVWin != null && bestVWin <= 0.32f
+            val hasMoveWin = poolBestVWin != null && vWin != null
+            val winDrop = if (hasMoveWin) (poolBestVWin!! - vWin!!).coerceAtLeast(0f) else 0f
+            val swindleMode = humanEnhance && poolBestVWin != null && poolBestVWin <= 0.32f
             val moverPiece = board.pieceAt(rec.move.from)
             val capturedPiece = board.pieceAt(rec.move.to)
             val isQueenTrade = moverPiece?.type == PieceType.QUEEN && capturedPiece?.type == PieceType.QUEEN
@@ -193,15 +238,15 @@ internal object BotMoveSelector {
             val simplifyAdj = if (
                 humanVariation &&
                 humanEnhance &&
-                bestVWin != null &&
-                bestVWin >= 0.60f &&
+                poolBestVWin != null &&
+                poolBestVWin >= 0.60f &&
                 capturedPiece != null &&
                 moverPiece != null &&
                 kotlin.math.abs(pieceValuePawns(moverPiece.type) - pieceValuePawns(capturedPiece.type)) <= 1 &&
                 (!hasMoveWin || winDrop <= 0.045f)
             ) 0.028f else 0f
 
-            // Feature #9: Endgame Syzygy-Lite Heuristic (promotion, passed pawn push, centralizing King)
+            // Endgame Syzygy-Lite Heuristic (promotion, passed pawn push, centralizing King)
             val endgameAdj = if (isSyzygyLiteEndgame && (!hasMoveWin || winDrop <= 0.05f)) {
                 var bonus = 0f
                 if (rec.move.promotion == PieceType.QUEEN) bonus += 0.11f
@@ -214,7 +259,7 @@ internal object BotMoveSelector {
                 bonus
             } else 0f
 
-            // Feature #8: Defensive solidarity when facing negative tilt/momentum
+            // Defensive solidarity when facing negative tilt/momentum
             val stabilizeAdj = if (stabilizingMode && rec.move !in analysis.blunderMoves && (!hasMoveWin || winDrop <= 0.03f)) {
                 if (capturedPiece != null || (after != null && TacticalScanner.computeStaticExchangeGain(after, rec.move.to, after.sideToMove) == 0)) 0.025f else 0f
             } else 0f
@@ -230,7 +275,19 @@ internal object BotMoveSelector {
                 } else 0f
                 (checkBonus + bookTrapBonus) * tendency
             }
-            val score = (baseScore + trapBonus + swindleAdj + simplifyAdj + endgameAdj + stabilizeAdj - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(0f, 1.5f)
+
+            // Winning-position anti-repetition penalty (prevents drawing winning games by 3-fold)
+            val repPriorCount = repCountByMove[rec.move] ?: 0
+            val repAdj = when {
+                isWinningOrBetter && repPriorCount >= 2 -> -1.25f
+                isStrongAdvantage && repPriorCount == 1 -> -0.38f
+                isWinningOrBetter && repPriorCount == 1 -> -0.22f
+                isLosingBadly && repPriorCount >= 2 -> 0.22f
+                isLosingBadly && repPriorCount == 1 -> 0.12f
+                else -> 0f
+            }
+
+            val score = (baseScore + trapBonus + swindleAdj + simplifyAdj + endgameAdj + stabilizeAdj + repAdj - (varietyPenaltyByUci[rec.move.toUci()] ?: 0f)).coerceIn(-1.5f, 1.5f)
             (score - idx * 0.00001f) to rec.move
         }.sortedByDescending { it.first }
 
@@ -288,7 +345,7 @@ internal object BotMoveSelector {
                 if (!humanVariation || softInaccuracyDropAllowance <= 0.01f) return@filter false
                 val prob = pool.firstOrNull { it.move == mv }?.probability ?: 0f
                 val vWin = analysis.maiaMoveWinProbs[mv]
-                val drop = if (bestVWin != null && vWin != null) (bestVWin - vWin).coerceAtLeast(0f) else 1f
+                val drop = if (poolBestVWin != null && vWin != null) (poolBestVWin - vWin).coerceAtLeast(0f) else 1f
                 val allow = prob >= probFloor && drop <= softInaccuracyDropAllowance
                 if (allow) softInaccuracyPermitted = true
                 allow
@@ -298,16 +355,45 @@ internal object BotMoveSelector {
             scored
         }
 
-        // At 1950+ ELO with healthy clock time, filter out candidates that lose meaningful win probability vs the best line.
-        val valueDisciplinedPool = if (masterDiscipline && bestVWin != null) {
-            val maxMasterDrop = if (targetElo >= 2150) 0.030f else 0.045f
-            val crisp = guardPool.filter { (_, mv) ->
-                val vWin = analysis.maiaMoveWinProbs[mv] ?: return@filter true
-                (bestVWin - vWin).coerceAtLeast(0f) <= maxMasterDrop
+        // Compute best win prob ONLY over surviving safe candidates (never distorted by discarded blunders)
+        val safeBestVWin = guardPool.mapNotNull { (_, mv) -> analysis.maiaMoveWinProbs[mv] }.maxOrNull() ?: poolBestVWin
+
+        // When winning/better, strip 3-fold-drawing moves whenever ANY non-3fold alternative exists
+        val antiRepPool = if (isWinningOrBetter && recentPositionCounts.isNotEmpty()) {
+            val nonThreefold = guardPool.filter { (_, mv) -> (repCountByMove[mv] ?: 0) < 2 }
+            if (nonThreefold.isNotEmpty()) {
+                nonThreefold
+            } else {
+                // Every Maia top-5 move leads to threefold repetition: scan all legal safe non-repeating moves
+                val fallbackAlts = legalMoves.filter { mv ->
+                    val afterMv = runCatching { board.applyMove(mv) }.getOrNull() ?: return@filter false
+                    val count = recentPositionCounts[afterMv.repetitionKey()] ?: 0
+                    count < 2 && !isHardUnsafe(mv)
+                }
+                if (fallbackAlts.isNotEmpty()) {
+                    val mvEval = LocalTacticalEvaluator.evaluatePositionMultiPv(board, depth = 1, multiPv = 5)
+                    val evalOrdered = mvEval.lines.mapNotNull { line ->
+                        line.pvUci.firstOrNull()?.let { u -> fallbackAlts.firstOrNull { it.toUci() == u } }
+                    }
+                    val chosenAlt = evalOrdered.firstOrNull() ?: fallbackAlts.first()
+                    return BotMoveDecision(chosenAlt, chosenAlt == top1PolicyMove, 0.0, false, "Anti-Repetition")
+                }
+                guardPool
             }
-            if (crisp.isNotEmpty()) crisp else guardPool
         } else {
             guardPool
+        }
+
+        // At 1950+ ELO with healthy clock time, filter out candidates that lose meaningful win probability vs the safe best line.
+        val valueDisciplinedPool = if (masterDiscipline && safeBestVWin != null) {
+            val maxMasterDrop = if (targetElo >= 2150) 0.030f else 0.045f
+            val crisp = antiRepPool.filter { (_, mv) ->
+                val vWin = analysis.maiaMoveWinProbs[mv] ?: return@filter true
+                (safeBestVWin - vWin).coerceAtLeast(0f) <= maxMasterDrop
+            }
+            if (crisp.isNotEmpty()) crisp else antiRepPool
+        } else {
+            antiRepPool
         }
 
         val sampleCap = if (humanVariation) {

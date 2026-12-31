@@ -36,11 +36,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -59,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -422,7 +425,7 @@ internal fun WebStudioHudOverlay(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .widthIn(
-                            min = 175.dp,
+                            min = (175.dp * dockContentScale).coerceAtLeast(110.dp),
                             max = CommandDockCardWidth * dockContentScale.coerceIn(0.50f, 1.25f)
                         )
                         .onSizeChanged { dockSize = it }
@@ -817,6 +820,59 @@ internal fun WebStudioHudOverlay(
                         onDragPanelEnd = { onSavePanelOffset(panelOffsetX, panelOffsetY) },
                         onDrawerBoundsChanged = { rect -> onReportOverlayBounds("drawer", rect) }
                     )
+                }
+
+                // Dismissible Engine / Renderer / Crash Recovery Banner
+                val banner = state.onnxBanner
+                if (banner.kind != OnnxBannerKind.NONE && banner.message.isNotBlank() && !state.isReviewOpen && !state.isChangelogOpen) {
+                    val bannerAccent = when (banner.kind) {
+                        OnnxBannerKind.ERROR -> mvPalette.danger
+                        OnnxBannerKind.SUCCESS -> mvPalette.success
+                        else -> mvPalette.primary
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = mvPalette.cardSurface.copy(alpha = 0.96f),
+                        border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.65f)),
+                        shadowElevation = 10.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp, start = 16.dp, end = 54.dp)
+                            .widthIn(max = 420.dp)
+                            .isolateOverlayTouches()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(bannerAccent)
+                            )
+                            Text(
+                                text = AppStrings.t(state.uiLanguageBn, banner.message),
+                                style = mvType.forText(mvType.caption, banner.message),
+                                color = mvPalette.textPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onDismissOnnxBanner,
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = mvPalette.textSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 1-Tap Round Master Hide/Show Button (Stealth Clean Mode)

@@ -535,7 +535,7 @@ internal object HumanRealismEngine {
             accuracyBiasPct = prefs.humanAccuracyBiasPct,
             realismIntensityPct = prefs.humanRealismIntensityPct
         )
-        checks += "Governor" to (gov.temperatureScale in 0.55f..2.00f)
+        checks += "Governor" to (gov.temperatureScale in 0.55f..2.25f)
         val legal = MoveGenerator.generateLegalMoves(testBoard)
         val sampleMove = legal.firstOrNull()
         val timingOk = sampleMove != null && BotHumanTiming.compute(

@@ -336,14 +336,15 @@ internal fun MaiaCommandPillV2(
         maiaDiagnostics.isLoaded -> "23M"
         else -> "Off"
     }
+    val isBn = LocalAppBn.current
     val engineSub = when {
-        isSwitchingModel -> "Loading"
-        !maiaDiagnostics.isLoaded -> "No Model"
+        isSwitchingModel -> AppStrings.t(isBn, "Loading")
+        !maiaDiagnostics.isLoaded -> AppStrings.t(isBn, "No Model")
         maiaDiagnostics.lastInferenceMs > 0L -> {
             val plyTag = if (lookaheadActive) "·2p" else ""
             "${maiaDiagnostics.lastInferenceMs}ms$plyTag"
         }
-        else -> "Ready"
+        else -> AppStrings.t(isBn, "Ready")
     }
     val cleanEvalText = evalScore.replace("⚠", "").trim().ifEmpty { "0.0" }
     val isMateThreat = evalScore.contains("Mate", ignoreCase = true) && evalScore.contains("-")
@@ -502,7 +503,7 @@ internal fun MaiaCommandPillV2(
                                     )
                                     Text(
                                         text = engineSub,
-                                        style = mvType.captionRegular,
+                                        style = mvType.forText(mvType.captionRegular, engineSub),
                                         color = pal.textMuted,
                                         maxLines = 1,
                                         softWrap = false
@@ -548,13 +549,13 @@ internal fun MaiaCommandPillV2(
                                         softWrap = false
                                     )
                                     val subEval = when {
-                                        isPuzzleMode -> "Puzzle"
+                                        isPuzzleMode -> AppStrings.t(isBn, "Puzzle")
                                         detectedTimeControl.isNotBlank() -> "${detectedTimeControl.replace("⚡", "").trim()} · ${whiteWinPct}%"
                                         else -> "W ${whiteWinPct}%"
                                     }
                                     Text(
                                         text = subEval,
-                                        style = mvType.numericCaption.copy(fontWeight = FontWeight.Normal),
+                                        style = mvType.forText(mvType.numericCaption.copy(fontWeight = FontWeight.Normal), subEval),
                                         color = pal.textMuted,
                                         maxLines = 1,
                                         softWrap = false
@@ -564,12 +565,12 @@ internal fun MaiaCommandPillV2(
                         }
 
                         val actionItems = listOf(
-                            CommandActionItem("Arrows", Icons.Rounded.NearMe, arrowsEnabled, pal.primary) { onToggleArrows() },
-                            CommandActionItem("Flip", Icons.Rounded.SwapHoriz, manualFlipOverride != null, pal.textPrimary) { onToggleFlip() },
-                            CommandActionItem("Sync", Icons.Rounded.Refresh, false, pal.success) { onForceSync() },
-                            CommandActionItem("Review", Icons.Rounded.BarChart, isReviewOpen, pal.secondary) { onOpenReview() },
-                            CommandActionItem("Controls", Icons.Rounded.Tune, isPanelOpen, pal.textPrimary) { onTogglePanel() },
-                            CommandActionItem("Hide", Icons.Rounded.VisibilityOff, false, pal.textSecondary) {
+                            CommandActionItem(AppStrings.t(isBn, "Arrows"), Icons.Rounded.NearMe, arrowsEnabled, pal.primary) { onToggleArrows() },
+                            CommandActionItem(AppStrings.t(isBn, "Flip"), Icons.Rounded.SwapHoriz, manualFlipOverride != null, pal.textPrimary) { onToggleFlip() },
+                            CommandActionItem(AppStrings.t(isBn, "Sync"), Icons.Rounded.Refresh, false, pal.success) { onForceSync() },
+                            CommandActionItem(AppStrings.t(isBn, "Review"), Icons.Rounded.BarChart, isReviewOpen, pal.secondary) { onOpenReview() },
+                            CommandActionItem(AppStrings.t(isBn, "Controls"), Icons.Rounded.Tune, isPanelOpen, pal.textPrimary) { onTogglePanel() },
+                            CommandActionItem(AppStrings.t(isBn, "Hide"), Icons.Rounded.VisibilityOff, false, pal.textSecondary) {
                                 isCollapsed = true
                                 manualExpandDuringCompact = false
                             }

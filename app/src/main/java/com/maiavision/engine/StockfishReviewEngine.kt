@@ -214,7 +214,9 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
     @Volatile private var webView: WebView? = null
     @Volatile private var isDisposed = false
     @Volatile private var readyDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile private var fenceDeferred: CompletableDeferred<Boolean>? = null
     @Volatile private var searchDeferred: CompletableDeferred<List<String>>? = null
+    @Volatile private var activeSearchSeq: Long = 0L
 
     private val searchLinesBuffer = ArrayList<String>(64)
     private val bufferLock = Any()
@@ -245,7 +247,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
         val ok = withTimeoutOrNull(8_000L) { deferred.await() } ?: false
         isEngineReady = ok
         if (!ok) {
-            destroyWebViewOnMain()
+            mainHandler.post { destroyWebViewOnMain() }
         }
         ok
     }
@@ -268,6 +270,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
                     if (clean.startsWith("error ")) {
                         Log.w(TAG, "Stockfish worker error: $clean")
                         readyDeferred?.complete(false)
+                        fenceDeferred?.complete(false)
                         return
                     }
                     if (clean == "uciok") {
@@ -278,18 +281,22 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
                     }
                     if (clean == "readyok") {
                         readyDeferred?.complete(true)
+                        fenceDeferred?.complete(true)
                         return
                     }
-                    if (clean.startsWith("info ")) {
-                        synchronized(bufferLock) {
-                            searchLinesBuffer.add(clean)
+                    val curSearch = searchDeferred
+                    if (curSearch != null && fenceDeferred == null) {
+                        if (clean.startsWith("info ")) {
+                            synchronized(bufferLock) {
+                                searchLinesBuffer.add(clean)
+                            }
+                        } else if (clean.startsWith("bestmove")) {
+                            val snapshot = synchronized(bufferLock) {
+                                searchLinesBuffer.add(clean)
+                                searchLinesBuffer.toList().also { searchLinesBuffer.clear() }
+                            }
+                            curSearch.complete(snapshot)
                         }
-                    } else if (clean.startsWith("bestmove")) {
-                        val snapshot = synchronized(bufferLock) {
-                            searchLinesBuffer.add(clean)
-                            searchLinesBuffer.toList().also { searchLinesBuffer.clear() }
-                        }
-                        searchDeferred?.complete(snapshot)
                     }
                 }
             }, "SfBridge")
@@ -383,11 +390,21 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
             val d = depth.coerceIn(6, 20)
             val ms = moveTimeMs.coerceIn(300, 12_000)
 
+            // Fence any in-flight search (stop -> isready/readyok) so delayed bestmove cannot cross-contaminate
+            activeSearchSeq++
+            searchDeferred = null
+            val fDef = CompletableDeferred<Boolean>()
+            fenceDeferred = fDef
+            sendCommandRaw("stop")
+            sendCommandRaw("isready")
+            val synced = withTimeoutOrNull(1_200L) { fDef.await() } ?: false
+            fenceDeferred = null
+            if (!synced || isDisposed) return@withLock null
+
             synchronized(bufferLock) { searchLinesBuffer.clear() }
             val resultDef = CompletableDeferred<List<String>>()
             searchDeferred = resultDef
 
-            sendCommandRaw("stop")
             sendCommandRaw("setoption name MultiPV value $pv")
             sendCommandRaw("position fen $fen")
             sendCommandRaw("go depth $d movetime $ms")

@@ -126,17 +126,29 @@ object LocalTacticalEvaluator {
 
         fun getDepth(idx: Int) = ttDepth[idx]
         fun getFlag(idx: Int) = ttFlag[idx]
-        fun getScore(idx: Int) = ttScore[idx]
+        fun getScore(idx: Int, ply: Int): Int {
+            val s = ttScore[idx]
+            return when {
+                s > MATE_SCORE - 256 -> s - ply
+                s < -(MATE_SCORE - 256) -> s + ply
+                else -> s
+            }
+        }
         fun getBestMovePacked(idx: Int) = ttMove[idx]
 
-        fun store(hash: Long, depth: Int, flag: Int, score: Int, bestMovePacked: Int) {
+        fun store(hash: Long, depth: Int, flag: Int, score: Int, bestMovePacked: Int, ply: Int) {
             val idx = (hash.toInt() xor (hash ushr 32).toInt()) and mask
-            if (ttDepth[idx] <= depth || ttKeys[idx] == hash) {
+            val sameKey = ttKeys[idx] == hash
+            if (ttDepth[idx] <= depth || sameKey) {
                 ttKeys[idx] = hash
                 ttDepth[idx] = depth
                 ttFlag[idx] = flag
-                ttScore[idx] = score
-                if (bestMovePacked != 0 || ttKeys[idx] != hash) {
+                ttScore[idx] = when {
+                    score > MATE_SCORE - 256 -> score + ply
+                    score < -(MATE_SCORE - 256) -> score - ply
+                    else -> score
+                }
+                if (bestMovePacked != 0 || !sameKey) {
                     ttMove[idx] = bestMovePacked
                 }
             }
@@ -500,6 +512,9 @@ object LocalTacticalEvaluator {
         ply: Int,
         ctx: SearchContext
     ): Int {
+        if (ply > 0 && board.isFiftyMoveOrInsufficientDraw()) {
+            return 0
+        }
         if (depth <= 0) {
             return quiescence(board, alphaInit, betaInit, qPly = 0)
         }
@@ -512,7 +527,7 @@ object LocalTacticalEvaluator {
         if (ttIdx >= 0) {
             ttBestPacked = ctx.getBestMovePacked(ttIdx)
             if (ctx.getDepth(ttIdx) >= depth) {
-                val ttScore = ctx.getScore(ttIdx)
+                val ttScore = ctx.getScore(ttIdx, ply)
                 when (ctx.getFlag(ttIdx)) {
                     TT_EXACT -> return ttScore
                     TT_LOWER -> if (ttScore > alpha) alpha = ttScore
@@ -557,7 +572,7 @@ object LocalTacticalEvaluator {
             best >= beta -> TT_LOWER
             else -> TT_EXACT
         }
-        ctx.store(hash, depth, flag, best, bestPacked)
+        ctx.store(hash, depth, flag, best, bestPacked, ply)
         return best
     }
 
@@ -567,6 +582,9 @@ object LocalTacticalEvaluator {
         beta: Int,
         qPly: Int
     ): Int {
+        if (board.isFiftyMoveOrInsufficientDraw()) {
+            return 0
+        }
         val inCheck = board.isInCheck(board.sideToMove)
         var alpha = alphaInit
         var standPat = 0

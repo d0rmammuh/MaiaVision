@@ -170,6 +170,23 @@ internal object ChessSiteDomBridge {
           } catch (e) {}
           var btn = document.querySelector('[data-cy="cancel-premove"], .cancel-premove, .premove-cancel');
           if (btn) { btn.click(); return 'button'; }
+          try {
+            var cg = document.querySelector('cg-board');
+            var hasPre = cg && cg.querySelector('square.current-premove, square.premove-dest');
+            if (cg && hasPre) {
+              var r = cg.getBoundingClientRect();
+              if (r.width > 40 && r.height > 40) {
+                var cx = r.left + r.width * 0.06;
+                var cy = r.top + r.height * 0.06;
+                ['mousedown', 'mouseup', 'click'].forEach(function(evType) {
+                  cg.dispatchEvent(new MouseEvent(evType, {
+                    bubbles: true, cancelable: true, view: window, button: 0, buttons: evType === 'mousedown' ? 1 : 0, clientX: cx, clientY: cy
+                  }));
+                });
+                return 'lichess-click';
+              }
+            }
+          } catch (e) {}
           return 'none';
         })()
     """.trimIndent()
@@ -322,6 +339,10 @@ internal object ChessSiteDomBridge {
           function parseClockMsFromText(txt) {
             if (!txt) return -1;
             var clean = String(txt).trim().replace(/,/g, '.');
+            var hm = clean.match(/(\d{1,2}):(\d{2}):(\d{2})/);
+            if (hm) {
+              return (parseInt(hm[1], 10) * 3600 + parseInt(hm[2], 10) * 60 + parseInt(hm[3], 10)) * 1000;
+            }
             var m = clean.match(/(\d{1,3}):(\d{2})(?:\.(\d{1,2}))?/);
             if (m) {
               var frac = m[3] ? (m[3].length === 1 ? parseInt(m[3], 10) * 100 : parseInt(m[3].substring(0, 2), 10) * 10) : 0;
@@ -669,6 +690,13 @@ internal object ChessSiteDomBridge {
             if (rect.width < 80 || rect.height < 80) return null;
             var flipped = detectChessComFlipped(board, rect);
             var playerWhite = !flipped;
+            try {
+              if (board.game && typeof board.game.getPlayingAs === 'function') {
+                var paPre = board.game.getPlayingAs();
+                if (paPre === 1) playerWhite = true;
+                else if (paPre === 2) playerWhite = false;
+              }
+            } catch (e) {}
             var clocksInfo = resolveOwnAndOppClock(collectClocksMs(['.clock-component', '[data-cy="clock-time"]', '.clock-time-monospace'], rect), playerWhite, flipped);
             var clockMs = clocksInfo.own;
             var oppClockMs = clocksInfo.opp;
@@ -680,11 +708,6 @@ internal object ChessSiteDomBridge {
               if (board.game && typeof board.game.getFEN === 'function') {
                 var apiFen = board.game.getFEN();
                 if (apiFen && apiFen.indexOf('/') > 0) {
-                  if (typeof board.game.getPlayingAs === 'function') {
-                    var pa = board.game.getPlayingAs();
-                    if (pa === 1) playerWhite = true;
-                    else if (pa === 2) playerWhite = false;
-                  }
                   var parts = apiFen.trim().split(/\s+/);
                   if (typeof board.game.getTurn === 'function') {
                     var t = board.game.getTurn();
@@ -711,6 +734,9 @@ internal object ChessSiteDomBridge {
             } catch (e) {}
 
             var pieces = board.querySelectorAll('.piece');
+            if ((!pieces || pieces.length < 2) && board.shadowRoot) {
+              pieces = board.shadowRoot.querySelectorAll('.piece');
+            }
             if (!pieces || pieces.length < 2) return null;
 
             var grid = Array.from({length:8}, function(){ return Array(8).fill(null); });
@@ -784,6 +810,9 @@ internal object ChessSiteDomBridge {
             if (!board) return null;
             var rect = board.getBoundingClientRect();
             if (rect.width < 80 || rect.height < 80) return null;
+            var host = (window.location && window.location.hostname ? window.location.hostname.toLowerCase() : '');
+            var isLumichess = host.indexOf('lumichess') >= 0;
+            var siteName = isLumichess ? 'Lumichess' : 'Lichess';
             var wrap = board.closest('.cg-wrap');
             var flipped = !!(wrap && wrap.classList.contains('orientation-black'));
             if (!flipped && wrap) {
@@ -791,11 +820,15 @@ internal object ChessSiteDomBridge {
               if (ranksEl && ranksEl.classList.contains('black')) flipped = true;
             }
             var playerWhite = !flipped;
-            var clocksInfo = resolveOwnAndOppClock(collectClocksMs(['.rclock .time'], rect), playerWhite, flipped);
+            var clocksInfo = resolveOwnAndOppClock(
+              collectClocksMs(['.rclock .time', '.clock-time', '[data-cy="clock-time"]'], rect),
+              playerWhite,
+              flipped
+            );
             var clockMs = clocksInfo.own;
             var oppClockMs = clocksInfo.opp;
             var clockSec = clockMs > 0 ? Math.ceil(clockMs / 1000) : 0;
-            var oppRating = parseOpponentRating(['.ruser-top rating', '.ruser rating']);
+            var oppRating = parseOpponentRating(['.ruser-top rating', '.ruser rating', '.player-top .rating', '.user-rating']);
             var liOver = detectGameOver(false);
             var pieces = board.querySelectorAll('piece');
             if (!pieces || pieces.length < 2) return null;
@@ -838,7 +871,8 @@ internal object ChessSiteDomBridge {
               if (maxPly > 0) { side = (maxPly % 2 === 0) ? 'w' : 'b'; src = 'Ply'; }
             }
             if (!side) {
-              var moves = document.querySelectorAll('l4x, kwdb, .tview2 move, .moves move');
+              var moves = document.querySelectorAll('l4x kwdb, .tview2 move, .moves move');
+              if (!moves || moves.length === 0) moves = document.querySelectorAll('kwdb');
               if (moves && moves.length > 0) { side = (moves.length % 2 === 0) ? 'w' : 'b'; src = 'Ply'; }
             }
             var diffSide = inferTurnFromGridDiff(grid);
@@ -848,7 +882,7 @@ internal object ChessSiteDomBridge {
             window.__maiaLastSrc = src;
 
             return {
-              site: 'Lichess', fen: buildFen(grid, side), flipped: flipped, playerWhite: playerWhite,
+              site: siteName, fen: buildFen(grid, side), flipped: flipped, playerWhite: playerWhite,
               turnSrc: src, clockSec: clockSec, clockMs: clockMs, oppClockMs: oppClockMs, oppRating: oppRating,
               vw: window.innerWidth || 0, vh: window.innerHeight || 0,
               left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
@@ -872,7 +906,7 @@ internal object ChessSiteDomBridge {
               }
               var data = extractChessCom() || extractLichess();
               if (data && window.MaiaBridge) {
-                var pKey = data.fen + '|' + data.flipped + '|' + Math.round(data.left) + ',' + Math.round(data.top) + ',' + Math.round(data.right) + '|' + Math.round((data.clockMs || 0) / 250) + '|' + Math.round(data.ownClockTop || 0) + '|' + data.oppRating + '|' + (data.gameOver ? '1' : '0');
+                var pKey = data.fen + '|' + data.flipped + '|' + (data.playerWhite ? 'W' : 'B') + '|' + Math.round(data.left) + ',' + Math.round(data.top) + ',' + Math.round(data.right) + '|' + Math.round((data.clockMs || 0) / 250) + '|' + Math.round((data.oppClockMs || 0) / 500) + '|' + Math.round(data.ownClockTop || 0) + '|' + data.oppRating + '|' + (data.gameOver ? '1' : '0');
                 if (force === true || pKey !== window.__maiaLastPayloadKey) {
                   window.__maiaLastPayloadKey = pKey;
                   window.MaiaBridge.onBoardState(JSON.stringify(data));

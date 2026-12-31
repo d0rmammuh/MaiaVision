@@ -335,15 +335,27 @@ object RootTurboManager {
 
     suspend fun applyRefreshRate144Lock(
         enabled: Boolean,
-        targetHz: Float = 144f
+        targetHz: Float = 144f,
+        context: android.content.Context? = null
     ): Boolean = withContext(Dispatchers.IO) {
         if (!checkRootAvailable()) return@withContext false
+        val sp = context?.applicationContext?.getSharedPreferences("maia_turbo_state", android.content.Context.MODE_PRIVATE)
         if (enabled) {
             val safeHz = targetHz.coerceIn(60f, 240f)
             val hzStr = String.format(Locale.US, "%.1f", safeHz)
             if (!refreshRateLockedByUs) {
-                savedMinRefreshRate = runSuCommand("settings get system min_refresh_rate")?.trim()
-                savedPeakRefreshRate = runSuCommand("settings get system peak_refresh_rate")?.trim()
+                val prevPersistedLocked = sp?.getBoolean("refresh_locked_by_us", false) == true
+                if (!prevPersistedLocked) {
+                    savedMinRefreshRate = runSuCommand("settings get system min_refresh_rate")?.trim()
+                    savedPeakRefreshRate = runSuCommand("settings get system peak_refresh_rate")?.trim()
+                    sp?.edit()
+                        ?.putString("saved_min_hz", savedMinRefreshRate ?: "")
+                        ?.putString("saved_peak_hz", savedPeakRefreshRate ?: "")
+                        ?.apply()
+                } else {
+                    savedMinRefreshRate = sp?.getString("saved_min_hz", null)?.takeIf { it.isNotEmpty() }
+                    savedPeakRefreshRate = sp?.getString("saved_peak_hz", null)?.takeIf { it.isNotEmpty() }
+                }
             }
             val res = runSuCommand(
                 "settings put system peak_refresh_rate $hzStr && settings put system min_refresh_rate $hzStr && echo ok"
@@ -352,17 +364,26 @@ object RootTurboManager {
             if (ok) {
                 refreshRateLockedByUs = true
                 appliedRefreshHz = safeHz
+                sp?.edit()?.putBoolean("refresh_locked_by_us", true)?.apply()
             }
             Log.i(TAG, "Adaptive Refresh Lock ON ($hzStr Hz): ok=$ok (saved min=$savedMinRefreshRate, peak=$savedPeakRefreshRate)")
             ok
         } else {
-            restoreRefreshRateIfLocked()
+            restoreRefreshRateIfLocked(context)
         }
     }
 
-    suspend fun restoreRefreshRateIfLocked(): Boolean = withContext(Dispatchers.IO) {
-        if (!refreshRateLockedByUs) return@withContext true
+    suspend fun restoreRefreshRateIfLocked(context: android.content.Context? = null): Boolean = withContext(Dispatchers.IO) {
+        val sp = context?.applicationContext?.getSharedPreferences("maia_turbo_state", android.content.Context.MODE_PRIVATE)
+        val persistedLocked = sp?.getBoolean("refresh_locked_by_us", false) == true
+        if (!refreshRateLockedByUs && !persistedLocked) return@withContext true
         if (isRootAvailable != true) return@withContext false
+        if (savedMinRefreshRate == null && sp != null) {
+            savedMinRefreshRate = sp.getString("saved_min_hz", null)?.takeIf { it.isNotEmpty() }
+        }
+        if (savedPeakRefreshRate == null && sp != null) {
+            savedPeakRefreshRate = sp.getString("saved_peak_hz", null)?.takeIf { it.isNotEmpty() }
+        }
         val restoreMin = savedMinRefreshRate?.takeIf { it.isNotBlank() && it != "null" }
         val restorePeak = savedPeakRefreshRate?.takeIf { it.isNotBlank() && it != "null" }
         val cmdParts = ArrayList<String>(3)
@@ -380,14 +401,15 @@ object RootTurboManager {
         val res = runSuCommand(cmdParts.joinToString(" && "))
         refreshRateLockedByUs = false
         appliedRefreshHz = 0f
+        sp?.edit()?.putBoolean("refresh_locked_by_us", false)?.apply()
         val ok = res != null && res.contains("ok")
         Log.i(TAG, "Adaptive Refresh Lock restored: ok=$ok")
         ok
     }
 
     /**
-     * Root-boosts active Chromium/WebView sandboxed renderer child processes (`oom_score_adj = -300`, `renice -6`)
-     * so chess site boards stay responsive and avoid background renderer kills.
+     * Root-boosts active Chromium/WebView renderer processes belonging to [appPackage]
+     * (`oom_score_adj = -300`, `renice -6`) so chess site boards stay responsive without touching unrelated apps.
      */
     suspend fun applyWebViewRendererLock(
         enabled: Boolean,
@@ -401,7 +423,7 @@ object RootTurboManager {
             for f in /proc/[0-9]*/cmdline; do
               c=${'$'}(tr '\0' ' ' < "${'$'}f" 2>/dev/null)
               case "${'$'}c" in
-                *"$appPackage"*|*":sandboxed_process"*)
+                *"$appPackage"*)
                   p=${'$'}{f#/proc/}; p=${'$'}{p%/cmdline}
                   if [ "${'$'}p" != "$selfPid" ]; then
                     renice -n $niceVal -p "${'$'}p" 2>/dev/null
@@ -464,14 +486,14 @@ object RootTurboManager {
         PrewarmStats(modelFile.name, totalRead, dur, skippedCooldown = false)
     }
 
-    suspend fun revertAllBoosts() = withContext(Dispatchers.IO) {
+    suspend fun revertAllBoosts(context: android.content.Context? = null) = withContext(Dispatchers.IO) {
         if (isCpuBoostCurrentlyApplied && isRootAvailable == true) {
             revertCpuBoostInternal()
         }
         if (isWebViewRendererLocked && isRootAvailable == true) {
             applyWebViewRendererLock(false)
         }
-        restoreRefreshRateIfLocked()
+        restoreRefreshRateIfLocked(context)
     }
 
     private fun runSuCommand(cmd: String, timeoutMs: Long = 2000L): String? {
@@ -480,13 +502,27 @@ object RootTurboManager {
             proc = ProcessBuilder("su", "-c", cmd)
                 .redirectErrorStream(true)
                 .start()
+            val outBuf = StringBuilder()
+            val readerThread = Thread {
+                runCatching {
+                    proc.inputStream.bufferedReader().use { r ->
+                        val ch = CharArray(1024)
+                        var n = r.read(ch)
+                        while (n >= 0 && outBuf.length < 32_768) {
+                            outBuf.append(ch, 0, n)
+                            n = r.read(ch)
+                        }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
             val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
             if (!finished) {
                 proc.destroyForcibly()
+                readerThread.join(100L)
                 return null
             }
-            val output = proc.inputStream.bufferedReader().use { it.readText() }
-            if (proc.exitValue() == 0) output else null
+            readerThread.join(200L)
+            if (proc.exitValue() == 0) outBuf.toString() else null
         } catch (e: Exception) {
             Log.d(TAG, "su command skipped: ${e.message}")
             null

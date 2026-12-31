@@ -148,8 +148,17 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v28.0",
+                        "v28.1",
                         initiallyOpen = true,
+                        details = "Full Audit Fixes & Winning Anti-Repetition Guard (v28.1): " +
+                            "1) Winning Threefold Repetition Fix: tracks normalized game position counts across plies and blocks 3-fold draws (plus avoids 2-fold cycles) whenever winning or ahead — falling back cleanly across legal safe moves if all Maia top choices repeat — while permitting perpetual-check swindles when losing. " +
+                            "2) Lifecycle, ONNX & Stockfish Safety: WebView recreation on renderer crash, tokenized bridge callbacks, safe ACTION_CANCEL drag teardown, synchronized ONNX shutdown + SessionOptions cleanup, per-file ModelManager download mutex with cancellation handling, Stockfish stop/isready search fence + main-thread teardown, persistent RootTurbo refresh-rate backup & app-scoped PID lock, and full configChanges manifest flags. " +
+                            "3) DOM Sync, Clocks, Search & Premove Fixes: Chess.com shadowRoot & pre-clock orientation ordering, H:MM:SS clock parsing, Lichess l4x move parity fix, Lumichess extractor/site reporting, fast 2-ply recapture premove confirmation + cg-board premove cancel + Bullet grace widening, smooth 6s-18s clock discipline ramp, <5s scramble override, TT key/mate-ply normalization & 50-move/insufficient-material draw detection. " +
+                            "4) UI Persistence, Shader Cache & Localization: @Immutable state, persisted display overlay toggles, dismissible ONNX recovery banner, zero-alloc danger shaders, pulse animator restart on show, proportional Dock min-width scaling, Bengali Model Manager button room & full CommandPill/Display Bengali strings."
+                    )
+                    ChangelogEntry(
+                        "v28.0",
+                        initiallyOpen = false,
                         details = "Full-Visibility Category Navigation Fix (v28.0): " +
                             "1) Fixed Clipped Secondary Category Tabs in Bot & Display: replaced the single-line horizontal-scroll strip (where HUD, Mechanics & Queue could clip or hide off-screen) with a balanced 2-row equal-width grid (3 top + 3 bottom in Bot; 3 top + 2 bottom in Display) so 100% of categories are immediately visible and clickable with zero horizontal scrolling. " +
                             "2) Clear 'Choose Option' Guidance Prompt: added a crisp helper label ('Choose Option · Tap to switch' / 'অপশন বেছে নিন · ফিচার বদলাতে ট্যাপ করুন') right above the category grid for instant discoverability."

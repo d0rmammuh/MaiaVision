@@ -583,7 +583,19 @@ internal object AppStrings {
         "OnePlus Pad 4-এ স্মুথ অ্যারো অ্যানিমেশনের জন্য ON রাখুন।" to
             "Keep ON for smooth arrow animations on OnePlus Pad 4.",
         "ব্যাটারি বাঁচাতে চাইলে OFF রাখুন।" to
-            "Turn OFF to conserve battery."
+            "Turn OFF to conserve battery.",
+        "Edge WDL Advantage Bar" to "এজ WDL অ্যাডভান্টেজ বার",
+        "Piece Danger Heatmap" to "পিস বিপদ হিটম্যাপ",
+        "Square Control Tint" to "স্কোয়ার নিয়ন্ত্রণ টিন্ট",
+        "Mate Radar" to "মেট রাডার",
+        "Passed Pawns" to "পাসড পন",
+        "King Escape Net" to "কিং এস্কেপ নেট",
+        "Move Trail & Ripple" to "চাল ট্রেইল ও রিপল",
+        "Glass Panel Opacity" to "গ্লাস প্যানেল স্বচ্ছতা",
+        "HUD & Maintenance" to "HUD ও রক্ষণাবেক্ষণ",
+        "Square Highlight" to "স্কোয়ার হাইলাইট",
+        "Glow Style" to "গ্লো স্টাইল",
+        "Pulse" to "পালস"
     )
 
     private val bnToEn: Map<String, String> =

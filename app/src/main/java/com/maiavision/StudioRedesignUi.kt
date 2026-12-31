@@ -2160,8 +2160,8 @@ private fun LazyListScope.proModelManagerItems(
                         )
                     }
 
-                    // Fixed-width action column keeps every row aligned
-                    Box(modifier = Modifier.width(66.dp), contentAlignment = Alignment.CenterEnd) {
+                    // Responsive width keeps action column aligned while giving Bengali labels room
+                    Box(modifier = Modifier.widthIn(min = 68.dp, max = 92.dp), contentAlignment = Alignment.CenterEnd) {
                         when {
                             isDownloadingThis -> MvBadge("${downloadProgressPct}%", pal.primary)
                             isActive -> MvBadge("ACTIVE", pal.success)
