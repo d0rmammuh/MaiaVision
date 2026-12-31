@@ -341,7 +341,7 @@ internal fun GameReviewModal(
             }
             reloadLibrary()
             if (addedCount > 0) {
-                syncStatusMsg = if (uiLanguageBn) "অটো-সিঙ্ক: $addedCountটি নতুন গেম অ্যাড হয়েছে" else "Auto-synced $addedCount new games"
+                syncStatusMsg = if (uiLanguageBn) "অটো-সিঙ্ক: ${addedCount}টি নতুন গেম অ্যাড হয়েছে" else "Auto-synced $addedCount new games"
             } else {
                 syncStatusMsg = null
             }

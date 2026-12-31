@@ -1177,7 +1177,7 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onExportDeviceProfileFile = {
                             val active = com.maiavision.data.MaiaProfileBackupManager.getActiveProfileName(applicationContext)
-                                .lowercase().replace(Regex("[^a-z0-9_\-]"), "_")
+                                .lowercase().replace(Regex("[^a-z0-9_-]"), "_")
                             profileExportPicker.launch("maia_vision_${active}_backup.json")
                         },
                         onImportDeviceProfileFile = {
@@ -6727,6 +6727,79 @@ class WebChessActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun navigateWebViewBack() {
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            if (webView.canGoBack()) {
+                webView.goBack()
+                return@runOnUiThread
+            }
+            webView.evaluateJavascript(
+                "(function(){ if (window.history && window.history.length > 1) { window.history.back(); return 'ok'; } return 'none'; })()"
+            ) { res ->
+                if (res == null || res.contains("none")) {
+                    Toast.makeText(
+                        this@WebChessActivity,
+                        botUiText("Already on first page", "আগের কোনো পেজ নেই"),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun triggerProfileAutoSave() {
+        com.maiavision.data.MaiaProfileBackupManager.scheduleAutoSave(
+            context = applicationContext,
+            prefsRepo = prefsRepo,
+            debounceMs = 1500L
+        ) { savedTs ->
+            runOnUiThread {
+                if (!isDestroyed) {
+                    hudState = hudState.copy(lastProfileAutoSaveMs = savedTs)
+                }
+            }
+        }
+    }
+
+    private fun reloadAllRestoredSettingsUi(profileName: String) {
+        lifecycleScope.launch {
+            val loadedPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrElse { currentPrefs }
+            currentPrefs = loadedPrefs
+            val sp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
+            adBlockEnabled = sp.getBoolean("ad_block", true)
+            zenMode = sp.getBoolean("zen_mode", false)
+            trapTendency = sp.getInt("trap_tendency", 50).coerceIn(0, 100)
+            soundAlertsEnabled = sp.getBoolean("sound_alerts", true)
+            showPassedPawns = sp.getBoolean("show_passed_pawns", true)
+            arrowPalette = loadArrowPalette()
+            hudState = hudState.copy(
+                prefs = loadedPrefs,
+                palette = arrowPalette,
+                adBlockEnabled = adBlockEnabled,
+                zenMode = zenMode,
+                trapTendency = trapTendency,
+                soundAlertsEnabled = soundAlertsEnabled,
+                showPassedPawns = showPassedPawns,
+                arrowsEnabled = sp.getBoolean("arrows_enabled", true),
+                myTurnOnly = sp.getBoolean("my_turn_only", true),
+                showMultiPv = sp.getBoolean("show_multipv", true),
+                showMoveBadges = sp.getBoolean("show_move_badges", true),
+                showTactics = sp.getBoolean("show_tactics", true),
+                uiLanguageBn = sp.getBoolean("ui_language_bn", false),
+                themeMode = AppThemeMode.fromName(sp.getString("theme_mode", null)),
+                showBookIndicatorBar = sp.getBoolean("show_book_indicator_bar", true),
+                reviewWindowSize = ReviewWindowSize.fromName(sp.getString("review_window_size", null)),
+                reviewWindowOffsetX = sp.getFloat("review_window_offset_x", 16f),
+                reviewWindowOffsetY = sp.getFloat("review_window_offset_y", 72f),
+                activeDeviceProfileName = profileName,
+                lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext)
+            )
+            applyKeepScreenOn()
+            pushCanvasState()
+        }
+    }
+
     companion object {
         @Volatile
         private var crashRecorderInstalled = false
@@ -6826,78 +6899,5 @@ private class TouchGuardedRootLayout(
             return true
         }
         return super.dispatchGenericMotionEvent(event)
-    }
-
-    private fun navigateWebViewBack() {
-        runOnUiThread {
-            if (isDestroyed) return@runOnUiThread
-            if (webView.canGoBack()) {
-                webView.goBack()
-                return@runOnUiThread
-            }
-            webView.evaluateJavascript(
-                "(function(){ if (window.history && window.history.length > 1) { window.history.back(); return 'ok'; } return 'none'; })()"
-            ) { res ->
-                if (res == null || res.contains("none")) {
-                    Toast.makeText(
-                        this@WebChessActivity,
-                        botUiText("Already on first page", "আগের কোনো পেজ নেই"),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        }
-    }
-
-    private fun triggerProfileAutoSave() {
-        com.maiavision.data.MaiaProfileBackupManager.scheduleAutoSave(
-            context = applicationContext,
-            prefsRepo = prefsRepo,
-            debounceMs = 1500L
-        ) { savedTs ->
-            runOnUiThread {
-                if (!isDestroyed) {
-                    hudState = hudState.copy(lastProfileAutoSaveMs = savedTs)
-                }
-            }
-        }
-    }
-
-    private fun reloadAllRestoredSettingsUi(profileName: String) {
-        lifecycleScope.launch {
-            val loadedPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrElse { currentPrefs }
-            currentPrefs = loadedPrefs
-            val sp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
-            adBlockEnabled = sp.getBoolean("ad_block", true)
-            zenMode = sp.getBoolean("zen_mode", false)
-            trapTendency = sp.getInt("trap_tendency", 50).coerceIn(0, 100)
-            soundAlertsEnabled = sp.getBoolean("sound_alerts", true)
-            showPassedPawns = sp.getBoolean("show_passed_pawns", true)
-            arrowPalette = loadArrowPalette()
-            hudState = hudState.copy(
-                prefs = loadedPrefs,
-                palette = arrowPalette,
-                adBlockEnabled = adBlockEnabled,
-                zenMode = zenMode,
-                trapTendency = trapTendency,
-                soundAlertsEnabled = soundAlertsEnabled,
-                showPassedPawns = showPassedPawns,
-                arrowsEnabled = sp.getBoolean("arrows_enabled", true),
-                myTurnOnly = sp.getBoolean("my_turn_only", true),
-                showMultiPv = sp.getBoolean("show_multipv", true),
-                showMoveBadges = sp.getBoolean("show_move_badges", true),
-                showTactics = sp.getBoolean("show_tactics", true),
-                uiLanguageBn = sp.getBoolean("ui_language_bn", false),
-                themeMode = AppThemeMode.fromName(sp.getString("theme_mode", null)),
-                showBookIndicatorBar = sp.getBoolean("show_book_indicator_bar", true),
-                reviewWindowSize = ReviewWindowSize.fromName(sp.getString("review_window_size", null)),
-                reviewWindowOffsetX = sp.getFloat("review_window_offset_x", 16f),
-                reviewWindowOffsetY = sp.getFloat("review_window_offset_y", 72f),
-                activeDeviceProfileName = profileName,
-                lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext)
-            )
-            applyKeepScreenOn()
-            pushCanvasState()
-        }
     }
 }
