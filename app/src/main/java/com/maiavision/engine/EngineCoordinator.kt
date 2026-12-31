@@ -299,51 +299,7 @@ class EngineCoordinator(
         var refinedTop = mergedTop
         var lookaheadOutcome: MaiaLookaheadOutcome? = null
 
-        // Honor the user's full Human Lookahead candidate count (batched Pass 1 costs one ONNX call regardless).
-        if (prefs.maiaHumanLookahead && !isTimeScramble && lookaheadPool.size >= 2) {
-            val maxLookahead = prefs.maiaLookaheadCandidates.coerceIn(2, 5)
-            val stylePolicyBias = if (prefs.botActiveForEngine) {
-                when (prefs.botEngineStyle) {
-                    com.maiavision.data.BotEngineStyle.MAIA_HUMAN -> 10
-                    com.maiavision.data.BotEngineStyle.MAIA_VALUE -> -12
-                    com.maiavision.data.BotEngineStyle.MAIA_BALANCED -> 0
-                }
-            } else 0
-            val personaTradeBias = when (prefs.humanPersona) {
-                "CLUB_TACTICIAN" -> 0.008f
-                "SOLID_POSITIONAL" -> 0.022f
-                "FAST_BLITZER" -> 0.014f
-                "ENDGAME_GRINDER" -> 0.025f
-                else -> 0.016f
-            }
-            val personaSwindleBias = when (prefs.humanPersona) {
-                "CLUB_TACTICIAN" -> 0.022f
-                "SOLID_POSITIONAL" -> 0.008f
-                "FAST_BLITZER" -> 0.020f
-                "ENDGAME_GRINDER" -> 0.010f
-                else -> 0.012f
-            }
-            val outcome = maiaEngine.refineWithHumanLookaheadDetailed(
-                board = board,
-                history = history,
-                candidates = lookaheadPool,
-                selfElo = prefs.maiaElo1,
-                oppoElo = effectiveOppoElo,
-                maxCandidates = maxLookahead,
-                policyWeightPct = (prefs.maiaLookaheadPolicyPct + stylePolicyBias).coerceIn(40, 90),
-                enableSecondPly = !lightweight,
-                cctAndPsychBiasEnabled = prefs.cctAndPsychBiasEnabled,
-                tradeBiasWhenWinning = personaTradeBias,
-                swindleBiasWhenLosing = personaSwindleBias
-            )
-            currentCoroutineContext().ensureActive()
-            lookaheadOutcome = outcome
-            if (outcome.ranked.isNotEmpty()) {
-                val metaByMove = (lookaheadPool + mergedTop).associateBy { it.move }
-                val orderedMoves = (outcome.ranked.map { it.move } + mergedTop.map { it.move }).distinct()
-                refinedTop = orderedMoves.take(5).mapNotNull { mv -> metaByMove[mv] }
-            }
-        }
+        // v35.0 Pure Maia-3 Policy + 1-ply Value Head (zero 2-ply Lookahead re-ranking)
 
         // Emit a real bot-ready Stage-1 result immediately in Bullet so the human delay overlaps the
         // remaining lookahead/value work instead of idling until every pass completes.
@@ -367,8 +323,7 @@ class EngineCoordinator(
         val evaluatedByMove = LinkedHashMap<Move, MaiaCandidateEvaluation>()
         lookaheadOutcome?.candidateEvaluations?.forEach { evaluatedByMove[it.move] = it }
 
-        val needCandidateValues = prefs.maiaValueScoring || prefs.botHumanEnhance ||
-            prefs.blunderShieldEnabled || (prefs.botActiveForEngine && prefs.botBlunderGuard) || evaluatedByMove.isNotEmpty()
+        val needCandidateValues = true
         val scorePool = (refinedTop + mergedTop + listOfNotNull(maiaRes.maia1, maiaRes.maia2))
             .distinctBy { it.move }
         val maxExtraEvals = when {
@@ -431,8 +386,8 @@ class EngineCoordinator(
             timestampMs = System.currentTimeMillis()
         )
 
-        val shieldNeeded = prefs.blunderShieldEnabled || (prefs.botActiveForEngine && prefs.botBlunderGuard)
-        var result = if (shieldNeeded) applyMaiaBlunderShield(board, base, prefs) else base
+        // v35.0: Pure Maia-3 (Blunder Shield removed; TrueHumanAccuracyEngine handles natural Elo oversight)
+        var result = base
 
         // Maia predicted opponent reply used as fallback threat indicator when it wins material or gives check.
         val bestSafe = result.maiaTopMoves.firstOrNull { it.move !in result.blunderMoves } ?: result.maiaTopMoves.firstOrNull()

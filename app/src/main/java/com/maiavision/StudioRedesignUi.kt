@@ -1966,80 +1966,6 @@ private fun LazyListScope.proEngineTabItems(
         }
     }
 
-    // 3. Lookahead Depth, Policy Intuition & Blunder Shield (Core Engine Analysis Mechanisms!)
-    item(key = "engine_lookahead_shield") {
-        val pal = LocalMvPalette.current
-        val bn = LocalAppBn.current
-        ProSectionCard(
-            heading = if (bn) "লুকঅ্যাহেড, ইনটুইশন ও শিল্ড" else "Lookahead, Intuition & Shield"
-        ) {
-            ProSettingRow(
-                title = "Maia-3 Human Lookahead",
-                description = if (bn) "২-ধাপ প্রতিপক্ষের জবাব যাচাই করে সেরা মানুষী চাল বেছে নেয়।"
-                    else "2-ply opponent-reply check before ranking (skips only under 20s scramble).",
-                icon = Icons.Rounded.AutoAwesome,
-                iconTint = pal.secondary,
-                checked = state.prefs.maiaHumanLookahead,
-                onToggle = { onTogglePref { it.copy(maiaHumanLookahead = !it.maiaHumanLookahead) } }
-            )
-            AnimatedVisibility(visible = state.prefs.maiaHumanLookahead) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ProCompactSlider(
-                        label = if (bn) "লুকঅ্যাহেড ক্যান্ডিডেট" else "Lookahead Candidates",
-                        value = state.prefs.maiaLookaheadCandidates,
-                        minValue = 2,
-                        maxValue = 5,
-                        step = 1,
-                        infoNote = "2–3 faster replies; 4–5 deeper human reply checks.",
-                        onValueChange = { v -> onTogglePref { it.copy(maiaLookaheadCandidates = v) } },
-                        onFinished = {}
-                    )
-                    ProCompactSlider(
-                        label = if (bn) "পলিসি ইনটুইশন %" else "Policy Intuition %",
-                        value = state.prefs.maiaLookaheadPolicyPct,
-                        minValue = 40,
-                        maxValue = 90,
-                        step = 5,
-                        valueSuffix = "%",
-                        accent = pal.secondary,
-                        infoNote = "Higher % keeps raw human intuition; lower % leans stronger on 2-ply tactical check.",
-                        onValueChange = { v -> onTogglePref { it.copy(maiaLookaheadPolicyPct = v) } },
-                        onFinished = {}
-                    )
-                }
-            }
-            ProRowDivider()
-            ProSettingRow(
-                title = "Maia Value Candidate Scoring",
-                description = "Value-head eval labels and win-probability scores per candidate.",
-                icon = Icons.Rounded.BarChart,
-                iconTint = pal.primary,
-                checked = state.prefs.maiaValueScoring,
-                onToggle = { onTogglePref { it.copy(maiaValueScoring = !it.maiaValueScoring) } }
-            )
-            ProRowDivider()
-            ProSettingRow(
-                title = if (bn) "ব্লান্ডার শিল্ড ও বট গার্ড" else "Blunder Shield & Bot Guard",
-                description = if (bn) "বোর্ড ও বট উভয়ের জন্য হ্যাং পিস, মেট-ইন-১ ও অযথা ভুল চাল আটকায়।"
-                    else "Unified shield: flags Mate-in-1 & hanging pieces on arrows and blocks bot blunders.",
-                icon = Icons.Rounded.Shield,
-                iconTint = pal.success,
-                checked = state.prefs.blunderShieldEnabled,
-                guide = SettingGuideInfo(
-                    howItWorks = "Maia Value-তে বড় পড়তি, পিস হ্যাং বা Mate-in-1 ধরলে লাল সতর্কতা দেখায় এবং বটকেও ভুল চাল খেলা থেকে আটকায়।",
-                    bestSetting = "সাধারণ ও বুলেট খেলায় ON রাখুন (বিশেষত ২০০০+ ELO-তে)।",
-                    avoidSetting = "সতর্কতা ছাড়া কাঁচা Maia ranking দেখতে চাইলে OFF করুন।"
-                ),
-                onToggle = {
-                    onTogglePref { p ->
-                        val next = !p.blunderShieldEnabled
-                        p.copy(blunderShieldEnabled = next, botBlunderGuard = next)
-                    }
-                }
-            )
-        }
-    }
-
     // 4. Model Manager & Root Hardware Navigation
     item(key = "engine_nav") {
         val pal = LocalMvPalette.current
@@ -3763,14 +3689,6 @@ private fun LazyListScope.proBotTabItems(
                     onUpdateConfig = onUpdateTrueHumanConfig
                 )
             }
-            item(key = "live_maia_verification") {
-                LiveMaiaVerificationCard(
-                    blunderShieldEnabled = state.prefs.blunderShieldEnabled,
-                    botBlunderGuard = state.prefs.botBlunderGuard,
-                    uiLanguageBn = bn,
-                    onTogglePureMaiaRaw = onTogglePureMaiaRaw
-                )
-            }
             item(key = "bot_live_control") {
                 val pal = LocalMvPalette.current
                 val mvType = LocalMvTypography.current
@@ -4490,15 +4408,6 @@ private fun LazyListScope.proBotTabItems(
                         iconTint = pal.secondary,
                         checked = state.prefs.humanTouchPhysics,
                         onToggle = onToggleHumanTouchPhysics
-                    )
-                    HorizontalDivider(color = pal.divider, thickness = 1.dp)
-                    ProButton(
-                        label = if (bn) "Lookahead, Policy % ও Blunder Shield → Engine ট্যাবে দেখুন"
-                            else "Lookahead, Policy % & Blunder Shield → Engine Tab",
-                        modifier = Modifier.fillMaxWidth(),
-                        icon = Icons.Rounded.Tune,
-                        accent = pal.primary,
-                        onClick = onOpenEngineTab
                     )
                 }
             }
