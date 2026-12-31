@@ -174,7 +174,10 @@ internal data class HumanRealismSnapshot(
     val bookMaxPlies: Int = 9,
     val temperatureScale: Float = 1.0f,
     val softInaccuracyDropAllowance: Float = 0.0f,
-    val lastBrainReason: String = ""
+    val lastBrainReason: String = "",
+    val predictedAccuracyPct: Int = 80,
+    val predictedBandLabel: String = "77-84%",
+    val predictedStyleNote: String = "Natural 1500 Club Feel"
 )
 
 @Immutable
@@ -203,6 +206,8 @@ internal data class WebHudUiState(
     val turnSource: String = "",
     val detectedTimeControl: String = "",
     val opponentRating: Int? = null,
+    val whitePlayerName: String? = null,
+    val blackPlayerName: String? = null,
     val evalScore: String = "0.0",
     val whiteWinPct: Int = 50,
     val accuracyPct: Int = 0,
@@ -347,7 +352,9 @@ internal data class BoardBridgePayload(
     val oppClockRight: Double = 0.0,
     val oppClockBottom: Double = 0.0,
     val gameOver: Boolean = false,
-    val gameResultText: String = ""
+    val gameResultText: String = "",
+    val whitePlayerName: String? = null,
+    val blackPlayerName: String? = null
 )
 
 internal enum class BotPauseSource {

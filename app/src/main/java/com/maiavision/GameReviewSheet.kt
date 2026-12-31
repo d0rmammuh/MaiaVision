@@ -1037,6 +1037,7 @@ private fun WhiteBlackAccuracyComparisonCard(
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             PlayerAccuracyColumn(
+                playerName = summary.whitePlayerName,
                 sideLabel = tr("White", "সাদা", uiLanguageBn),
                 isWhite = true,
                 accuracyF = if (whiteReady) summary.whiteAccuracyF else null,
@@ -1050,11 +1051,12 @@ private fun WhiteBlackAccuracyComparisonCard(
                 modifier = Modifier
                     .padding(horizontal = 8.dp)
                     .width(1.dp)
-                    .height(110.dp)
+                    .height(126.dp)
                     .background(GameReportTokens.Border)
             )
 
             PlayerAccuracyColumn(
+                playerName = summary.blackPlayerName,
                 sideLabel = tr("Black", "কালো", uiLanguageBn),
                 isWhite = false,
                 accuracyF = if (blackReady) summary.blackAccuracyF else null,
@@ -1069,6 +1071,7 @@ private fun WhiteBlackAccuracyComparisonCard(
 
 @Composable
 private fun PlayerAccuracyColumn(
+    playerName: String?,
     sideLabel: String,
     isWhite: Boolean,
     accuracyF: Float?,
@@ -1084,29 +1087,46 @@ private fun PlayerAccuracyColumn(
         label = "accuracy_ring"
     )
     val accText = if (accuracyF != null) String.format(Locale.US, "%.1f%%", accuracyF) else "—"
+    val displayName = playerName?.trim()?.takeIf { it.isNotEmpty() } ?: sideLabel
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(13.dp)
-                    .clip(CircleShape)
-                    .background(if (isWhite) GameReportTokens.PrimaryText else Color(0xFF0A1220))
-                    .border(1.2.dp, GameReportTokens.SecondaryText, CircleShape)
-            )
-            Text(
-                text = sideLabel,
-                color = GameReportTokens.PrimaryText,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(if (isWhite) GameReportTokens.PrimaryText else Color(0xFF0A1220))
+                        .border(1.4.dp, GameReportTokens.SecondaryText, CircleShape)
+                )
+                Text(
+                    text = displayName,
+                    color = GameReportTokens.PrimaryText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!playerName.isNullOrBlank()) {
+                Text(
+                    text = sideLabel,
+                    color = GameReportTokens.SecondaryText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
         }
 
         Box(

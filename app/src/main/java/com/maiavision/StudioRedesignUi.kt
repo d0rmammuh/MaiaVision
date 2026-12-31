@@ -1345,6 +1345,33 @@ private fun LazyListScope.playLiveMatchItems(
                 )
             }
 
+            val estCal = remember(state.prefs, bn) { HumanRealismEngine.estimateExpectedAccuracy(state.prefs) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(pal.elevatedSurface)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val estText = if (bn) "আনুমানিক অ্যাকুরেসি ~${estCal.predictedPct}%" else "Expected Play Acc ~${estCal.predictedPct}%"
+                Text(
+                    text = estText,
+                    style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), estText),
+                    color = pal.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (bn) estCal.styleSummaryBn else estCal.styleSummaryEn,
+                    style = mvType.forText(mvType.captionRegular, estCal.styleSummaryEn),
+                    color = pal.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PlayPersonaTile(if (bn) "আল্ট্রা" else "Ultra", "135%·-4%", pal.success, activeMode == "ultra_human", { onApplyRealismPreset("ultra_human") }, Modifier.weight(1f))
                 PlayPersonaTile(if (bn) "ব্যালেন্সড" else "Balanced", "100%·0%", pal.primary, activeMode == "balanced", { onApplyRealismPreset("balanced") }, Modifier.weight(1f))
@@ -3457,14 +3484,56 @@ private fun LazyListScope.proBotTabItems(
             item(key = "bot_realism") {
                 val pal = LocalMvPalette.current
                 val mvType = LocalMvTypography.current
-                val realism = state.realismSnapshot
+                val est = remember(state.prefs, bn) { HumanRealismEngine.estimateExpectedAccuracy(state.prefs) }
                 var showTuningGuide by remember { mutableStateOf(false) }
                 ProSectionCard(
                     heading = if (bn) "মানুষী প্রোফাইল ও টেম্পো" else "Human Profile & Tempo",
                     headerAction = {
-                        MvBadge("Band ${realism.targetBandLabel}", pal.primary)
+                        MvBadge("Band ${est.targetBandLabel}", pal.primary)
                     }
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(pal.elevatedSurface)
+                            .border(1.dp, pal.primary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                            val predLbl = if (bn) "আনুমানিক খেলার অ্যাকুরেসি" else "EXPECTED PLAY ACCURACY"
+                            Text(
+                                text = predLbl,
+                                style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.SemiBold), predLbl),
+                                color = pal.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val styleLbl = if (bn) est.styleSummaryBn else est.styleSummaryEn
+                            Text(
+                                text = styleLbl,
+                                style = mvType.forText(mvType.captionRegular, styleLbl),
+                                color = pal.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "~${est.predictedPct}%",
+                                style = mvType.numericTitle.copy(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold),
+                                color = pal.primary
+                            )
+                            Text(
+                                text = "${if (bn) "ব্যান্ড" else "Range"} ${est.targetBandLabel}",
+                                style = mvType.captionRegular,
+                                color = pal.success
+                            )
+                        }
+                    }
+
                     val activePersonaIdx = when {
                         state.prefs.humanRealismIntensityPct >= 120 && state.prefs.botEngineStyle == BotEngineStyle.MAIA_HUMAN -> 0
                         state.prefs.humanRealismIntensityPct <= 80 && state.prefs.botEngineStyle == BotEngineStyle.MAIA_VALUE -> 2
@@ -3518,12 +3587,12 @@ private fun LazyListScope.proBotTabItems(
                     val bias = state.prefs.humanAccuracyBiasPct
                     val signedBias = if (bias > 0) "+$bias%" else "$bias%"
                     val biasHint = when {
-                        bias > 0 -> if (bn) "$signedBias → আরও শক্তিশালী চাল (${realism.targetBandLabel})"
-                            else "$signedBias → Sharper accuracy (${realism.targetBandLabel})"
-                        bias < 0 -> if (bn) "$signedBias → বেশি মানুষী বৈচিত্র্য (${realism.targetBandLabel})"
-                            else "$signedBias → Softer human spread (${realism.targetBandLabel})"
-                        else -> if (bn) "0% → ELO ${state.prefs.maiaElo1}-এর স্বাভাবিক ব্যান্ড (${realism.targetBandLabel})"
-                            else "0% → Standard band for ELO ${state.prefs.maiaElo1} (${realism.targetBandLabel})"
+                        bias > 0 -> if (bn) "$signedBias → আরও শক্তিশালী চাল (${est.targetBandLabel})"
+                            else "$signedBias → Sharper accuracy (${est.targetBandLabel})"
+                        bias < 0 -> if (bn) "$signedBias → বেশি মানুষী বৈচিত্র্য (${est.targetBandLabel})"
+                            else "$signedBias → Softer human spread (${est.targetBandLabel})"
+                        else -> if (bn) "0% → ELO ${state.prefs.maiaElo1}-এর স্বাভাবিক ব্যান্ড (${est.targetBandLabel})"
+                            else "0% → Standard band for ELO ${state.prefs.maiaElo1} (${est.targetBandLabel})"
                     }
                     ProCompactSlider(
                         label = if (bn) "টার্গেট অ্যাকুরেসি অফসেট ($signedBias)" else "Target Accuracy Offset ($signedBias)",

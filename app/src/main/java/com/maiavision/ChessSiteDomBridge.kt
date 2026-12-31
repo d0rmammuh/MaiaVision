@@ -94,6 +94,8 @@ internal object ChessSiteDomBridge {
           try {
             var pgn = '';
             var sanMoves = [];
+            var whiteName = '';
+            var blackName = '';
             var boards = document.querySelectorAll('wc-chess-board, chess-board, [data-cy="board"]');
             for (var i = 0; i < boards.length; i++) {
               var g = boards[i] && boards[i].game;
@@ -125,9 +127,29 @@ internal object ChessSiteDomBridge {
                 });
               }
             }
-            return JSON.stringify({ pgn: pgn, sanMoves: sanMoves });
+            function pickText(sels) {
+              for (var s = 0; s < sels.length; s++) {
+                var el = document.querySelector(sels[s]);
+                if (el) {
+                  var clone = el.cloneNode(true);
+                  var strip = clone.querySelectorAll('rating, .user-tagline-rating, .rating, .country-flags-component, .flair-component, .badge');
+                  for (var k = 0; k < strip.length; k++) strip[k].remove();
+                  var t = String(clone.textContent || '').replace(/\s+/g, ' ').trim();
+                  if (t && !/^\d+$/.test(t) && t.length <= 32) return t;
+                }
+              }
+              return '';
+            }
+            var cgWrap = document.querySelector('.cg-wrap');
+            var ccBoard = document.querySelector('wc-chess-board, chess-board, .board');
+            var flipped = !!(cgWrap ? cgWrap.classList.contains('orientation-black') : (ccBoard && (ccBoard.classList.contains('flipped') || ccBoard.hasAttribute('flipped'))));
+            var topName = pickText(['#board-layout-player-top [data-test-element="user-tagline-username"]', '.player-top [data-test-element="user-tagline-username"]', '.player-top .user-username-component', '#board-layout-player-top .user-username-component', '.ruser-top .user-link', '.ruser-top a', '.player-top .user-link']);
+            var botName = pickText(['#board-layout-player-bottom [data-test-element="user-tagline-username"]', '.player-bottom [data-test-element="user-tagline-username"]', '.player-bottom .user-username-component', '#board-layout-player-bottom .user-username-component', '.ruser-bottom .user-link', '.ruser-bottom a', '.player-bottom .user-link']);
+            whiteName = flipped ? topName : botName;
+            blackName = flipped ? botName : topName;
+            return JSON.stringify({ pgn: pgn, sanMoves: sanMoves, whiteName: whiteName, blackName: blackName });
           } catch (e) {
-            return JSON.stringify({ pgn: '', sanMoves: [] });
+            return JSON.stringify({ pgn: '', sanMoves: [], whiteName: '', blackName: '' });
           }
         })();
     """.trimIndent()
@@ -303,7 +325,9 @@ internal object ChessSiteDomBridge {
             oppClockRight = obj.optDouble("oppClockRight", 0.0),
             oppClockBottom = obj.optDouble("oppClockBottom", 0.0),
             gameOver = obj.optBoolean("gameOver", false),
-            gameResultText = obj.optString("gameResultText", "")
+            gameResultText = obj.optString("gameResultText", ""),
+            whitePlayerName = obj.optString("whitePlayerName", "").trim().takeIf { it.isNotEmpty() },
+            blackPlayerName = obj.optString("blackPlayerName", "").trim().takeIf { it.isNotEmpty() }
         )
     } catch (_: Exception) {
         null
@@ -405,6 +429,22 @@ internal object ChessSiteDomBridge {
               }
             }
             return 0;
+          }
+
+          function parsePlayerName(selectors) {
+            for (var s = 0; s < selectors.length; s++) {
+              var el = document.querySelector(selectors[s]);
+              if (el) {
+                try {
+                  var clone = el.cloneNode(true);
+                  var strip = clone.querySelectorAll('rating, .user-tagline-rating, .rating, .country-flags-component, .flair-component, .badge');
+                  for (var k = 0; k < strip.length; k++) strip[k].remove();
+                  var t = String(clone.textContent || '').replace(/\s+/g, ' ').trim();
+                  if (t && !/^\d+$/.test(t) && t.length <= 32) return t;
+                } catch (e) {}
+              }
+            }
+            return '';
           }
 
           function metaFlatFromPlacement(placement) {
@@ -702,6 +742,10 @@ internal object ChessSiteDomBridge {
             var oppClockMs = clocksInfo.opp;
             var clockSec = clockMs > 0 ? Math.ceil(clockMs / 1000) : 0;
             var oppRating = parseOpponentRating(['.player-top .user-tagline-rating', '#board-layout-player-top .user-tagline-rating', '.user-tagline-rating']);
+            var topName = parsePlayerName(['#board-layout-player-top [data-test-element="user-tagline-username"]', '.player-top [data-test-element="user-tagline-username"]', '.player-top .user-username-component', '#board-layout-player-top .user-username-component', '.player-top [class*="username"]']);
+            var botName = parsePlayerName(['#board-layout-player-bottom [data-test-element="user-tagline-username"]', '.player-bottom [data-test-element="user-tagline-username"]', '.player-bottom .user-username-component', '#board-layout-player-bottom .user-username-component', '.player-bottom [class*="username"]']);
+            var ccWhiteName = flipped ? topName : botName;
+            var ccBlackName = flipped ? botName : topName;
             var ccOver = detectGameOver(true);
 
             try {
@@ -727,7 +771,8 @@ internal object ChessSiteDomBridge {
                     ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
                     oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
                     oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom,
-                    gameOver: ccOver.over, gameResultText: ccOver.text
+                    gameOver: ccOver.over, gameResultText: ccOver.text,
+                    whitePlayerName: ccWhiteName, blackPlayerName: ccBlackName
                   };
                 }
               }
@@ -801,7 +846,8 @@ internal object ChessSiteDomBridge {
               ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
               oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
               oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom,
-              gameOver: ccOver.over, gameResultText: ccOver.text
+              gameOver: ccOver.over, gameResultText: ccOver.text,
+              whitePlayerName: ccWhiteName, blackPlayerName: ccBlackName
             };
           }
 
@@ -829,6 +875,10 @@ internal object ChessSiteDomBridge {
             var oppClockMs = clocksInfo.opp;
             var clockSec = clockMs > 0 ? Math.ceil(clockMs / 1000) : 0;
             var oppRating = parseOpponentRating(['.ruser-top rating', '.ruser rating', '.player-top .rating', '.user-rating']);
+            var liTopName = parsePlayerName(['.ruser-top .user-link', '.ruser-top a', '.player-top .user-link', '.player-top .name']);
+            var liBotName = parsePlayerName(['.ruser-bottom .user-link', '.ruser-bottom a', '.player-bottom .user-link', '.player-bottom .name']);
+            var liWhiteName = flipped ? liTopName : liBotName;
+            var liBlackName = flipped ? liBotName : liTopName;
             var liOver = detectGameOver(false);
             var pieces = board.querySelectorAll('piece');
             if (!pieces || pieces.length < 2) return null;
@@ -890,7 +940,8 @@ internal object ChessSiteDomBridge {
               ownClockRight: clocksInfo.ownRect.right, ownClockBottom: clocksInfo.ownRect.bottom,
               oppClockLeft: clocksInfo.oppRect.left, oppClockTop: clocksInfo.oppRect.top,
               oppClockRight: clocksInfo.oppRect.right, oppClockBottom: clocksInfo.oppRect.bottom,
-              gameOver: liOver.over, gameResultText: liOver.text
+              gameOver: liOver.over, gameResultText: liOver.text,
+              whitePlayerName: liWhiteName, blackPlayerName: liBlackName
             };
           }
 
@@ -906,7 +957,7 @@ internal object ChessSiteDomBridge {
               }
               var data = extractChessCom() || extractLichess();
               if (data && window.MaiaBridge) {
-                var pKey = data.fen + '|' + data.flipped + '|' + (data.playerWhite ? 'W' : 'B') + '|' + Math.round(data.left) + ',' + Math.round(data.top) + ',' + Math.round(data.right) + '|' + Math.round((data.clockMs || 0) / 250) + '|' + Math.round((data.oppClockMs || 0) / 500) + '|' + Math.round(data.ownClockTop || 0) + '|' + data.oppRating + '|' + (data.gameOver ? '1' : '0');
+                var pKey = data.fen + '|' + data.flipped + '|' + (data.playerWhite ? 'W' : 'B') + '|' + Math.round(data.left) + ',' + Math.round(data.top) + ',' + Math.round(data.right) + '|' + Math.round((data.clockMs || 0) / 250) + '|' + Math.round((data.oppClockMs || 0) / 500) + '|' + Math.round(data.ownClockTop || 0) + '|' + data.oppRating + '|' + (data.gameOver ? '1' : '0') + '|' + (data.whitePlayerName || '') + '|' + (data.blackPlayerName || '');
                 if (force === true || pKey !== window.__maiaLastPayloadKey) {
                   window.__maiaLastPayloadKey = pKey;
                   window.MaiaBridge.onBoardState(JSON.stringify(data));

@@ -244,7 +244,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
             }
         }
 
-        val ok = withTimeoutOrNull(8_000L) { deferred.await() } ?: false
+        val ok = withTimeoutOrNull(14_000L) { deferred.await() } ?: false
         isEngineReady = ok
         if (!ok) {
             mainHandler.post { destroyWebViewOnMain() }
@@ -438,12 +438,20 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
         val out = ArrayList<StockfishPositionEval?>(boards.size)
         for (idx in boards.indices) {
             currentCoroutineContext().ensureActive()
-            val ev = evaluateSingleBoard(
+            var ev = evaluateSingleBoard(
                 board = boards[idx],
                 depth = depth,
                 moveTimeMs = moveTimeMs,
                 multiPv = multiPv
             )
+            if (ev == null) {
+                ev = evaluateSingleBoard(
+                    board = boards[idx],
+                    depth = (depth - 2).coerceAtLeast(6),
+                    moveTimeMs = moveTimeMs + 400,
+                    multiPv = multiPv
+                )
+            }
             out.add(ev)
             onProgress?.invoke(idx + 1, boards.size)
         }

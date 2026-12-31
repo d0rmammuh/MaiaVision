@@ -148,8 +148,17 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v28.1",
+                        "v28.2",
                         initiallyOpen = true,
+                        details = "Live Calibration, Authentic Review Accuracy & Player Name Header (v28.2): " +
+                            "1) Live Calibration Sync & Zero-Move Fix: fixed resetForNewGame ignoring bias/intensity/governor settings, fixed 0-move Live Acc defaulting to 100% (shows '—' cleanly until moves are reviewed), synced realismSnapshot immediately after gradeLiveMoveTactically & every pref/bot toggle, and upgraded live tactical grading to Depth 3 with best-move hint. " +
+                            "2) Authentic Inaccuracy/Mistake & Stockfish Review Calibration: tightened Win%-loss thresholds (3.6% Good/Inaccuracy, 8.5% Inaccuracy/Mistake, 20% Mistake/Blunder), fixed large Win%-loss blunders being stolen into Miss, excluded Opening Book & Forced moves from padding middlegame accuracy when >=3 scored moves exist, added per-ply Stockfish resilience + timed-out retry, and extended Stockfish 19 Lite cold-start timeout to 14s. " +
+                            "3) Prominent Real Player Names in Game Review: extracted White & Black usernames live from Chess.com, Lichess, and Lumichess DOM + PGN headers and displayed them prominently (18sp ExtraBold) above each accuracy ring and in exported PGNs. " +
+                            "4) Live Expected Play Accuracy Predictor: added HumanRealismEngine.estimateExpectedAccuracy(prefs) computing real-time predicted accuracy (~XX% + Range + Style) from ELO, Realism Intensity, Accuracy Offset, Persona/Style, 2-Ply Lookahead, Blunder Guard, Variation, Book Depth & Governor — highlighted cleanly inside Bot Human Profile & Play Live Calibration."
+                    )
+                    ChangelogEntry(
+                        "v28.1",
+                        initiallyOpen = false,
                         details = "Full Audit Fixes & Winning Anti-Repetition Guard (v28.1): " +
                             "1) Winning Threefold Repetition Fix: tracks normalized game position counts across plies and blocks 3-fold draws (plus avoids 2-fold cycles) whenever winning or ahead — falling back cleanly across legal safe moves if all Maia top choices repeat — while permitting perpetual-check swindles when losing. " +
                             "2) Lifecycle, ONNX & Stockfish Safety: WebView recreation on renderer crash, tokenized bridge callbacks, safe ACTION_CANCEL drag teardown, synchronized ONNX shutdown + SessionOptions cleanup, per-file ModelManager download mutex with cancellation handling, Stockfish stop/isready search fence + main-thread teardown, persistent RootTurbo refresh-rate backup & app-scoped PID lock, and full configChanges manifest flags. " +

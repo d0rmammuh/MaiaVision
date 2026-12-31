@@ -210,6 +210,8 @@ class WebChessActivity : ComponentActivity() {
     private var customReviewSourceTitle: String? = null
     private var lastCompletedGameMoves: List<String> = emptyList()
     private var lastCompletedOpeningName: String? = null
+    private var lastCompletedWhiteName: String? = null
+    private var lastCompletedBlackName: String? = null
     private var fenReviewJob: Job? = null
     private val botSession = BotGameSession()
     private val premoveSession = PremoveSession()
@@ -255,6 +257,51 @@ class WebChessActivity : ComponentActivity() {
     private fun effectiveAccuracySideIsWhite(): Boolean {
         val botColor = if (hudState.botEnabled) botColorForCurrentGame() else null
         return if (botColor != null) botColor == com.maiavision.chess.Color.WHITE else lastActualPlayerIsWhite
+    }
+
+    private fun buildLiveRealismSnapshot(
+        summaryOverride: com.maiavision.chess.GameReviewSummary? = null,
+        complexityOverride: Int? = null
+    ): HumanRealismSnapshot {
+        val summary = summaryOverride ?: gameReview.summary()
+        val accWhite = effectiveAccuracySideIsWhite()
+        val ownReviewed = gameReview.ownReviewedMovesCount(accWhite)
+        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(accWhite) else 0
+        val compScore = complexityOverride
+            ?: (lastBoard?.let { HumanRealismEngine.computeComplexityScore(it) } ?: lastSelectedComplexityScore)
+        val govProfile = HumanRealismEngine.calibrateAccuracyGovernor(
+            targetElo = currentPrefs.maiaElo1,
+            liveAccuracyPct = liveOwnAcc,
+            ownReviewedMoves = ownReviewed,
+            complexityScore = compScore,
+            plyCount = summary.moveCount,
+            ownClockMs = myClockMs,
+            enabled = currentPrefs.humanAccuracyGovernor,
+            eloScaledBookDepth = currentPrefs.eloScaledBookDepth,
+            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+            openingBookMode = currentPrefs.openingBookMode
+        )
+        val expectedEstimate = HumanRealismEngine.estimateExpectedAccuracy(currentPrefs)
+        return HumanRealismEngine.buildTelemetrySnapshot(
+            targetElo = currentPrefs.maiaElo1,
+            liveOwnAccuracyPct = liveOwnAcc,
+            ownReviewedMoves = ownReviewed,
+            botMovesPlayed = botMovesPlayedCount,
+            top1Matches = botTop1MatchesCount,
+            recentDelaysMs = botMoveDelaysMs.toList(),
+            easyAccuracies = easyMoveAccuracies.toList(),
+            complexAccuracies = complexMoveAccuracies.toList(),
+            complexityScore = compScore,
+            lastTimingFormula = lastTimingFormulaNote,
+            lastTouchTransport = lastTouchTransportNote,
+            governorProfile = govProfile,
+            accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
+            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+            governorEnabled = currentPrefs.humanAccuracyGovernor,
+            expectedEstimate = expectedEstimate,
+            uiLanguageBn = hudState.uiLanguageBn
+        ).copy(lastBrainReason = lastBrainReasonNote)
     }
 
     private fun persistOpeningVarietyIfEnabled() {
@@ -668,7 +715,10 @@ class WebChessActivity : ComponentActivity() {
                             val before = currentPrefs
                             val updated = updater(before)
                             currentPrefs = updated
-                            hudState = hudState.copy(prefs = updated)
+                            hudState = hudState.copy(
+                                prefs = updated,
+                                realismSnapshot = buildLiveRealismSnapshot()
+                            )
                             persistVisibilityAndRedraw()
                             val keepScreenChanged = before.keepScreenOnMode != updated.keepScreenOnMode
                             val premoveChanged = before.premoveMode != updated.premoveMode ||
@@ -1249,11 +1299,13 @@ class WebChessActivity : ComponentActivity() {
             (hudState.botEnabled && currentPrefs.botPlayMode == BotPlayMode.BOTH)
         gameReview.setOpponentReferenceElo(oppEloRef)
 
+        val hintBestMove = lastBestBeforeMove?.let { Move.fromUci(it) }
         lifecycleScope.launch(Dispatchers.Default) {
             val eval = LocalTacticalEvaluator.evaluatePlayedMove(
                 boardBefore = boardBefore,
                 playedMove = playedMove,
-                depth = 2
+                depth = 3,
+                hintBest = hintBestMove
             )
             val secondGapPct = eval.secondBestWhiteCp?.let { cp2 ->
                 abs(
@@ -1261,7 +1313,6 @@ class WebChessActivity : ComponentActivity() {
                         gameReview.whiteWinProbability(cp2)
                 )
             } ?: 0f
-
             val cls = gameReview.classifyAndRecordMove(
                 newEvalWhiteCp = eval.afterWhiteCp,
                 movedBy = movedBy,
@@ -1338,7 +1389,8 @@ class WebChessActivity : ComponentActivity() {
                     reviewSummary = summary,
                     accuracyPct = summary.estimatedAccuracyPct,
                     moveCount = summary.moveCount,
-                    opponentBlunderBanner = nextBanner
+                    opponentBlunderBanner = nextBanner,
+                    realismSnapshot = buildLiveRealismSnapshot(summaryOverride = summary)
                 )
                 pushCanvasState()
             }
@@ -1371,6 +1423,8 @@ class WebChessActivity : ComponentActivity() {
         webView.evaluateJavascript(ChessSiteDomBridge.buildExtractGameForReviewJs()) { rawJson ->
             if (isDestroyed) return@evaluateJavascript
             var recoveredTitle: String? = null
+            var recoveredWhiteName: String? = null
+            var recoveredBlackName: String? = null
             var recoveredBoard = ChessBoard.startingPosition()
             var recoveredMoves: List<String> = emptyList()
 
@@ -1378,13 +1432,17 @@ class WebChessActivity : ComponentActivity() {
                 if (!rawJson.isNullOrBlank() && rawJson != "null") {
                     val decodedStr = org.json.JSONTokener(rawJson).nextValue()?.toString() ?: rawJson
                     val obj = org.json.JSONObject(decodedStr)
+                    recoveredWhiteName = obj.optString("whiteName", "").trim().takeIf { it.isNotEmpty() }
+                    recoveredBlackName = obj.optString("blackName", "").trim().takeIf { it.isNotEmpty() }
                     val pgn = obj.optString("pgn", "").trim()
                     if (pgn.isNotEmpty()) {
                         val parsedPgn = GameReviewImporter.parseInput(pgn)
                         if (parsedPgn is ImportedReviewSource.GameMoves) {
                             recoveredMoves = parsedPgn.uciMoves
                             recoveredBoard = parsedPgn.startBoard
-                            recoveredTitle = listOfNotNull(parsedPgn.whiteName, parsedPgn.blackName)
+                            recoveredWhiteName = parsedPgn.whiteName ?: recoveredWhiteName
+                            recoveredBlackName = parsedPgn.blackName ?: recoveredBlackName
+                            recoveredTitle = listOfNotNull(recoveredWhiteName, recoveredBlackName)
                                 .takeIf { it.size == 2 }
                                 ?.joinToString(" vs ")
                                 ?: parsedPgn.eventName
@@ -1405,21 +1463,35 @@ class WebChessActivity : ComponentActivity() {
             } catch (_: Exception) {
             }
 
+            val effWhiteName = recoveredWhiteName ?: hudState.whitePlayerName ?: lastCompletedWhiteName
+            val effBlackName = recoveredBlackName ?: hudState.blackPlayerName ?: lastCompletedBlackName
             val liveCount = gameReview.getUciMoves().size
             if (recoveredMoves.isNotEmpty() && recoveredMoves.size > liveCount) {
-                gameReview.loadMovesSnapshot(recoveredMoves, recoveredBoard, recoveredTitle)
+                gameReview.loadMovesSnapshot(
+                    moves = recoveredMoves,
+                    startBoard = recoveredBoard,
+                    sourceTitle = recoveredTitle,
+                    whitePlayerName = effWhiteName,
+                    blackPlayerName = effBlackName
+                )
             } else if (liveCount == 0 && lastCompletedGameMoves.isNotEmpty()) {
                 gameReview.loadMovesSnapshot(
-                    lastCompletedGameMoves,
-                    ChessBoard.startingPosition(),
-                    lastCompletedOpeningName
+                    moves = lastCompletedGameMoves,
+                    startBoard = ChessBoard.startingPosition(),
+                    sourceTitle = lastCompletedOpeningName,
+                    whitePlayerName = effWhiteName,
+                    blackPlayerName = effBlackName
                 )
+            } else {
+                gameReview.setPlayerNames(effWhiteName, effBlackName)
             }
 
             val updatedSnap = gameReview.summary()
             hudState = hudState.copy(
                 reviewSummary = updatedSnap,
-                moveCount = updatedSnap.moveCount
+                moveCount = updatedSnap.moveCount,
+                whitePlayerName = effWhiteName ?: hudState.whitePlayerName,
+                blackPlayerName = effBlackName ?: hudState.blackPlayerName
             )
             if (updatedSnap.moveCount > 0 && (!updatedSnap.fullGameAnalyzed || updatedSnap.reviewedMoves.size < updatedSnap.moveCount)) {
                 runFullGameReviewAnalysis(hudState.reviewDepth)
@@ -1497,7 +1569,13 @@ class WebChessActivity : ComponentActivity() {
                     ?: parsed.eventName
                     ?: "Imported PGN"
                 customReviewSourceTitle = title
-                customReviewTracker.loadMovesSnapshot(parsed.uciMoves, parsed.startBoard, title)
+                customReviewTracker.loadMovesSnapshot(
+                    moves = parsed.uciMoves,
+                    startBoard = parsed.startBoard,
+                    sourceTitle = title,
+                    whitePlayerName = parsed.whiteName,
+                    blackPlayerName = parsed.blackName
+                )
                 val initialSnap = customReviewTracker.summary()
                 hudState = hudState.copy(
                     customReviewImportActive = true,
@@ -1590,7 +1668,8 @@ class WebChessActivity : ComponentActivity() {
                 }.getOrNull()
             } else null
 
-            val sfAvailable = sfResults != null && sfResults.all { it != null && (it.multiPvResult.lines.isNotEmpty() || it.multiPvResult.legalMoveCount == 0) }
+            val sfValidCount = sfResults?.count { it != null && (it.multiPvResult.lines.isNotEmpty() || it.multiPvResult.legalMoveCount == 0) } ?: 0
+            val sfAvailable = sfResults != null && sfValidCount >= (boards.size / 2).coerceAtLeast(1)
             val effectiveWantMaia = !sfAvailable && engineKind == ReviewEngineKind.MAIA_TORCH && engineCoordinator.isMaiaLoaded
 
             val maiaEvals = if (effectiveWantMaia) {
@@ -1623,6 +1702,7 @@ class WebChessActivity : ComponentActivity() {
                 else -> 0
             }
 
+            val curSum = targetTracker.summary()
             val built = targetTracker.computeFullGameAnalysis(
                 movesSnapshot = snapshot,
                 searchDepth = searchDepth,
@@ -1637,7 +1717,9 @@ class WebChessActivity : ComponentActivity() {
                     val span = 100 - finalBase
                     val p = if (total > 0) finalBase + ((done * span.toFloat()) / total).roundToInt() else 99
                     reportPct(p)
-                }
+                },
+                whitePlayerName = if (useCustom) curSum.whitePlayerName else (curSum.whitePlayerName ?: hudState.whitePlayerName ?: lastCompletedWhiteName),
+                blackPlayerName = if (useCustom) curSum.blackPlayerName else (curSum.blackPlayerName ?: hudState.blackPlayerName ?: lastCompletedBlackName)
             )
             runOnUiThread {
                 if (!isDestroyed) {
@@ -1836,7 +1918,7 @@ class WebChessActivity : ComponentActivity() {
         val diag = engineCoordinator.getMaiaDiagnostics()
         val accWhite = effectiveAccuracySideIsWhite()
         val ownReviewed = gameReview.ownReviewedMovesCount(accWhite)
-        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(accWhite) else summary.estimatedAccuracyPct
+        val liveOwnAcc = if (ownReviewed > 0) gameReview.sideAccuracyPct(accWhite) else 0
         val compScore = lastBoard?.let { HumanRealismEngine.computeComplexityScore(it) } ?: lastSelectedComplexityScore
         lastSelectedComplexityScore = compScore
         val govProfile = HumanRealismEngine.calibrateAccuracyGovernor(
@@ -1852,6 +1934,7 @@ class WebChessActivity : ComponentActivity() {
             realismIntensityPct = currentPrefs.humanRealismIntensityPct,
             openingBookMode = currentPrefs.openingBookMode
         )
+        val expectedEstimate = HumanRealismEngine.estimateExpectedAccuracy(currentPrefs)
         val realismSnap = HumanRealismEngine.buildTelemetrySnapshot(
             targetElo = currentPrefs.maiaElo1,
             liveOwnAccuracyPct = liveOwnAcc,
@@ -1867,7 +1950,9 @@ class WebChessActivity : ComponentActivity() {
             governorProfile = govProfile,
             accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
             realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-            governorEnabled = currentPrefs.humanAccuracyGovernor
+            governorEnabled = currentPrefs.humanAccuracyGovernor,
+            expectedEstimate = expectedEstimate,
+            uiLanguageBn = hudState.uiLanguageBn
         ).copy(lastBrainReason = lastBrainReasonNote)
         val healthList = HumanRealismEngine.buildLiveSystemHealth(
             prefs = currentPrefs,
@@ -2054,11 +2139,13 @@ class WebChessActivity : ComponentActivity() {
 
     private fun resetForNewGame() {
         val prevLiveUcis = gameReview.getUciMoves()
+        val finishedSummary = gameReview.summary()
         if (prevLiveUcis.size >= 2) {
             lastCompletedGameMoves = prevLiveUcis
             lastCompletedOpeningName = lastOpeningName
+            lastCompletedWhiteName = finishedSummary.whitePlayerName ?: hudState.whitePlayerName
+            lastCompletedBlackName = finishedSummary.blackPlayerName ?: hudState.blackPlayerName
         }
-        val finishedSummary = gameReview.summary()
         SessionStatsStore.recordCompletedGame(
             context = applicationContext,
             moveCount = finishedSummary.moveCount,
@@ -2153,7 +2240,7 @@ class WebChessActivity : ComponentActivity() {
         gameInitialClockSec = 0
         manualSlotPinnedThisGame = false
         arrowCanvas.resetEvalBar()
-        val resetBand = HumanRealismEngine.targetAccuracyBandForElo(currentPrefs.maiaElo1)
+        val resetRealismSnap = buildLiveRealismSnapshot()
         hudState = hudState.copy(
             botPaused = if (autoResumedNewGame) false else hudState.botPaused,
             botStatus = when {
@@ -2184,16 +2271,7 @@ class WebChessActivity : ComponentActivity() {
             isAnalyzingFullGame = false,
             fullReviewProgressPct = 0,
             reviewSummary = gameReview.summary(),
-            realismSnapshot = HumanRealismSnapshot(
-                targetElo = currentPrefs.maiaElo1,
-                accuracyBiasPct = currentPrefs.humanAccuracyBiasPct,
-                realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-                targetBandLabel = "${resetBand.first}-${resetBand.last}%",
-                bookMaxPlies = HumanRealismEngine.openingBookMaxPliesForElo(
-                    currentPrefs.maiaElo1,
-                    currentPrefs.eloScaledBookDepth
-                )
-            )
+            realismSnapshot = resetRealismSnap
         )
         applyKeepScreenOn()
         syncPremoveUi(force = true)
@@ -2222,6 +2300,9 @@ class WebChessActivity : ComponentActivity() {
         if (ucis.size >= 2) {
             lastCompletedGameMoves = ucis
             lastCompletedOpeningName = lastOpeningName
+            val curSum = gameReview.summary()
+            lastCompletedWhiteName = curSum.whitePlayerName ?: hudState.whitePlayerName
+            lastCompletedBlackName = curSum.blackPlayerName ?: hudState.blackPlayerName
         }
         if (hudState.botEnabled && !hudState.botPaused) {
             val suffix = if (reasonText.isNotBlank()) " ($reasonText)" else ""
@@ -3047,7 +3128,8 @@ class WebChessActivity : ComponentActivity() {
         currentPrefs = updater(currentPrefs)
         hudState = hudState.copy(
             prefs = currentPrefs,
-            activeBotPresetId = if (markCustom) "" else hudState.activeBotPresetId
+            activeBotPresetId = if (markCustom) "" else hudState.activeBotPresetId,
+            realismSnapshot = buildLiveRealismSnapshot()
         )
         if (persist) persistBotPrefs()
     }
@@ -5715,6 +5797,11 @@ class WebChessActivity : ComponentActivity() {
         val turnSrc = p.turnSrc
         val playerIsWhite = p.playerWhite
         val oppRating = p.oppRating
+        val domWhiteName = p.whitePlayerName
+        val domBlackName = p.blackPlayerName
+        if (domWhiteName != null || domBlackName != null) {
+            gameReview.setPlayerNames(domWhiteName, domBlackName)
+        }
         val ownClockMs = p.ownClockMs
         val oppClockMsVal = p.oppClockMs
 
@@ -5786,10 +5873,14 @@ class WebChessActivity : ComponentActivity() {
             hudState.boardBottomPx != boardRect.bottom ||
             hudState.ownClockRectPx != ownClockRect ||
             hudState.oppClockRectPx != oppClockRect
-        if (rectChanged || hudState.isFlipped != effectiveFlipped || (oppRating != null && hudState.opponentRating != oppRating)) {
+        val namesChanged = (domWhiteName != null && hudState.whitePlayerName != domWhiteName) ||
+            (domBlackName != null && hudState.blackPlayerName != domBlackName)
+        if (rectChanged || hudState.isFlipped != effectiveFlipped || (oppRating != null && hudState.opponentRating != oppRating) || namesChanged) {
             hudState = hudState.copy(
                 isFlipped = effectiveFlipped,
                 opponentRating = oppRating ?: hudState.opponentRating,
+                whitePlayerName = domWhiteName ?: hudState.whitePlayerName,
+                blackPlayerName = domBlackName ?: hudState.blackPlayerName,
                 boardLeftPx = boardRect.left,
                 boardTopPx = boardRect.top,
                 boardRightPx = boardRect.right,
@@ -6049,6 +6140,8 @@ class WebChessActivity : ComponentActivity() {
             bookHud = currentBookHud,
             lastBadge = activeMoveBadge,
             opponentRating = oppRating ?: hudState.opponentRating,
+            whitePlayerName = domWhiteName ?: hudState.whitePlayerName,
+            blackPlayerName = domBlackName ?: hudState.blackPlayerName,
             boardInsights = insights
         )
         updateArrowCanvasVisibility()

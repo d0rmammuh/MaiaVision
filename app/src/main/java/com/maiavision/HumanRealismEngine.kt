@@ -46,6 +46,73 @@ internal object HumanRealismEngine {
         else -> 90..96
     }
 
+    data class ExpectedAccuracyEstimate(
+        val predictedPct: Int,
+        val rangeMinPct: Int,
+        val rangeMaxPct: Int,
+        val targetBandLabel: String,
+        val styleSummaryEn: String,
+        val styleSummaryBn: String
+    )
+
+    fun estimateExpectedAccuracy(prefs: OverlayPreferences): ExpectedAccuracyEstimate {
+        val rawBand = targetAccuracyBandForElo(prefs.maiaElo1)
+        val rawMid = (rawBand.first + rawBand.last) / 2.0f
+        val halfSpan = ((rawBand.last - rawBand.first) / 2.0f).coerceAtLeast(2.5f)
+
+        val biasShift = prefs.humanAccuracyBiasPct.coerceIn(-12, 12).toFloat()
+        val intensity = prefs.humanRealismIntensityPct.coerceIn(50, 150)
+        // Higher realism intensity (100->150) introduces more natural human variance (~-3..4%), lower (50) tightens picks (~+3..4%)
+        val intensityShift = ((100 - intensity) / 10.0f) * 0.8f
+        val styleShift = when (prefs.botEngineStyle) {
+            BotEngineStyle.MAIA_VALUE -> 2.4f
+            BotEngineStyle.MAIA_BALANCED -> 0.0f
+            BotEngineStyle.MAIA_HUMAN -> -1.8f
+        }
+        val lookaheadShift = if (prefs.maiaHumanLookahead) 1.5f else -2.0f
+        val guardShift = if (prefs.botBlunderGuard) 2.0f else -3.5f
+        val variationShift = if (prefs.botHumanVariation) -1.5f else 2.2f
+        val bookShift = if (!prefs.botOpeningBookEnabled || prefs.openingBookMode.equals("OFF", ignoreCase = true)) {
+            -1.0f
+        } else if (prefs.openingBookMode.equals("SHORT", ignoreCase = true)) {
+            0.0f
+        } else {
+            0.8f
+        }
+        val governorShift = if (prefs.humanAccuracyGovernor) 0.0f else 3.2f
+
+        val predicted = (rawMid + biasShift + intensityShift + styleShift + lookaheadShift + guardShift + variationShift + bookShift + governorShift)
+            .roundToInt()
+            .coerceIn(48, 98)
+        val spreadHalf = (halfSpan + if (intensity >= 120) 0.5f else if (intensity <= 75) -0.5f else 0f)
+            .roundToInt()
+            .coerceIn(2, 5)
+        val minPct = (predicted - spreadHalf).coerceIn(44, 96)
+        val maxPct = (predicted + spreadHalf).coerceIn((minPct + 4).coerceAtMost(99), 99)
+        val bandLabel = "$minPct-$maxPct%"
+
+        val (styleEn, styleBn) = when {
+            !prefs.humanAccuracyGovernor ->
+                "Unfiltered Engine (${prefs.maiaElo1} ELO)" to "গভর্নর ছাড়া ইঞ্জিন (${prefs.maiaElo1} ELO)"
+            prefs.botEngineStyle == BotEngineStyle.MAIA_VALUE || intensity <= 80 ->
+                "Sharp Precision (${prefs.maiaElo1} ELO)" to "শার্প ও নির্ভুল (${prefs.maiaElo1} ELO)"
+            prefs.botEngineStyle == BotEngineStyle.MAIA_HUMAN || intensity >= 120 ->
+                "Ultra-Human Varied (${prefs.maiaElo1} ELO)" to "অতি-মানুষী বৈচিত্র্য (${prefs.maiaElo1} ELO)"
+            prefs.maiaElo1 >= 1950 ->
+                "Master Club Discipline (${prefs.maiaElo1} ELO)" to "মাস্টার শৃঙ্খলা (${prefs.maiaElo1} ELO)"
+            else ->
+                "Natural Human Flow (${prefs.maiaElo1} ELO)" to "স্বাভাবিক মানুষী ছন্দ (${prefs.maiaElo1} ELO)"
+        }
+        return ExpectedAccuracyEstimate(
+            predictedPct = predicted,
+            rangeMinPct = minPct,
+            rangeMaxPct = maxPct,
+            targetBandLabel = bandLabel,
+            styleSummaryEn = styleEn,
+            styleSummaryBn = styleBn
+        )
+    }
+
     fun openingBookMaxPliesForElo(elo: Int, scaled: Boolean, shortMode: Boolean = false): Int {
         if (shortMode) return 4
         if (!scaled) return 12
@@ -283,9 +350,15 @@ internal object HumanRealismEngine {
         governorProfile: AccuracyGovernorProfile,
         accuracyBiasPct: Int = 0,
         realismIntensityPct: Int = 100,
-        governorEnabled: Boolean = true
+        governorEnabled: Boolean = true,
+        expectedEstimate: ExpectedAccuracyEstimate? = null,
+        uiLanguageBn: Boolean = false
     ): HumanRealismSnapshot {
-        val band = governorProfile.targetBand
+        val band = if (expectedEstimate != null) {
+            expectedEstimate.rangeMinPct..expectedEstimate.rangeMaxPct
+        } else {
+            governorProfile.targetBand
+        }
         val top1Pct = if (botMovesPlayed > 0) ((top1Matches * 100f) / botMovesPlayed).roundToInt().coerceIn(0, 100) else 0
         val stdDevMs = computeMoveTimeStdDevMs(recentDelaysMs)
         val easyAvg = easyAccuracies.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
@@ -329,12 +402,18 @@ internal object HumanRealismEngine {
             if (easyAvg >= complexAvg) score += 3 else if (complexAvg - easyAvg > 12) score -= 5
         }
 
+        val fallbackBandLabel = "${band.first}-${band.last}%"
+        val fallbackPredMid = expectedEstimate?.predictedPct ?: ((band.first + band.last) / 2)
+        val fallbackStyle = expectedEstimate?.let {
+            if (uiLanguageBn) it.styleSummaryBn else it.styleSummaryEn
+        } ?: if (governorEnabled) "Natural $targetElo Club Feel" else "Unfiltered Engine ($targetElo ELO)"
+
         return HumanRealismSnapshot(
             targetElo = targetElo,
             accuracyBiasPct = accuracyBiasPct.coerceIn(-12, 12),
             realismIntensityPct = realismIntensityPct.coerceIn(50, 150),
-            targetBandLabel = "${band.first}-${band.last}%",
-            liveAccuracyPct = liveOwnAccuracyPct,
+            targetBandLabel = expectedEstimate?.targetBandLabel ?: fallbackBandLabel,
+            liveAccuracyPct = if (ownReviewedMoves > 0) liveOwnAccuracyPct else 0,
             ownMovesCount = ownReviewedMoves,
             realismScorePct = score.coerceIn(15, 99),
             top1MatchPct = top1Pct,
@@ -348,7 +427,10 @@ internal object HumanRealismEngine {
             cadenceStatus = cadenceStatus,
             bookMaxPlies = governorProfile.openingBookMaxPlies,
             temperatureScale = governorProfile.temperatureScale,
-            softInaccuracyDropAllowance = governorProfile.softInaccuracyDropAllowance
+            softInaccuracyDropAllowance = governorProfile.softInaccuracyDropAllowance,
+            predictedAccuracyPct = fallbackPredMid,
+            predictedBandLabel = expectedEstimate?.targetBandLabel ?: fallbackBandLabel,
+            predictedStyleNote = fallbackStyle
         )
     }
 
