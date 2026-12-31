@@ -255,7 +255,7 @@ data class OverlayPreferences(
     val lastMoveHighlightStyle: String = "SUBTLE",
     // v31.0 HumanRealismEngine v2 UI Controls
     val humanPersona: String = "BALANCED",
-    val perGameFormVariancePct: Int = 4,
+    val perGameFormVariancePct: Int = 2,
     val tiltFlowMomentumEnabled: Boolean = true,
     val cctAndPsychBiasEnabled: Boolean = true,
     // v31.0 Board GPU Shaders & Tactical FX Customization
@@ -274,6 +274,9 @@ data class OverlayPreferences(
     val liquidEvalBarEnabled: Boolean = true,
     val passedPawnRunwayEnabled: Boolean = true,
     val visualThemePreset: String = "CYBER_NEON",
+    // v32.0 Hardware Keyboard Shortcuts (OnePlus Pad 4 / Tablet Keyboard)
+    val keyboardShortcutsEnabled: Boolean = true,
+    val keyboardSingleKeyMode: Boolean = false,
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
@@ -391,6 +394,8 @@ class PreferencesRepository(private val context: Context) {
         val LIQUID_EVAL_BAR_ENABLED = booleanPreferencesKey("liquid_eval_bar_enabled")
         val PASSED_PAWN_RUNWAY_ENABLED = booleanPreferencesKey("passed_pawn_runway_enabled")
         val VISUAL_THEME_PRESET = stringPreferencesKey("visual_theme_preset")
+        val KEYBOARD_SHORTCUTS_ENABLED = booleanPreferencesKey("keyboard_shortcuts_enabled")
+        val KEYBOARD_SINGLE_KEY_MODE = booleanPreferencesKey("keyboard_single_key_mode")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data
@@ -483,7 +488,7 @@ class PreferencesRepository(private val context: Context) {
             stealthFabOpacity = (prefs[Keys.STEALTH_FAB_OPACITY] ?: 0.90f).coerceIn(0.10f, 1.0f),
             lastMoveHighlightStyle = prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] ?: "SUBTLE",
             humanPersona = prefs[Keys.HUMAN_PERSONA] ?: "BALANCED",
-            perGameFormVariancePct = (prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] ?: 4).coerceIn(0, 6),
+            perGameFormVariancePct = (prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] ?: 2).coerceIn(0, 3),
             tiltFlowMomentumEnabled = prefs[Keys.TILT_FLOW_MOMENTUM_ENABLED] ?: true,
             cctAndPsychBiasEnabled = prefs[Keys.CCT_AND_PSYCH_BIAS_ENABLED] ?: true,
             gpuBoardShadersEnabled = prefs[Keys.GPU_BOARD_SHADERS_ENABLED] ?: true,
@@ -499,7 +504,9 @@ class PreferencesRepository(private val context: Context) {
             smartFocusDimmingEnabled = prefs[Keys.SMART_FOCUS_DIMMING_ENABLED] ?: true,
             liquidEvalBarEnabled = prefs[Keys.LIQUID_EVAL_BAR_ENABLED] ?: true,
             passedPawnRunwayEnabled = prefs[Keys.PASSED_PAWN_RUNWAY_ENABLED] ?: true,
-            visualThemePreset = prefs[Keys.VISUAL_THEME_PRESET] ?: "CYBER_NEON"
+            visualThemePreset = prefs[Keys.VISUAL_THEME_PRESET] ?: "CYBER_NEON",
+            keyboardShortcutsEnabled = prefs[Keys.KEYBOARD_SHORTCUTS_ENABLED] ?: true,
+            keyboardSingleKeyMode = prefs[Keys.KEYBOARD_SINGLE_KEY_MODE] ?: false
         )
     }
 
@@ -597,7 +604,9 @@ class PreferencesRepository(private val context: Context) {
         smartFocusDimmingEnabled: Boolean? = null,
         liquidEvalBarEnabled: Boolean? = null,
         passedPawnRunwayEnabled: Boolean? = null,
-        visualThemePreset: String? = null
+        visualThemePreset: String? = null,
+        keyboardShortcutsEnabled: Boolean? = null,
+        keyboardSingleKeyMode: Boolean? = null
     ) {
         context.dataStore.edit { prefs ->
             arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
@@ -638,7 +647,7 @@ class PreferencesRepository(private val context: Context) {
             stealthFabOpacity?.let { prefs[Keys.STEALTH_FAB_OPACITY] = it.coerceIn(0.10f, 1.0f) }
             lastMoveHighlightStyle?.let { prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] = it }
             humanPersona?.let { prefs[Keys.HUMAN_PERSONA] = it }
-            perGameFormVariancePct?.let { prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] = it.coerceIn(0, 6) }
+            perGameFormVariancePct?.let { prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] = it.coerceIn(0, 3) }
             tiltFlowMomentumEnabled?.let { prefs[Keys.TILT_FLOW_MOMENTUM_ENABLED] = it }
             cctAndPsychBiasEnabled?.let { prefs[Keys.CCT_AND_PSYCH_BIAS_ENABLED] = it }
             gpuBoardShadersEnabled?.let { prefs[Keys.GPU_BOARD_SHADERS_ENABLED] = it }
@@ -655,6 +664,8 @@ class PreferencesRepository(private val context: Context) {
             liquidEvalBarEnabled?.let { prefs[Keys.LIQUID_EVAL_BAR_ENABLED] = it }
             passedPawnRunwayEnabled?.let { prefs[Keys.PASSED_PAWN_RUNWAY_ENABLED] = it }
             visualThemePreset?.let { prefs[Keys.VISUAL_THEME_PRESET] = it }
+            keyboardShortcutsEnabled?.let { prefs[Keys.KEYBOARD_SHORTCUTS_ENABLED] = it }
+            keyboardSingleKeyMode?.let { prefs[Keys.KEYBOARD_SINGLE_KEY_MODE] = it }
         }
     }
 
@@ -721,7 +732,7 @@ class PreferencesRepository(private val context: Context) {
             humanRealismIntensityPct?.let { prefs[Keys.HUMAN_REALISM_INTENSITY_PCT] = it.coerceIn(50, 150) }
             openingBookMode?.let { prefs[Keys.OPENING_BOOK_MODE] = it }
             humanPersona?.let { prefs[Keys.HUMAN_PERSONA] = it }
-            perGameFormVariancePct?.let { prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] = it.coerceIn(0, 6) }
+            perGameFormVariancePct?.let { prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] = it.coerceIn(0, 3) }
             tiltFlowMomentumEnabled?.let { prefs[Keys.TILT_FLOW_MOMENTUM_ENABLED] = it }
             cctAndPsychBiasEnabled?.let { prefs[Keys.CCT_AND_PSYCH_BIAS_ENABLED] = it }
         }

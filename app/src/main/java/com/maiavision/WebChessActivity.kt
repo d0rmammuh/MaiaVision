@@ -22,6 +22,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -978,6 +979,7 @@ class WebChessActivity : ComponentActivity() {
                         onSaveBookBarOffset = { dx, dy -> saveBookBarOffset(dx, dy) },
                         onResetBookBarOffset = { resetBookBarOffset() },
                         onToggleBookIndicatorBar = { toggleBookIndicatorBar() },
+                        onToggleShortcutsSheet = { hudState = hudState.copy(showShortcutsSheet = !hudState.showShortcutsSheet) },
                         onRunSystemSelfCheck = { runSystemSelfCheckAudit() },
                         onCopyFen = { copyFenToClipboard() },
                         onShowBestDefense = { flashBestDefenseMove() },
@@ -2086,14 +2088,19 @@ class WebChessActivity : ComponentActivity() {
             return
         }
         val moveCountPlies = gameReview.summary().moveCount
+        val viewerColor = if (lastPlayerIsWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
         val safeBestUci = analysis.maiaTopMoves.firstOrNull { it.move !in analysis.blunderMoves }?.move?.toUci()
         activeOpeningTrap = TacticalTrapAnalyzer.detect(
             board = board,
             moveCountPlies = moveCountPlies,
             bestMoveUci = safeBestUci,
-            maiaLookahead = analysis.maiaLookaheadOutcome
+            maiaLookahead = analysis.maiaLookaheadOutcome,
+            viewerColor = viewerColor,
+            maiaTopMoves = analysis.maiaTopMoves,
+            maiaMoveWinProbs = analysis.maiaMoveWinProbs,
+            maiaOpponentReplies = analysis.maiaOpponentReplies,
+            blunderMoves = analysis.blunderMoves
         )
-        val viewerColor = if (lastPlayerIsWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
         val prevCp = evalBeforePendingMoveCp
         val curCp = analysis.evalWhiteCp
         val evalGainCp = if (prevCp != null && curCp != null) {
@@ -2726,7 +2733,9 @@ class WebChessActivity : ComponentActivity() {
                 smartFocusDimmingEnabled = snapshot.smartFocusDimmingEnabled,
                 liquidEvalBarEnabled = snapshot.liquidEvalBarEnabled,
                 passedPawnRunwayEnabled = snapshot.passedPawnRunwayEnabled,
-                visualThemePreset = snapshot.visualThemePreset
+                visualThemePreset = snapshot.visualThemePreset,
+                keyboardShortcutsEnabled = snapshot.keyboardShortcutsEnabled,
+                keyboardSingleKeyMode = snapshot.keyboardSingleKeyMode
             )
         }
     }
@@ -6146,7 +6155,26 @@ class WebChessActivity : ComponentActivity() {
                     uci
                 }
                 val prevHud = currentBookHud
-                val newPhase = if (inBookNow) BookPhaseStatus.IN_BOOK else BookPhaseStatus.OUT_OF_BOOK
+                var nonKingPieces = 0
+                var queenCount = 0
+                for (r in 0..7) {
+                    for (f in 0..7) {
+                        val pc = parsed.pieceAt(com.maiavision.chess.Square.of(f, r)) ?: continue
+                        if (pc.type != com.maiavision.chess.PieceType.KING) {
+                            nonKingPieces++
+                            if (pc.type == com.maiavision.chess.PieceType.QUEEN) queenCount++
+                        }
+                    }
+                }
+                val isEndgameNow = nonKingPieces <= 10 || (queenCount == 0 && nonKingPieces <= 12)
+                val firstOutMove = prevHud.outOfBookMoveNumber ?: moveNumber
+                val newPhase = when {
+                    inBookNow -> BookPhaseStatus.IN_BOOK
+                    isEndgameNow -> BookPhaseStatus.ENDGAME
+                    prevHud.outOfBookMoveNumber != null && (moveNumber - firstOutMove) >= 3 -> BookPhaseStatus.MIDDLEGAME
+                    moveNumber >= 14 -> BookPhaseStatus.MIDDLEGAME
+                    else -> BookPhaseStatus.OUT_OF_BOOK
+                }
                 val theoryNextSan = OpeningBook.getTheoryNextMoves(uciMoves, parsed, maxCount = 3).mapNotNull { tm ->
                     val mv = com.maiavision.chess.Move.fromUci(tm.uci) ?: return@mapNotNull null
                     val mvSan = try { BoardInsightsAnalyzer.moveToSan(parsed, mv) } catch (_: Exception) { tm.uci }
@@ -6341,6 +6369,128 @@ class WebChessActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyKeepScreenOn()
+    }
+
+    private var shortcutToastJob: Job? = null
+    @Volatile private var webInputFocusedForShortcuts: Boolean = false
+
+    private fun showShortcutToast(text: String) {
+        hudState = hudState.copy(shortcutToastText = text)
+        shortcutToastJob?.cancel()
+        shortcutToastJob = lifecycleScope.launch {
+            delay(1100L)
+            if (!isDestroyed) hudState = hudState.copy(shortcutToastText = null)
+        }
+    }
+
+    private fun executeHardwareShortcut(action: HardwareShortcutAction) {
+        when (action) {
+            HardwareShortcutAction.TOGGLE_BOT -> {
+                toggleBotEnabled()
+                val on = hudState.botEnabled
+                showShortcutToast(botUiText("🤖 Auto-Bot: ${if (on) "ON" else "OFF"}", "🤖 অটো-বট: ${if (on) "চালু" else "বন্ধ"}"))
+            }
+            HardwareShortcutAction.TOGGLE_TURBO -> {
+                toggleBulletTurbo()
+                val on = currentPrefs.bulletTurboMode
+                showShortcutToast(botUiText("⚡ Bullet Turbo: ${if (on) "ON" else "OFF"}", "⚡ বুলেট টার্বো: ${if (on) "চালু" else "বন্ধ"}"))
+            }
+            HardwareShortcutAction.ELO_UP_50 -> {
+                adjustMaiaElo1By(50)
+                showShortcutToast("📈 Maia Elo: ${currentPrefs.maiaElo1}")
+            }
+            HardwareShortcutAction.ELO_DOWN_50 -> {
+                adjustMaiaElo1By(-50)
+                showShortcutToast("📉 Maia Elo: ${currentPrefs.maiaElo1}")
+            }
+            HardwareShortcutAction.ELO_UP_200 -> {
+                adjustMaiaElo1By(200)
+                showShortcutToast("🚀 Maia Elo: ${currentPrefs.maiaElo1}")
+            }
+            HardwareShortcutAction.ELO_DOWN_200 -> {
+                adjustMaiaElo1By(-200)
+                showShortcutToast("🔻 Maia Elo: ${currentPrefs.maiaElo1}")
+            }
+            HardwareShortcutAction.CYCLE_PERSONA -> {
+                val personas = listOf("BALANCED", "CLUB_TACTICIAN", "SOLID_POSITIONAL", "FAST_BLITZER", "ENDGAME_GRINDER")
+                val labels = mapOf(
+                    "BALANCED" to "Balanced",
+                    "CLUB_TACTICIAN" to "Tactician",
+                    "SOLID_POSITIONAL" to "Solid",
+                    "FAST_BLITZER" to "Blitzer",
+                    "ENDGAME_GRINDER" to "Endgame"
+                )
+                val idx = personas.indexOf(currentPrefs.humanPersona).let { if (it < 0) 0 else (it + 1) % personas.size }
+                val next = personas[idx]
+                currentPrefs = currentPrefs.copy(humanPersona = next)
+                hudState = hudState.copy(prefs = currentPrefs, realismSnapshot = buildLiveRealismSnapshot())
+                persistVisibilityAndRedraw()
+                showShortcutToast("🎭 Persona: ${labels[next] ?: next}")
+            }
+            HardwareShortcutAction.CYCLE_TRAP_RADAR -> {
+                val next = when {
+                    trapTendency <= 0 -> 50
+                    trapTendency < 80 -> 85
+                    else -> 0
+                }
+                trapTendency = next
+                studioSp.edit().putInt("trap_tendency", next).apply()
+                hudState = hudState.copy(trapTendency = next)
+                if (next == 0) {
+                    activeOpeningTrap = null
+                    activeTrapGuidance = null
+                } else {
+                    recomputeTrapGuidance(lastBoard, lastAnalysis)
+                }
+                pushCanvasState()
+                showShortcutToast(if (next == 0) "🪤 Trap Radar: OFF" else "🪤 Trap Radar: $next%")
+            }
+            HardwareShortcutAction.TOGGLE_HUD -> {
+                val nextHidden = !hudState.isMasterHudHidden
+                hudState = hudState.copy(isMasterHudHidden = nextHidden)
+                showShortcutToast(if (nextHidden) "👁 HUD Hidden (Alt+H to show)" else "👁 HUD Visible")
+            }
+            HardwareShortcutAction.FORCE_SYNC -> {
+                lastFen = ""
+                botSession.clearDispatchCooldown()
+                hudState = hudState.copy(manualTurnOverride = null, manualFlipOverride = null)
+                injectDomObserverJs()
+                webView.evaluateJavascript("window.__maiaPrevGrid = null; if (window.__maiaForceTick) window.__maiaForceTick();", null)
+                showShortcutToast(botUiText("🔄 Board Synced", "🔄 বোর্ড সিঙ্ক হয়েছে"))
+            }
+            HardwareShortcutAction.TOGGLE_MULTIPV -> {
+                val next = !hudState.showMultiPv
+                studioSp.edit().putBoolean("show_multipv", next).apply()
+                hudState = hudState.copy(showMultiPv = next)
+                pushCanvasState()
+                showShortcutToast("🎯 Multi-PV: ${if (next) "ON" else "OFF"}")
+            }
+            HardwareShortcutAction.TOGGLE_CHEAT_SHEET -> {
+                hudState = hudState.copy(showShortcutsSheet = !hudState.showShortcutsSheet)
+            }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && currentPrefs.keyboardShortcutsEnabled) {
+            if (event.keyCode == HardwareShortcuts.KEYCODE_ESCAPE && hudState.showShortcutsSheet) {
+                hudState = hudState.copy(showShortcutsSheet = false)
+                return true
+            }
+            val action = HardwareShortcuts.resolve(
+                keyCode = event.keyCode,
+                isAltPressed = event.isAltPressed,
+                isShiftPressed = event.isShiftPressed,
+                isCtrlPressed = event.isCtrlPressed,
+                singleKeyMode = currentPrefs.keyboardSingleKeyMode,
+                textInputFocused = webInputFocusedForShortcuts || hudState.isPanelOpen
+            )
+            if (action != null) {
+                executeHardwareShortcut(action)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {

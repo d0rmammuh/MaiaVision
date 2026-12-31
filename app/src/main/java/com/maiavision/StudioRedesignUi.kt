@@ -333,6 +333,7 @@ internal fun ProSettingsDrawer(
     onToggleFlip: () -> Unit = {},
     onForceSync: () -> Unit = {},
     onToggleBookIndicatorBar: () -> Unit = {},
+    onToggleShortcutsSheet: () -> Unit = {},
     onResetBookBarOffset: () -> Unit = {},
     onRunSystemSelfCheck: () -> Unit = {},
     onCopyFen: () -> Unit = {},
@@ -776,6 +777,7 @@ internal fun ProSettingsDrawer(
                                 onToggleCandidatesPill = onToggleCandidatesPill,
                                 onResetDisplaySettings = onResetDisplaySettings,
                                 onToggleBookIndicatorBar = onToggleBookIndicatorBar,
+                                onToggleShortcutsSheet = onToggleShortcutsSheet,
                                 onResetBookBarOffset = onResetBookBarOffset,
                                 onApplyDisplayProfile = onApplyDisplayProfile,
                                 onSaveDisplayProfile = onSaveDisplayProfile
@@ -969,11 +971,15 @@ private fun LazyListScope.playLiveMatchItems(
         val bookBadgeLabel = when (bookHud.phaseStatus) {
             BookPhaseStatus.IN_BOOK -> "In Book"
             BookPhaseStatus.OUT_OF_BOOK -> "Out of Book"
+            BookPhaseStatus.MIDDLEGAME -> "Middlegame"
+            BookPhaseStatus.ENDGAME -> "Endgame"
             BookPhaseStatus.STARTING -> "Opening"
         }
         val bookBadgeColor = when (bookHud.phaseStatus) {
             BookPhaseStatus.IN_BOOK -> pal.success
             BookPhaseStatus.OUT_OF_BOOK -> pal.warning
+            BookPhaseStatus.MIDDLEGAME -> pal.secondary
+            BookPhaseStatus.ENDGAME -> pal.primary
             BookPhaseStatus.STARTING -> pal.primary
         }
 
@@ -2593,6 +2599,7 @@ private fun LazyListScope.proDisplayTabItems(
     onToggleCandidatesPill: () -> Unit,
     onResetDisplaySettings: () -> Unit,
     onToggleBookIndicatorBar: () -> Unit,
+    onToggleShortcutsSheet: () -> Unit = {},
     onResetBookBarOffset: () -> Unit,
     onApplyDisplayProfile: (String) -> Unit = {},
     onSaveDisplayProfile: (String) -> Unit = {}
@@ -3415,6 +3422,59 @@ private fun LazyListScope.proDisplayTabItems(
                             onTogglePref { it.copy(liquidEvalBarEnabled = next, passedPawnRunwayEnabled = next) }
                         }
                     )
+                    ProRowDivider()
+                    ProSettingRow(
+                        title = if (bn) "হার্ডওয়্যার কিবোর্ড শর্টকাট (Pad / PC)" else "Hardware Keyboard Shortcuts (Pad / PC)",
+                        description = if (bn) "Alt+B বট, Alt+T টার্বো, Alt+[ / ] ইলো, F1 গাইড (OnePlus Pad 4)"
+                            else "Alt+B Bot, Alt+T Turbo, Alt+[/] Elo, F1 Guide (OnePlus Pad 4)",
+                        icon = Icons.Rounded.Tune,
+                        iconTint = pal.primary,
+                        checked = state.prefs.keyboardShortcutsEnabled,
+                        guide = SettingGuideInfo(
+                            howItWorks = "এক্সটার্নাল কিবোর্ড থেকে বট অন/অফ (Alt+B / F2), বুলেট টার্বো (Alt+T / F3), Maia Elo ±50 (Alt+]/[) ও ট্র্যাপ রাডার (Alt+R) কন্ট্রোল করা যায়।",
+                            bestSetting = "OnePlus Pad 4-এ কিবোর্ড কানেক্ট থাকলে ON রাখুন।",
+                            avoidSetting = "কিবোর্ড শর্টকাট পুরোপুরি বন্ধ রাখতে চাইলে OFF করুন।"
+                        ),
+                        onToggle = {
+                            val next = !state.prefs.keyboardShortcutsEnabled
+                            onTogglePref { it.copy(keyboardShortcutsEnabled = next) }
+                        }
+                    )
+                    if (state.prefs.keyboardShortcutsEnabled) {
+                        ProSettingRow(
+                            title = if (bn) "সিঙ্গেল-কী ফাস্ট শর্টকাট মোড" else "Single-Key Fast Shortcut Mode",
+                            description = if (bn) "Alt ছাড়াই B/T/[/] চাপলে কাজ করবে (প্যানেল খোলা থাকলে অটো পজ)"
+                                else "Press B/T/[/] without Alt (auto-paused when panel open)",
+                            icon = Icons.Rounded.Tune,
+                            iconTint = pal.secondary,
+                            checked = state.prefs.keyboardSingleKeyMode,
+                            onToggle = {
+                                val next = !state.prefs.keyboardSingleKeyMode
+                                onTogglePref { it.copy(keyboardSingleKeyMode = next) }
+                            }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(pal.primary.copy(alpha = 0.12f))
+                                .clickable { onToggleShortcutsSheet() }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (bn) "⌨ সব কিবোর্ড শর্টকাট দেখুন (F1 / Alt+/)" else "⌨ View All Keyboard Shortcuts (F1 / Alt+/)",
+                                style = mvType.caption,
+                                color = pal.primary
+                            )
+                            Text(
+                                text = "F1",
+                                style = mvType.numericCaption,
+                                color = pal.primary
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -4048,7 +4108,7 @@ private fun LazyListScope.proBotTabItems(
                 ProSectionCard(
                     heading = if (bn) "হিউম্যান রিয়েলিজম v2 (পারসোনা ও সাইকোলজি)" else "Human Realism v2 (Persona & Psychology)",
                     headerAction = {
-                        MvBadge("v31.5", pal.primary)
+                        MvBadge("v32.0", pal.primary)
                     }
                 ) {
                     ProMiniLabel(if (bn) "প্লেয়ার পারসোনা (খেলার স্বভাব)" else "Player Persona (Playing Style)")
@@ -4102,17 +4162,17 @@ private fun LazyListScope.proBotTabItems(
                     }
                     ProRowDivider()
                     ProCompactSlider(
-                        label = if (bn) "গেম-টু-গেম ফর্ম ভ্যারিয়েন্স (±${state.prefs.perGameFormVariancePct}%)"
-                            else "Per-Game Form Variance (±${state.prefs.perGameFormVariancePct}%)",
-                        value = state.prefs.perGameFormVariancePct,
+                        label = if (bn) "গেম-টু-গেম ফর্ম ভ্যারিয়েন্স (±${state.prefs.perGameFormVariancePct.coerceIn(0, 3)}%)"
+                            else "Per-Game Form Variance (±${state.prefs.perGameFormVariancePct.coerceIn(0, 3)}%)",
+                        value = state.prefs.perGameFormVariancePct.coerceIn(0, 3),
                         minValue = 0,
-                        maxValue = 6,
+                        maxValue = 3,
                         step = 1,
                         valueSuffix = "%",
                         accent = pal.primary,
-                        infoNote = if (bn) "0% = প্রতি গেমে একদম একই · 4% = মানুষের মতো স্বাভাবিক 'ভালো দিন / খারাপ দিন'"
-                            else "0% = identical every game · 4% = realistic human 'good game / off game' spread",
-                        onValueChange = { v -> onTogglePref { it.copy(perGameFormVariancePct = v) } },
+                        infoNote = if (bn) "0% = স্থির · 2% = ব্যালেন্সড মানুষী ভ্যারিয়েন্স (৯০%+ স্পাইক আটকাতে সর্বোচ্চ ±3%)"
+                            else "0% = steady · 2% = balanced human spread (capped at ±3% to prevent 90%+ spikes)",
+                        onValueChange = { v -> onTogglePref { it.copy(perGameFormVariancePct = v.coerceIn(0, 3)) } },
                         onFinished = {}
                     )
                     ProRowDivider()

@@ -176,6 +176,8 @@ internal fun MovableBookIndicatorBar(
         targetValue = when (bookHud.phaseStatus) {
             BookPhaseStatus.IN_BOOK -> pal.success
             BookPhaseStatus.OUT_OF_BOOK -> pal.warning
+            BookPhaseStatus.MIDDLEGAME -> pal.secondary
+            BookPhaseStatus.ENDGAME -> pal.primary
             BookPhaseStatus.STARTING -> pal.primary
         },
         animationSpec = tween(260),
@@ -183,7 +185,9 @@ internal fun MovableBookIndicatorBar(
     )
     val phaseBadgeText = when (bookHud.phaseStatus) {
         BookPhaseStatus.IN_BOOK -> if (uiLanguageBn) "বুক" else "IN BOOK"
-        BookPhaseStatus.OUT_OF_BOOK -> if (uiLanguageBn) "আউট" else "OUT OF BOOK"
+        BookPhaseStatus.OUT_OF_BOOK -> if (uiLanguageBn) "নতুন লাইন" else "OUT OF BOOK"
+        BookPhaseStatus.MIDDLEGAME -> if (uiLanguageBn) "মিডলগেম" else "MIDGAME"
+        BookPhaseStatus.ENDGAME -> if (uiLanguageBn) "এন্ডগেম" else "ENDGAME"
         BookPhaseStatus.STARTING -> if (uiLanguageBn) "প্রস্তুত" else "READY"
     }
 
@@ -390,6 +394,16 @@ internal fun MovableBookIndicatorBar(
                             } else {
                                 append(if (uiLanguageBn) "বুক থেকে বের হয়েছে · চাল $outNum ($outCol)" else "Left Opening Book at Move $outNum ($outCol)")
                             }
+                        }
+                        BookPhaseStatus.MIDDLEGAME -> {
+                            val lastCol = if (bookHud.lastMoverIsWhite == true) (if (uiLanguageBn) "সাদা" else "White") else (if (uiLanguageBn) "কালো" else "Black")
+                            val mvStr = if (bookHud.lastMoveSan.isNotBlank()) "M${bookHud.lastMoveNumber} ${bookHud.lastMoveSan} ($lastCol)" else "M${bookHud.lastMoveNumber}"
+                            append(if (uiLanguageBn) "মিডলগেম যুদ্ধ · $mvStr" else "Middlegame Phase · $mvStr")
+                        }
+                        BookPhaseStatus.ENDGAME -> {
+                            val lastCol = if (bookHud.lastMoverIsWhite == true) (if (uiLanguageBn) "সাদা" else "White") else (if (uiLanguageBn) "কালো" else "Black")
+                            val mvStr = if (bookHud.lastMoveSan.isNotBlank()) "M${bookHud.lastMoveNumber} ${bookHud.lastMoveSan} ($lastCol)" else "M${bookHud.lastMoveNumber}"
+                            append(if (uiLanguageBn) "এন্ডগেম টেকনিক · $mvStr" else "Endgame Phase · $mvStr")
                         }
                     }
                 }

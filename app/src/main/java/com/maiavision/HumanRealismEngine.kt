@@ -42,11 +42,11 @@ internal enum class HumanPersona(
     val formSpreadPct: Float,
     val bookDepthDelta: Int
 ) {
-    BALANCED("Balanced Human", 0.035f, 0.025f, 1.00f, 5.0f, 0),
-    CLUB_TACTICIAN("Club Tactician", 0.015f, 0.045f, 1.12f, 6.5f, -1),
-    SOLID_POSITIONAL("Solid Positional", 0.050f, 0.015f, 0.94f, 3.8f, 2),
-    FAST_BLITZER("Fast Blitzer", 0.030f, 0.040f, 0.90f, 7.0f, -2),
-    ENDGAME_GRINDER("Endgame Grinder", 0.060f, 0.020f, 1.02f, 4.0f, 1);
+    BALANCED("Balanced Human", 0.016f, 0.012f, 1.00f, 2.2f, 0),
+    CLUB_TACTICIAN("Club Tactician", 0.008f, 0.022f, 1.05f, 2.8f, -1),
+    SOLID_POSITIONAL("Solid Positional", 0.022f, 0.008f, 0.96f, 2.0f, 1),
+    FAST_BLITZER("Fast Blitzer", 0.014f, 0.020f, 0.92f, 3.0f, -2),
+    ENDGAME_GRINDER("Endgame Grinder", 0.025f, 0.010f, 1.00f, 2.0f, 1);
 
     companion object {
         fun fromName(raw: String?): HumanPersona =
@@ -83,24 +83,26 @@ internal data class GameRealismSession(
     fun effectiveTempMultiplier(): Float {
         var mult = 1.0f
         if (tiltPliesRemaining > 0) mult += 0.14f
-        if (flowStreak >= 4) mult -= 0.08f
-        return mult.coerceIn(0.85f, 1.25f)
+        // Gentle flow nudge (-3% max, floor 0.94f) prevents runaway 90%+ accuracy streaks
+        if (flowStreak >= 4) mult -= 0.03f
+        return mult.coerceIn(0.94f, 1.22f)
     }
 
     companion object {
         fun startNew(
             persona: HumanPersona = HumanPersona.BALANCED,
             random: kotlin.random.Random = kotlin.random.Random.Default,
-            maxVariancePct: Int = 6
+            maxVariancePct: Int = 2
         ): GameRealismSession {
-            val bound = maxVariancePct.coerceIn(0, 6)
+            // Balanced human variance cap: 0..3% (upward form capped at +2% to prevent 90%+ spikes)
+            val bound = maxVariancePct.coerceIn(0, 3)
             if (bound == 0) return GameRealismSession(persona = persona, gameFormOffsetPct = 0)
-            // Box-Muller approximate Gaussian clamped to [-bound, +bound]
             val u1 = random.nextDouble().coerceIn(1e-6, 0.999999)
             val u2 = random.nextDouble()
             val z = kotlin.math.sqrt(-2.0 * kotlin.math.ln(u1)) * kotlin.math.cos(2.0 * kotlin.math.PI * u2)
             val spread = minOf(persona.formSpreadPct.toDouble(), bound.toDouble())
-            val offset = (z * (spread / 2.0)).toInt().coerceIn(-bound, bound)
+            val upCap = minOf(bound, 2)
+            val offset = (z * (spread / 2.0)).toInt().coerceIn(-bound, upCap)
             return GameRealismSession(persona = persona, gameFormOffsetPct = offset)
         }
     }

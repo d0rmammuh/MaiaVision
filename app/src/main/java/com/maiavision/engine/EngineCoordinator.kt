@@ -310,18 +310,18 @@ class EngineCoordinator(
                 }
             } else 0
             val personaTradeBias = when (prefs.humanPersona) {
-                "CLUB_TACTICIAN" -> 0.015f
-                "SOLID_POSITIONAL" -> 0.050f
-                "FAST_BLITZER" -> 0.030f
-                "ENDGAME_GRINDER" -> 0.060f
-                else -> 0.035f
+                "CLUB_TACTICIAN" -> 0.008f
+                "SOLID_POSITIONAL" -> 0.022f
+                "FAST_BLITZER" -> 0.014f
+                "ENDGAME_GRINDER" -> 0.025f
+                else -> 0.016f
             }
             val personaSwindleBias = when (prefs.humanPersona) {
-                "CLUB_TACTICIAN" -> 0.045f
-                "SOLID_POSITIONAL" -> 0.015f
-                "FAST_BLITZER" -> 0.040f
-                "ENDGAME_GRINDER" -> 0.020f
-                else -> 0.025f
+                "CLUB_TACTICIAN" -> 0.022f
+                "SOLID_POSITIONAL" -> 0.008f
+                "FAST_BLITZER" -> 0.020f
+                "ENDGAME_GRINDER" -> 0.010f
+                else -> 0.012f
             }
             val outcome = maiaEngine.refineWithHumanLookaheadDetailed(
                 board = board,

@@ -184,6 +184,7 @@ internal fun WebStudioHudOverlay(
     onSaveBookBarOffset: (Float, Float) -> Unit,
     onResetBookBarOffset: () -> Unit,
     onToggleBookIndicatorBar: () -> Unit,
+    onToggleShortcutsSheet: () -> Unit = {},
     onRunSystemSelfCheck: () -> Unit = {},
     onCopyFen: () -> Unit = {},
     onShowBestDefense: () -> Unit = {},
@@ -386,6 +387,114 @@ internal fun WebStudioHudOverlay(
                 )
             } else {
                 LaunchedEffect(Unit) { onReportOverlayBounds("book", null) }
+            }
+
+            // v32.0 Live Floating Hardware Keyboard Shortcut Toast Pill
+            AnimatedVisibility(
+                visible = !state.shortcutToastText.isNullOrBlank(),
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(220)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 14.dp)
+            ) {
+                val toastLabel = state.shortcutToastText.orEmpty()
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = mvPalette.cardSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.2.dp, mvPalette.primary.copy(alpha = 0.72f)),
+                    shadowElevation = 12.dp
+                ) {
+                    Text(
+                        text = toastLabel,
+                        color = mvPalette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // v32.0 Hardware Keyboard Shortcuts Cheat Sheet Modal (F1 / Alt+/)
+            AnimatedVisibility(
+                visible = state.showShortcutsSheet,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(140)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(mvPalette.scrim.copy(alpha = 0.56f))
+                        .pointerInput(Unit) { detectTapGestures(onTap = { onToggleShortcutsSheet() }) }
+                        .isolateOverlayTouches(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = mvPalette.cardSurface.copy(alpha = 0.97f),
+                        border = BorderStroke(1.dp, mvPalette.primary.copy(alpha = 0.45f)),
+                        shadowElevation = 16.dp,
+                        modifier = Modifier
+                            .widthIn(min = 290.dp, max = 440.dp)
+                            .padding(20.dp)
+                            .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (state.uiLanguageBn) "⌨ কিবোর্ড শর্টকাট (OnePlus Pad / PC)" else "⌨ Keyboard Shortcuts (Pad / PC)",
+                                    color = mvPalette.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "ESC / F1",
+                                    color = mvPalette.primary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(mvPalette.primary.copy(alpha = 0.14f))
+                                        .clickable { onToggleShortcutsSheet() }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            HardwareShortcutAction.entries.forEach { act ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (state.uiLanguageBn) act.titleBn else act.titleEn,
+                                        color = mvPalette.textSecondary,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = act.shortcutLabel,
+                                        color = mvPalette.primary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(mvPalette.elevatedSurface)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Full-viewport touch-isolating backdrop scrim whenever ProSettingsDrawer is open
@@ -786,6 +895,7 @@ internal fun WebStudioHudOverlay(
                         onToggleFlip = onToggleFlip,
                         onForceSync = onForceSync,
                         onToggleBookIndicatorBar = onToggleBookIndicatorBar,
+                onToggleShortcutsSheet = onToggleShortcutsSheet,
                         onResetBookBarOffset = onResetBookBarOffset,
                         onRunSystemSelfCheck = onRunSystemSelfCheck,
                         onCopyFen = onCopyFen,

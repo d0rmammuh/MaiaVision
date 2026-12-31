@@ -1100,8 +1100,12 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             }
         }
         if (!prefs.stealthDotMode) {
-            activeTrapGuidance?.let { drawTrapGuidance(canvas, it, sqSize) }
-                ?: activeOpeningTrap?.let { drawOpeningTrapGuide(canvas, it, sqSize) }
+            if (activeOpeningTrap?.isDefense == true) {
+                activeOpeningTrap?.let { drawOpeningTrapGuide(canvas, it, sqSize) }
+            } else {
+                activeTrapGuidance?.let { drawTrapGuidance(canvas, it, sqSize) }
+                    ?: activeOpeningTrap?.let { drawOpeningTrapGuide(canvas, it, sqSize) }
+            }
         }
 
         val visibleMaia = if (showMultiPv && !isTimeScramble) {
@@ -2467,6 +2471,17 @@ internal class WebBoardArrowView(context: Context) : View(context) {
 
         trap.avoidMove?.let { avoidMove ->
             drawEnhancedSquareHighlight(canvas, avoidMove.to, sqW, sqH, cachedThreatColor, SquareHighlightKind.DANGER_CHECK)
+            if (prefs.trapRadarFxEnabled && !prefs.batterySaverAnimations) {
+                val (ax, ay) = squareCenter(avoidMove.to)
+                val rPhase = livePhase(1500f)
+                val lockR = sqSize * (0.34f + 0.07f * kotlin.math.sin(rPhase * 6.28318f))
+                microFxPaint.color = Color.argb(235, 248, 113, 113)
+                microFxPaint.strokeWidth = (sqSize * 0.036f).coerceIn(2f, 4f)
+                canvas.drawLine(ax - lockR, ay, ax - lockR * 0.45f, ay, microFxPaint)
+                canvas.drawLine(ax + lockR * 0.45f, ay, ax + lockR, ay, microFxPaint)
+                canvas.drawLine(ax, ay - lockR, ax, ay - lockR * 0.45f, microFxPaint)
+                canvas.drawLine(ax, ay + lockR * 0.45f, ax, ay + lockR, microFxPaint)
+            }
             if (prefs.showEvalTags) {
                 val (ax, ay) = squareCenter(avoidMove.to)
                 drawSingleTagPill(
@@ -2482,6 +2497,17 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         val trapMove = trap.move
         if (trapMove != null) {
             drawEnhancedSquareHighlight(canvas, trapMove.to, sqW, sqH, trapColor, SquareHighlightKind.TACTICAL_TRAP)
+            if (prefs.trapRadarFxEnabled && !prefs.batterySaverAnimations && (isSetup || trap.kind == TrapKind.BOOK_TRAP)) {
+                val (tx, ty) = squareCenter(trapMove.to)
+                val rPhase = livePhase(1400f)
+                val lockR = sqSize * (0.30f + 0.06f * kotlin.math.sin(rPhase * 6.28318f))
+                microFxPaint.color = Color.argb(225, 251, 191, 36)
+                microFxPaint.strokeWidth = (sqSize * 0.032f).coerceIn(1.8f, 3.6f)
+                canvas.drawLine(tx - lockR, ty, tx - lockR * 0.48f, ty, microFxPaint)
+                canvas.drawLine(tx + lockR * 0.48f, ty, tx + lockR, ty, microFxPaint)
+                canvas.drawLine(tx, ty - lockR, tx, ty - lockR * 0.48f, microFxPaint)
+                canvas.drawLine(tx, ty + lockR * 0.48f, tx, ty + lockR, microFxPaint)
+            }
             drawCustomArrow(
                 canvas = canvas,
                 move = trapMove,

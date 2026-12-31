@@ -148,9 +148,9 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v31.5",
+                        "v32.0",
                         initiallyOpen = true,
-                        details = "v31.5 — Full-Game Dynamic Trap Engine, Human Realism v2 UI & 144Hz GPU AGSL Display FX Suite: " +
+                        details = "v32.0 — Full-Game Dynamic Trap Engine, Human Realism v2 UI & 144Hz GPU AGSL Display FX Suite: " +
                             "1) Native ARM64 Stockfish 17 + Rust u64 Bitboard Core (libmaia_core.so) with 100% preserved Eloholic Game Review accuracy, permanent SQLite Games Library, Chess.com/Lichess importers, and 3-tab Stats Hub. " +
                             "2) Deep 193-Line Transposition-Aware ECO Opening Book (100% verified legal moves) with White & Black side-by-side Book HUD theory moves. " +
                             "3) Full-Game Dynamic Chess Trap Engine (TacticalTrapAnalyzer): Poisoned-Piece/Bait Trap alerts with no 24-ply cutoff + Maia-powered 'Place a Trap' detector. " +

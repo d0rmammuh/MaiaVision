@@ -2,11 +2,11 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered exclusively by **Maia-3 ONNX** inside a Liquid Glass interface.
 
-> **Latest Release:** `v31.5` • **Author:** `@Dormammuh`
+> **Latest Release:** `v32.0` • **Author:** `@Dormammuh`
 
 ## Key Features
 
-- **v31.5 — Native ARM64 SF17 + Rust Core, Dynamic Trap Engine, Human Realism v2 & 144Hz GPU AGSL Display FX**
+- **v32.0 — Native ARM64 SF17 + Rust Core, Dynamic Trap Engine, Human Realism v2 & 144Hz GPU AGSL Display FX**
   - **10 Next-Gen Display FX & GPU AGSL Shaders (Android 13+ 144Hz):** Replaced circular King Check blinking with sharp non-circular AGSL shaders (`Laser Frame`, `Diamond`, `Radar Sweep`), added a 100% distinct Royal Gold-Violet **Unique Checkmate FX** (`Crown Burst`, `Gold Shatter`, `Royal Halo` + `♔ CHECKMATE #`), **Forced Mate in 1–6 Spotlight**, **AGSL Flowing Energy Arrows**, **Pin/Fork/Skewer Laser Rays**, **King Danger Thermal Aura**, **Brilliant/Blunder & Capture Sparks**, **Cinema Focus Dimming**, **Liquid Mercury Eval Bar**, **Passed Pawn Runway Chevrons**, **1-Tap Ambient Board Theme Sync**, and an **Interactive 2×2 Live FX Preview Box** directly inside the Display tab.
   - **Full-Game Dynamic Chess Trap Engine (`TacticalTrapAnalyzer`):** Detects Poisoned-Piece / Bait Traps across Opening, Middlegame & Endgame (no 24-ply cutoff) plus Maia-powered **"Place a Trap"** opportunities.
   - **Human Realism v2 Studio UI (with `i` Guides):** Customizable **Player Persona** (`Balanced`, `Tactician`, `Solid`, `Blitzer`, `Endgame`), **Per-Game Form Variance (±0–6%)**, **Tilt & Flow Momentum**, and **CCT Lookahead & Psychology Bias**.

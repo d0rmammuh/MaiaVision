@@ -28,7 +28,9 @@ internal data class ArrowColorPalette(
 internal enum class BookPhaseStatus {
     STARTING,
     IN_BOOK,
-    OUT_OF_BOOK
+    OUT_OF_BOOK,
+    MIDDLEGAME,
+    ENDGAME
 }
 
 internal data class BookMoveHudState(
@@ -294,6 +296,10 @@ internal data class WebHudUiState(
     val antiTiltWarning: String? = null,
     val botTiltStateNote: String? = null,
     val showBookIndicatorBar: Boolean = true,
+    val keyboardShortcutsEnabled: Boolean = true,
+    val keyboardSingleKeyMode: Boolean = false,
+    val shortcutToastText: String? = null,
+    val showShortcutsSheet: Boolean = false,
     val realismSnapshot: HumanRealismSnapshot = HumanRealismSnapshot(),
     val systemHealthItems: List<SystemHealthItem> = emptyList(),
     val lastSelfCheckSummary: String? = null,

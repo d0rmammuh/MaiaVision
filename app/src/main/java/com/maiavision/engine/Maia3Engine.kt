@@ -1037,17 +1037,18 @@ class Maia3Engine : AutoCloseable {
             // v30.2 CCT-weighted human lookahead: humans calculate Checks/Captures/Threats sharply,
             // while quiet moves lean slightly more on Maia's natural human policy.
             val effectivePolicyWeight = if (cctAndPsychBiasEnabled) {
-                if (isForcingCct) (policyWeightPct - 8).coerceIn(35, 85)
-                else (policyWeightPct + 7).coerceIn(45, 90)
+                // Balanced CCT weight (-3/+5, floor 45) keeps Maia human instead of spiking into 90%+ engine precision
+                if (isForcingCct) (policyWeightPct - 3).coerceIn(45, 85)
+                else (policyWeightPct + 5).coerceIn(50, 90)
             } else {
-                policyWeightPct.coerceIn(40, 90)
+                policyWeightPct.coerceIn(45, 90)
             }
             val valScore = ourFinalValue[idx]
-            // v31.0 Human Simplification & Swindle psychology (controlled by Persona & toggle; zero effect on review accuracy)
+            // v32.0 Balanced Human Simplification & Swindle psychology (subtle style shift without 90%+ spikes)
             val psychBias = if (cctAndPsychBiasEnabled) when {
-                valScore > 0.78f && isCaptureOrPromo -> tradeBiasWhenWinning
-                valScore < 0.25f && isCaptureOrPromo -> -swindleBiasWhenLosing
-                isEndgame && rec.move.promotion != null -> 0.035f
+                valScore > 0.80f && isCaptureOrPromo -> tradeBiasWhenWinning
+                valScore < 0.24f && isCaptureOrPromo -> -swindleBiasWhenLosing
+                isEndgame && rec.move.promotion != null -> 0.015f
                 else -> 0.0f
             } else 0.0f
             val combined = (MaiaScoringPolicy.blendCandidate(

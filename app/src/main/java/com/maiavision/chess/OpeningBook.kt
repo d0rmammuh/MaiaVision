@@ -22,7 +22,169 @@ object OpeningBook {
         val uci: String,
         val weight: Int,
         val resultingName: String,
-        val resultingEco: String
+        val resultingEco: String,
+
+        // ═══════════════════════════════════════════════════════════════════
+        // v32.0 EXPANDED ECO A00-E99 & CLUB/ONLINE THEORY LINES
+        // ═══════════════════════════════════════════════════════════════════
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d3 d7d6 e1g1 a7a6 a2a4", "C54", "Italian Game", "Giuoco Piano Modern"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d3 a7a6 e1g1 d7d6", "C54", "Italian Game", "Giuoco Piano a6"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 d2d3 g8f6 c2c3 d7d6", "C50", "Italian Game", "Giuoco Pianissimo"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 e1g1 g8f6 d2d3 d7d6 c1g5", "C50", "Italian Game", "Giuoco Pianissimo Pin"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 b1c3 g8f6 d2d3 d7d6", "C50", "Italian Game", "Four Knights Italian"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 d7d6 d2d4 e5d4 c3d4 c5b6", "C53", "Italian Game", "Giuoco Piano Bb6"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d3 f8e7 e1g1 e8g8", "C55", "Italian Game", "Two Knights Quiet"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 b1c3 f6e4", "C55", "Italian Game", "Center Fork Trick"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d4 e5d4 e4e5 d7d5 c4b5 f6e4", "C56", "Italian Game", "Two Knights Main"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 d7d6", "C50", "Italian Game", "Semi-Italian Defense"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 h7h6", "C50", "Italian Game", "Anti-Ng5 Defense"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 b7b5 a4b3 f8c5", "C78", "Ruy Lopez", "Arkhangelsk Defense"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 b7b5 a4b3 c8b7", "C78", "Ruy Lopez", "Modern Arkhangelsk"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 d2d3 b7b5 a4b3 f8e7", "C77", "Ruy Lopez", "Anderssen Variation"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 d7d6", "C71", "Ruy Lopez", "Modern Steinitz"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 b7b5 a4b3 c6a5", "C70", "Ruy Lopez", "Norwegian Defense"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 e1g1 f6e4 d2d4 f8e7 d1e2 e4d6", "C67", "Ruy Lopez", "Berlin Endgame Prep"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 d2d3 f8c5 c2c3 e8g8", "C65", "Ruy Lopez", "Anti-Berlin Classical"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 f8b4", "C60", "Ruy Lopez", "Alapin Defense"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1b5 g7g6", "C60", "Ruy Lopez", "Fianchetto Defense"),
+        Entry("e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 g8f6 d4c6 b7c6 e4e5 d8e7", "C45", "Scotch Game", "Mieses Variation"),
+        Entry("e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 f8c5 c1e3 d8f6 c2c3 g8e7", "C45", "Scotch Game", "Classical Main"),
+        Entry("e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 d8h4", "C45", "Scotch Game", "Steinitz Variation"),
+        Entry("e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f1c4 f8c5 c2c3 g8f6", "C44", "Scotch Gambit", "Main Line"),
+        Entry("e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 c2c3", "C44", "Göring Gambit"),
+        Entry("e2e4 e7e5 g1f3 b8c6 b1c3", "C46", "Three Knights Opening"),
+        Entry("e2e4 e7e5 g1f3 b8c6 b1c3 f8b4", "C46", "Three Knights", "Winawer"),
+        Entry("e2e4 e7e5 g1f3 b8c6 b1c3 g8f6 f1c4", "C47", "Four Knights", "Italian Variation"),
+        Entry("e2e4 e7e5 g1f3 b8c6 b1c3 g8f6 f1b5 f8b4 e1g1 e8g8 d2d3 d7d6", "C49", "Four Knights", "Symmetrical Spanish"),
+        Entry("e2e4 e7e5 g1f3 b8c6 b1c3 g8f6 d2d4 e5d4 f3d4 f8b4", "C47", "Four Knights", "Scotch Main"),
+        Entry("e2e4 e7e5 g1f3 b8c6 b1c3 g8f6 f3e5", "C47", "Four Knights", "Halloween Gambit"),
+        Entry("e2e4 e7e5 g1f3 b8c6 c2c3 g8f6 d2d4 f6e4 d4d5", "C44", "Ponziani Opening", "Jaenisch Counterattack"),
+        Entry("e2e4 e7e5 g1f3 b8c6 c2c3 d7d5", "C44", "Ponziani Opening", "Center Counter"),
+        Entry("e2e4 e7e5 g1f3 g8f6 f3e5 d7d6 e5f3 f6e4 d2d4 d6d5 f1d3 f8d6 e1g1 e8g8", "C42", "Petrov's Defense", "Classical Main"),
+        Entry("e2e4 e7e5 g1f3 g8f6 f3e5 d7d6 e5f3 f6e4 b1c3 e4c3 d2c3", "C42", "Petrov's Defense", "Nimzowitsch Attack"),
+        Entry("e2e4 e7e5 g1f3 g8f6 b1c3 b8c6", "C47", "Petrov Three Knights"),
+        Entry("e2e4 e7e5 g1f3 d7d6 d2d4 e5d4 f3d4 g8f6 b1c3 f8e7", "C41", "Philidor Defense", "Exchange Variation"),
+        Entry("e2e4 e7e5 g1f3 f7f5", "C40", "Latvian Gambit"),
+        Entry("e2e4 e7e5 g1f3 d7d5", "C40", "Elephant Gambit"),
+        Entry("e2e4 e7e5 g1f3 f7f6", "C40", "Damiano Defense"),
+        Entry("e2e4 e7e5 b1c3 g8f6 f2f4 d7d5 f4e5 f6e4", "C29", "Vienna Gambit", "Main Line"),
+        Entry("e2e4 e7e5 b1c3 g8f6 g2g3", "C25", "Vienna Game", "Mieses Variation"),
+        Entry("e2e4 e7e5 b1c3 b8c6 f2f4 e5f4", "C25", "Vienna Gambit", "Hamppe-Muzio"),
+        Entry("e2e4 e7e5 b1c3 f8c5", "C25", "Vienna Game", "Anderssen Defense"),
+        Entry("e2e4 e7e5 f1c4 g8f6 d2d3 b8c6", "C24", "Bishop's Opening", "Berlin Classical"),
+        Entry("e2e4 e7e5 f1c4 f8c5", "C23", "Bishop's Opening", "Boi Variation"),
+        Entry("e2e4 e7e5 d2d4 e5d4 d1d4 b8c6 d4e3", "C22", "Center Game", "Paulsen Attack"),
+        Entry("e2e4 e7e5 d2d4 e5d4 c2c3", "C21", "Danish Gambit"),
+        Entry("e2e4 e7e5 d2d4 e5d4 c2c3 d4c3 f1c4 c3b2 c1b2", "C21", "Danish Gambit", "Accepted"),
+        Entry("e2e4 e7e5 d1h5", "C20", "Wayward Queen Attack"),
+        Entry("e2e4 e7e5 d1h5 b8c6 f1c4 g7g6 h5f3 g8f6", "C20", "Wayward Queen", "Main Defense"),
+        Entry("e2e4 e7e5 f2f4 e5f4 g1f3 g7g5", "C37", "King's Gambit Accepted", "Kieseritzky / Muzio"),
+        Entry("e2e4 e7e5 f2f4 e5f4 f1c4", "C33", "King's Gambit Accepted", "Bishop's Gambit"),
+        Entry("e2e4 e7e5 f2f4 e5f4 g1f3 d7d5", "C36", "King's Gambit Accepted", "Modern Defense"),
+        Entry("e2e4 c7c5 c2c3 g8f6 e4e5 f6d5 d2d4 c5d4 g1f3", "B22", "Sicilian Defense", "Alapin Nf6 Main"),
+        Entry("e2e4 c7c5 c2c3 d7d5 e4d5 d8d5 d2d4 g8f6 g1f3", "B22", "Sicilian Defense", "Alapin d5 Main"),
+        Entry("e2e4 c7c5 f2f4", "B21", "Sicilian Defense", "McDonnell / Grand Prix"),
+        Entry("e2e4 c7c5 d2d4 c5d4 c2c3 d4c3 b1c3 b8c6 g1f3", "B21", "Sicilian Defense", "Smith-Morra Accepted"),
+        Entry("e2e4 c7c5 d2d4 c5d4 d1d4 b8c6", "B21", "Sicilian Defense", "Center Capture"),
+        Entry("e2e4 c7c5 g1f3 b8c6 f1b5 g7g6 e1g1 f8g7", "B31", "Sicilian Defense", "Rossolimo g6"),
+        Entry("e2e4 c7c5 g1f3 b8c6 f1b5 e7e6", "B30", "Sicilian Defense", "Rossolimo e6"),
+        Entry("e2e4 c7c5 g1f3 d7d6 f1b5 c8d7 b5d7 d8d7", "B52", "Sicilian Defense", "Moscow Bd7"),
+        Entry("e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 g7g6 c1e3 f8g7 f2f3 e8g8 d1d2 b8c6", "B76", "Sicilian Defense", "Dragon Yugoslav Attack"),
+        Entry("e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g7g6 c2c4", "B36", "Sicilian Defense", "Maróczy Bind"),
+        Entry("e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 e7e5", "B32", "Sicilian Defense", "Kalashnikov Variation"),
+        Entry("e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 e7e6", "B45", "Sicilian Defense", "Taimanov Variation"),
+        Entry("e2e4 c7c5 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 b1c3 d7d6", "B80", "Sicilian Defense", "Scheveningen Variation"),
+        Entry("e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 c1e3 e7e5 d4b3 c8e6 f2f3", "B90", "Sicilian Defense", "Najdorf English Main"),
+        Entry("e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 f1c4", "B87", "Sicilian Defense", "Sozin Attack"),
+        Entry("e2e4 c7c5 g1f3 g8f6", "B29", "Sicilian Defense", "Nimzowitsch Variation"),
+        Entry("e2e4 c7c5 g1f3 g7g6", "B27", "Sicilian Defense", "Hyperaccelerated Dragon"),
+        Entry("e2e4 c7c5 f1c4", "B20", "Sicilian Defense", "Bowdler Attack"),
+        Entry("e2e4 c7c5 b2b4", "B20", "Sicilian Defense", "Wing Gambit"),
+        Entry("e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 c8d7", "C02", "French Defense", "Advance Euwe"),
+        Entry("e2e4 e7e6 d2d4 d7d5 e4d5 e6d5 c2c4", "C01", "French Defense", "Monte Carlo Variation"),
+        Entry("e2e4 e7e6 d2d4 d7d5 b1d2 c7c5", "C07", "French Defense", "Tarrasch Open"),
+        Entry("e2e4 e7e6 d2d4 d7d5 b1d2 g8f6 e4e5 f6d7 f1d3 c7c5 c2c3", "C05", "French Defense", "Tarrasch Closed"),
+        Entry("e2e4 e7e6 d2d4 d7d5 b1d2 d5e4 d2e4", "C03", "French Defense", "Tarrasch Rubinstein"),
+        Entry("e2e4 e7e6 d2d4 d7d5 b1c3 f8b4 e4e5 c7c5 a2a3 b4c3 b2c3 g8e7", "C18", "French Defense", "Winawer Poisoned Pawn"),
+        Entry("e2e4 e7e6 d2d4 d7d5 b1c3 g8f6 e4e5 f6d7 f2f4 c7c5 g1f3 b8c6", "C11", "French Defense", "Steinitz Variation"),
+        Entry("e2e4 e7e6 d2d4 d7d5 b1c3 d5e4 c3e4", "C10", "French Defense", "Rubinstein Variation"),
+        Entry("e2e4 e7e6 g1f3 d7d5 b1c3", "C00", "French Defense", "Two Knights"),
+        Entry("e2e4 e7e6 d2d3 d7d5 b1d2", "C00", "French Defense", "King's Indian Attack"),
+        Entry("e2e4 c7c6 d2d4 d7d5 e4e5 c8f5 h2h4", "B12", "Caro-Kann Defense", "Advance Tal Variation"),
+        Entry("e2e4 c7c6 d2d4 d7d5 e4d5 c6d5 f1d3 b8c6 c2c3", "B13", "Caro-Kann Defense", "Exchange Variation"),
+        Entry("e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 c8f5 e4g3 f5g6 h2h4 h7h6", "B18", "Caro-Kann Defense", "Classical Main Line"),
+        Entry("e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 b8d7 g1f3 g8f6", "B17", "Caro-Kann Defense", "Karpov Variation"),
+        Entry("e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 g8f6 e4f6 e7f6", "B15", "Caro-Kann Defense", "Tartakower Variation"),
+        Entry("e2e4 c7c6 g1f3 d7d5 b1c3 c8g4", "B11", "Caro-Kann Defense", "Two Knights Attack"),
+        Entry("e2e4 c7c6 b1c3 d7d5 g1f3", "B10", "Caro-Kann Defense", "Two Knights Setup"),
+        Entry("e2e4 c7c6 c2c4 d7d5", "B10", "Caro-Kann Defense", "Accelerated Panov"),
+        Entry("e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 d2d4 g8f6 g1f3 c7c6", "B01", "Scandinavian Defense", "Main Line Qa5"),
+        Entry("e2e4 d7d5 e4d5 d8d5 b1c3 d5d6 d2d4 g8f6 g1f3", "B01", "Scandinavian Defense", "Gubinsky-Melts Qd6"),
+        Entry("e2e4 d7d5 e4d5 d8d5 b1c3 d5d8 d2d4", "B01", "Scandinavian Defense", "Valencian Qd8"),
+        Entry("e2e4 d7d5 e4d5 g8f6 d2d4 f6d5 g1f3", "B01", "Scandinavian Defense", "Modern Nf6"),
+        Entry("e2e4 d7d5 e4d5 g8f6 c2c4 c7c6", "B01", "Scandinavian Defense", "Icelandic / Panov"),
+        Entry("e2e4 d7d6 d2d4 g8f6 b1c3 g7g6 f2f4 f8g7 g1f3 e8g8", "B09", "Pirc Defense", "Austrian Attack"),
+        Entry("e2e4 d7d6 d2d4 g8f6 b1c3 g7g6 c1e3 f8g7 d1d2", "B07", "Pirc Defense", "150 Attack"),
+        Entry("e2e4 g7g6 d2d4 f8g7 b1c3 d7d6", "B06", "Modern Defense", "Standard Setup"),
+        Entry("e2e4 g7g6 d2d4 f8g7 c2c4 d7d6", "B06", "Modern Defense", "Averbakh"),
+        Entry("e2e4 g8f6 e4e5 f6d5 d2d4 d7d6 g1f3 c8g4", "B05", "Alekhine's Defense", "Modern Main"),
+        Entry("e2e4 g8f6 e4e5 f6d5 c2c4 d5b6 d2d4 d7d6 f2f4", "B03", "Alekhine's Defense", "Four Pawns Attack"),
+        Entry("e2e4 g8f6 b1c3 d7d5", "B02", "Alekhine's Defense", "Scandinavian Variation"),
+        Entry("e2e4 b7b6 d2d4 c8b7", "B00", "Owen's Defense"),
+        Entry("e2e4 b8c6 d2d4 d7d5", "B00", "Nimzowitsch Defense"),
+        Entry("d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c4d5 e6d5 c1g5 c7c6 e2e3", "D35", "Queen's Gambit Declined", "Exchange Carlsbad"),
+        Entry("d2d4 d7d5 c2c4 e7e6 g1f3 g8f6 b1c3 d5c4", "D37", "Queen's Gambit Declined", "Vienna Variation"),
+        Entry("d2d4 d7d5 c2c4 e7e6 b1c3 c7c5", "D32", "Tarrasch Defense"),
+        Entry("d2d4 d7d5 c2c4 d5c4 e2e4", "D20", "Queen's Gambit Accepted", "Central Variation"),
+        Entry("d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 b1c3 d5c4 a2a4 c8f5", "D17", "Slav Defense", "Czech Variation"),
+        Entry("d2d4 d7d5 c2c4 c7c6 c4d5 c6d5 b1c3 g8f6 g1f3 b8c6", "D13", "Slav Defense", "Exchange Variation"),
+        Entry("d2d4 d7d5 c2c4 b8c6", "D07", "Chigorin Defense"),
+        Entry("d2d4 d7d5 c2c4 e7e5", "D08", "Albin Countergambit"),
+        Entry("d2d4 d7d5 c1f4 c7c5 e2e3 b8c6 c2c3", "D00", "London System", "Early c5"),
+        Entry("d2d4 g8f6 b1c3 d7d5 c1f4", "D00", "Jobava London System", "Nf6 Order"),
+        Entry("d2d4 d7d5 g1f3 g8f6 e2e3 e7e6 f1d3 c7c5 c2c3", "D05", "Colle System"),
+        Entry("d2d4 d7d5 g1f3 g8f6 e2e3 e7e6 f1d3 c7c5 b2b3", "D05", "Colle-Zukertort"),
+        Entry("d2d4 d7d5 g1f3 g8f6 c1g5", "D03", "Torre Attack", "d5 Line"),
+        Entry("d2d4 d7d5 e2e4 d5e4 b1c3 g8f6 f2f3", "D00", "Blackmar-Diemer Gambit"),
+        Entry("d2d4 d7d5 c1g5", "D00", "Levitsky / Hodgson Attack"),
+        Entry("d2d4 g8f6 c1f4 d7d5 e2e3 e7e6 g1f3", "D02", "London System", "Nf6 d5"),
+        Entry("d2d4 g8f6 c1g5 f6e4 g5f4", "A45", "Trompowsky Attack", "Classical Ne4"),
+        Entry("d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 f2f3 e8g8 c1e3", "E81", "King's Indian Defense", "Sämisch Variation"),
+        Entry("d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 f2f4 e8g8 g1f3", "E76", "King's Indian Defense", "Four Pawns Attack"),
+        Entry("d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 g1f3 d7d6 g2g3 e8g8 f1g2", "E62", "King's Indian Defense", "Fianchetto"),
+        Entry("d2d4 g8f6 c2c4 g7g6 b1c3 d7d5 g1f3 f8g7 d1b3", "D97", "Grünfeld Defense", "Russian System"),
+        Entry("d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 e2e3 e8g8 f1d3 d7d5 g1f3", "E53", "Nimzo-Indian Defense", "Rubinstein Main"),
+        Entry("d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 d1c2 e8g8 a2a3 b4c3 c2c3", "E32", "Nimzo-Indian Defense", "Classical Qc2"),
+        Entry("d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 f2f3", "E20", "Nimzo-Indian Defense", "Kmoch Variation"),
+        Entry("d2d4 g8f6 c2c4 e7e6 g1f3 b7b6 g2g3 c8a6", "E15", "Queen's Indian Defense", "Modern Ba6"),
+        Entry("d2d4 g8f6 c2c4 e7e6 g1f3 f8b4 c1d2", "E11", "Bogo-Indian Defense"),
+        Entry("d2d4 g8f6 c2c4 d7d6 b1c3 e7e5", "A54", "Old Indian Defense"),
+        Entry("d2d4 f7f5 c2c4 g8f6 g2g3 e7e6 f1g2 f8e7 g1f3 e8g8", "A84", "Dutch Defense", "Classical"),
+        Entry("d2d4 f7f5 c2c4 g8f6 g2g3 g7g6 f1g2 f8g7 g1f3", "A87", "Dutch Defense", "Leningrad"),
+        Entry("d2d4 f7f5 c2c4 e7e6 g2g3 g8f6 f1g2 d7d5", "A90", "Dutch Defense", "Stonewall"),
+        Entry("d2d4 e7e5 d4e5 b8c6 g1f3 d8e7", "A40", "Englund Gambit"),
+        Entry("d2d4 e7e6 c2c4 f8b4", "A40", "Keres / Kangaroo Defense"),
+        Entry("d2d4 g7g6 c2c4 f8g7 b1c3 d7d6", "A41", "Modern / KID Setup"),
+        Entry("c2c4 e7e5 b1c3 g8f6 g1f3 b8c6 g2g3 f8b4", "A29", "English Opening", "Four Knights"),
+        Entry("c2c4 e7e5 g2g3 g8f6 f1g2 d7d5 c4d5 f6d5", "A21", "English Opening", "Reversed Dragon"),
+        Entry("c2c4 c7c5 g1f3 g8f6 b1c3 b8c6 d2d4 c5d4 f3d4", "A34", "English Opening", "Symmetrical Four Knights"),
+        Entry("c2c4 g8f6 b1c3 e7e6 e2e4", "A16", "English Opening", "Mikenas-Carls"),
+        Entry("c2c4 g8f6 g1f3 e7e6 g2g3 d7d5 f1g2", "A13", "English Opening", "Agincourt / Catalan"),
+        Entry("c2c4 e7e6 g1f3 d7d5", "A13", "English Opening", "Agincourt Defense"),
+        Entry("g1f3 d7d5 g2g3 g8f6 f1g2 c7c6 e1g1", "A07", "King's Indian Attack"),
+        Entry("g1f3 d7d5 c2c4 d5c4", "A09", "Réti Opening", "Accepted"),
+        Entry("g1f3 d7d5 c2c4 d5d4", "A09", "Réti Opening", "Advance Variation"),
+        Entry("g1f3 d7d5 c2c4 e7e6 g2g3 g8f6 f1g2", "A09", "Réti Opening", "Classical"),
+        Entry("g1f3 g8f6 c2c4 g7g6 b1c3 f8g7", "A15", "Réti / English", "Anglo-Indian"),
+        Entry("g1f3 c7c5 c2c4", "A30", "Réti / Symmetrical English"),
+        Entry("g1f3 g8f6 g2g3 d7d5 f1g2", "A05", "King's Indian Attack", "Symmetrical"),
+        Entry("g2g3 d7d5 f1g2 e7e5", "A00", "Benko / Modern Fianchetto"),
+        Entry("b2b3 d7d5 c1b2 g8f6 e2e3", "A01", "Nimzo-Larsen Attack", "Classical"),
+        Entry("f2f4 d7d5 g1f3 g8f6 e2e3 g7g6", "A03", "Bird's Opening", "Dutch Reversed"),
+        Entry("f2f4 e7e5 f4e5 d7d6 e5d6 f8d6", "A02", "Bird's Opening", "From's Gambit"),
+        Entry("b1c3 d7d5 e2e4", "A00", "Dunst Opening"),
+        Entry("b2b4 e7e5 c1b2", "A00", "Polish / Orangutan Opening"),
+        Entry("g2g4 d7d5 f1g2", "A00", "Grob's Attack")
     )
 
     private data class Entry(
@@ -308,7 +470,7 @@ object OpeningBook {
                 val posKey = placementAndTurnKey(cursor)
                 val addW = if (depth == 0) 3 else 2
 
-                if (depth <= 14) {
+                if (depth <= 22) {
                     addTarget(prefixBuckets, prefix, uci, entry.displayTitle, entry.eco, addW)
                     addTarget(transNext, posKey, uci, entry.displayTitle, entry.eco, addW)
                 }
@@ -348,7 +510,7 @@ object OpeningBook {
     fun historyMatchesBoard(uciMoves: List<String>, board: ChessBoard): Boolean {
         return try {
             var cursor = ChessBoard.startingPosition()
-            for (uci in uciMoves.take(16)) {
+            for (uci in uciMoves.take(24)) {
                 val move = Move.fromUci(uci) ?: return false
                 cursor = cursor.applyMove(move)
             }
@@ -371,7 +533,7 @@ object OpeningBook {
         board: ChessBoard?,
         maxCount: Int = 3
     ): List<TheoryNextMove> {
-        if (uciMoves.size >= 16) return emptyList()
+        if (uciMoves.size >= 24) return emptyList()
         val prefix = uciMoves.joinToString(" ")
         val byPrefix = index.prefixNextMoves[prefix]
         val byTrans = if (board != null) index.transpositionNextMoves[placementAndTurnKey(board)] else null
@@ -484,7 +646,7 @@ object OpeningBook {
         if (exact != null) {
             return OpeningBookMatch(exact.eco, exact.opening, exact.variation)
         }
-        if (board != null && uciMoves.size <= 18) {
+        if (board != null && uciMoves.size <= 24) {
             val transposed = index.transpositionMatches[placementAndTurnKey(board)]
             if (transposed != null) return transposed
         }
@@ -500,7 +662,7 @@ object OpeningBook {
     /** True if the move sequence is on or continues within known opening book lines or matches a book transposition. */
     fun isPositionInBook(uciMoves: List<String>, board: ChessBoard? = null): Boolean {
         if (uciMoves.isEmpty()) return true
-        if (uciMoves.size > 16) return false
+        if (uciMoves.size > 24) return false
         val line = uciMoves.joinToString(" ")
         if (ENTRIES.any { it.uciPrefix == line || it.uciPrefix.startsWith("$line ") }) {
             return true
