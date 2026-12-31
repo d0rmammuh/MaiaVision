@@ -322,7 +322,9 @@ internal data class WebHudUiState(
     val reviewWindowOffsetX: Float = 0f,
     val reviewWindowOffsetY: Float = 0f,
     val activeDeviceProfileName: String = "Default",
-    val lastProfileAutoSaveMs: Long = 0L
+    val lastProfileAutoSaveMs: Long = 0L,
+    val trueHumanConfig: TrueHumanConfig = TrueHumanConfig(),
+    val trueHumanLiveStats: TrueHumanLiveStats = TrueHumanLiveStats()
 )
 
 internal enum class ReviewWindowSize(val shortLabel: String) {

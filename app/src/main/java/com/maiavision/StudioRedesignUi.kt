@@ -356,6 +356,7 @@ internal fun ProSettingsDrawer(
     onExportDeviceProfileFile: () -> Unit = {},
     onImportDeviceProfileFile: () -> Unit = {},
     onTogglePureMaiaRaw: (Boolean) -> Unit = {},
+    onUpdateTrueHumanConfig: (TrueHumanConfig) -> Unit = {},
     onDragPanelDelta: (Float, Float) -> Unit = { _, _ -> },
     onDragPanelEnd: () -> Unit = {},
     onDrawerBoundsChanged: (RectF?) -> Unit = {}
@@ -758,7 +759,8 @@ internal fun ProSettingsDrawer(
                                 onApplyRealismPreset = onApplyRealismPreset,
                                 onSetOpeningBookMode = onSetOpeningBookMode,
                                 onOpenEngineTab = { onSelectTab(1) },
-                                onTogglePureMaiaRaw = onTogglePureMaiaRaw
+                                onTogglePureMaiaRaw = onTogglePureMaiaRaw,
+                                onUpdateTrueHumanConfig = onUpdateTrueHumanConfig
                             )
 
                             else -> proDisplayTabItems(
@@ -3745,13 +3747,22 @@ private fun LazyListScope.proBotTabItems(
     onApplyRealismPreset: (String) -> Unit = {},
     onSetOpeningBookMode: (String) -> Unit = {},
     onOpenEngineTab: () -> Unit = {},
-    onTogglePureMaiaRaw: (Boolean) -> Unit = {}
+    onTogglePureMaiaRaw: (Boolean) -> Unit = {},
+    onUpdateTrueHumanConfig: (TrueHumanConfig) -> Unit = {}
 ) {
     val bn = state.uiLanguageBn
 
     when (category) {
         // ── 0: OVERVIEW ────────────────────────────────────────────────────────
         0 -> {
+            item(key = "true_human_accuracy_engine") {
+                TrueHumanAccuracyControlCard(
+                    config = state.trueHumanConfig,
+                    liveStats = state.trueHumanLiveStats,
+                    uiLanguageBn = bn,
+                    onUpdateConfig = onUpdateTrueHumanConfig
+                )
+            }
             item(key = "live_maia_verification") {
                 LiveMaiaVerificationCard(
                     blunderShieldEnabled = state.prefs.blunderShieldEnabled,

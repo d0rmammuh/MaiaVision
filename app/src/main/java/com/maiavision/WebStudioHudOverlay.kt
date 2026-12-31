@@ -223,7 +223,8 @@ internal fun WebStudioHudOverlay(
     onDeleteNamedDeviceProfile: (String) -> Unit = {},
     onExportDeviceProfileFile: () -> Unit = {},
     onImportDeviceProfileFile: () -> Unit = {},
-    onTogglePureMaiaRaw: (Boolean) -> Unit = {}
+    onTogglePureMaiaRaw: (Boolean) -> Unit = {},
+    onUpdateTrueHumanConfig: (TrueHumanConfig) -> Unit = {}
 ) {
     var dockOffsetX by remember { mutableFloatStateOf(state.savedDockX) }
     var dockOffsetY by remember { mutableFloatStateOf(state.savedDockY) }
@@ -929,6 +930,7 @@ internal fun WebStudioHudOverlay(
                         onExportDeviceProfileFile = onExportDeviceProfileFile,
                         onImportDeviceProfileFile = onImportDeviceProfileFile,
                         onTogglePureMaiaRaw = onTogglePureMaiaRaw,
+                        onUpdateTrueHumanConfig = onUpdateTrueHumanConfig,
                         onDragPanelDelta = { dx, dy ->
                             val oW = overlaySize.width.toFloat().coerceAtLeast(360f)
                             val oH = overlaySize.height.toFloat().coerceAtLeast(360f)

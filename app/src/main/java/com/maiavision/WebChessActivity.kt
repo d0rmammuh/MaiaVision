@@ -169,6 +169,7 @@ class WebChessActivity : ComponentActivity() {
     @Volatile private var showPassedPawns: Boolean = true
     @Volatile private var dockedPanelMode: Boolean = false
     private val overlayTouchBounds = java.util.concurrent.ConcurrentHashMap<String, RectF>()
+    private val trueHumanSession = TrueHumanGameSession()
     private var composeHudRef: View? = null
     private var currentDockedPanelPx: Int = 0
     private var fullReviewJob: Job? = null
@@ -554,6 +555,12 @@ class WebChessActivity : ComponentActivity() {
             reviewWindowOffsetY = studioSp.getFloat("review_window_offset_y", 72f),
             activeDeviceProfileName = com.maiavision.data.MaiaProfileBackupManager.getActiveProfileName(applicationContext),
             lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext),
+            trueHumanConfig = TrueHumanConfig(
+                enabled = studioSp.getBoolean("true_human_enabled", true),
+                targetAccuracyPct = studioSp.getInt("true_human_target_acc", 76).coerceIn(55, 95),
+                archetype = TrueHumanArchetype.fromName(studioSp.getString("true_human_archetype", null)),
+                autoMapMaiaElo = studioSp.getBoolean("true_human_auto_elo", true)
+            ),
             savedMasterFabX = savedMasterFabX,
             savedMasterFabY = savedMasterFabY,
             reviewDepth = savedReviewDepth,
@@ -1200,6 +1207,31 @@ class WebChessActivity : ComponentActivity() {
                                 if (enableRaw) botUiText("Pure Maia-3 Raw: ON (Shield OFF)", "Pure Maia-3 Raw: চালু")
                                 else botUiText("Maia Blunder Shield: ON", "Maia Blunder Shield: চালু")
                             )
+                        },
+                        onUpdateTrueHumanConfig = { updated ->
+                            val cleanCfg = updated.clamped()
+                            getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
+                                .putBoolean("true_human_enabled", cleanCfg.enabled)
+                                .putInt("true_human_target_acc", cleanCfg.targetAccuracyPct)
+                                .putString("true_human_archetype", cleanCfg.archetype.name)
+                                .putBoolean("true_human_auto_elo", cleanCfg.autoMapMaiaElo)
+                                .apply()
+                            hudState = hudState.copy(
+                                trueHumanConfig = cleanCfg,
+                                trueHumanLiveStats = trueHumanSession.liveStats(cleanCfg)
+                            )
+                            if (cleanCfg.enabled && cleanCfg.autoMapMaiaElo) {
+                                val mappedElo = TrueHumanAccuracyEngine.recommendedMaiaEloForAccuracy(cleanCfg.targetAccuracyPct)
+                                if (currentPrefs.maiaElo1 != mappedElo) {
+                                    userModifiedPrefsBeforeInitialLoad = true
+                                    currentPrefs = currentPrefs.copy(maiaElo1 = mappedElo, maiaElo2 = mappedElo)
+                                    hudState = hudState.copy(prefs = currentPrefs)
+                                    lifecycleScope.launch {
+                                        prefsRepo.setMaiaElos(mappedElo, mappedElo)
+                                    }
+                                }
+                            }
+                            triggerProfileAutoSave()
                         }
                     )
                 }
@@ -2534,7 +2566,7 @@ class WebChessActivity : ComponentActivity() {
         fullReviewJob?.cancel()
         fullReviewJob = null
         gameReview.reset()
-        com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq)
+        com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq); trueHumanSession.resetForNewGame()
         cooldownRetryJob?.cancel()
         cooldownRetryJob = null
         lastDangerAlertFen = ""
@@ -2722,7 +2754,7 @@ class WebChessActivity : ComponentActivity() {
         fullReviewJob?.cancel()
         fullReviewJob = null
         gameReview.reset()
-        com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq)
+        com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq); trueHumanSession.resetForNewGame()
         cooldownRetryJob?.cancel()
         cooldownRetryJob = null
         arrowCanvas.flashDefenseMove(null)
@@ -3979,27 +4011,48 @@ class WebChessActivity : ComponentActivity() {
             return
         }
 
-        val decision = BotMoveSelector.selectMoveDetailed(
-            board = board,
-            analysis = res,
-            style = currentPrefs.botEngineStyle,
-            blunderGuard = currentPrefs.botBlunderGuard,
-            humanVariation = currentPrefs.botHumanVariation,
-            humanEnhance = currentPrefs.botHumanEnhance,
-            varietyPenaltyByUci = if (currentPrefs.botOpeningVariety) {
-                openingVarietyMemory.varietyPenalties(sessionUcis)
-            } else emptyMap(),
-            trapTendency = trapTendency,
-            moveCountPlies = sessionUcis.size,
-            tiltMomentum = tiltMomentum,
-            temperatureScale = gov.temperatureScale,
-            softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
-            policyBoostWeight = gov.policyBoostWeight,
-            maxSampleCandidates = gov.maxSampleCandidates,
-            targetElo = currentPrefs.maiaElo1,
-            ownClockMs = myClockMs,
-            recentPositionCounts = gamePositionCounts
-        )
+        val thCfg = hudState.trueHumanConfig
+        val thDecision = if (thCfg.enabled) {
+            trueHumanSession.selectMove(
+                board = board,
+                analysis = res,
+                config = thCfg,
+                legalMoves = legalMoves,
+                opponentLastTo = lastMoveToSquare
+            )
+        } else null
+        val decision = if (thDecision != null) {
+            hudState = hudState.copy(trueHumanLiveStats = trueHumanSession.liveStats(thCfg))
+            BotMoveDecision(
+                move = thDecision.move,
+                matchedTop1Policy = res.maia1?.move == thDecision.move,
+                appliedTemp = 0.0,
+                softInaccuracyPermitted = thDecision.controllerState == AccuracyControllerState.RELAX,
+                reasonTag = "${thDecision.reasonTag} · ${thDecision.runningAccuracyPct.toInt()}%/${thCfg.targetAccuracyPct}%"
+            )
+        } else {
+            BotMoveSelector.selectMoveDetailed(
+                board = board,
+                analysis = res,
+                style = currentPrefs.botEngineStyle,
+                blunderGuard = currentPrefs.botBlunderGuard,
+                humanVariation = currentPrefs.botHumanVariation,
+                humanEnhance = currentPrefs.botHumanEnhance,
+                varietyPenaltyByUci = if (currentPrefs.botOpeningVariety) {
+                    openingVarietyMemory.varietyPenalties(sessionUcis)
+                } else emptyMap(),
+                trapTendency = trapTendency,
+                moveCountPlies = sessionUcis.size,
+                tiltMomentum = tiltMomentum,
+                temperatureScale = gov.temperatureScale,
+                softInaccuracyDropAllowance = gov.softInaccuracyDropAllowance,
+                policyBoostWeight = gov.policyBoostWeight,
+                maxSampleCandidates = gov.maxSampleCandidates,
+                targetElo = currentPrefs.maiaElo1,
+                ownClockMs = myClockMs,
+                recentPositionCounts = gamePositionCounts
+            )
+        }
         val move = decision?.move
         if (move == null) {
             botSession.markAnalyzing()
@@ -4023,27 +4076,48 @@ class WebChessActivity : ComponentActivity() {
         val justSurprised = res.blunderShieldTriggered ||
             (lastKnownWinProb != null && curWinProb != null && abs(curWinProb - lastKnownWinProb!!) >= 0.14f)
         if (curWinProb != null) lastKnownWinProb = curWinProb
-        val timing = BotHumanTiming.compute(
-            baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
-            clockMs = myClockMs,
-            fastBullet = fastBullet,
-            humanVariation = currentPrefs.botHumanVariation,
-            smartTiming = currentPrefs.botHumanTimeManagement,
-            board = board,
-            move = move,
-            analysis = res,
-            legalMoveCount = legalMoves.size,
-            opponentLastTo = lastMoveToSquare,
-            sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs,
-            justLeftOpeningBook = justLeftBook,
-            justFacedSurprise = justSurprised,
-            plyCount = sessionUcis.size,
-            tiltMomentum = tiltMomentum,
-            complexityScore = compScore,
-            realismIntensityPct = currentPrefs.humanRealismIntensityPct,
-            timingProfile = tcProfile,
-            postTankFastFollowup = postTankFastFollowupsRemaining > 0
-        )
+        val timing = if (thDecision != null) {
+            val thTime = trueHumanSession.computeHeavyTailedDelayMs(
+                board = board,
+                chosenMove = move,
+                analysis = res,
+                config = thCfg,
+                isBookMove = false,
+                followedPlan = thDecision.followedPlan,
+                legalMoveCount = legalMoves.size,
+                opponentLastTo = lastMoveToSquare,
+                ownClockMs = myClockMs,
+                isBullet = fastBullet
+            )
+            BotHumanTiming.Decision(
+                delayMs = thTime.delayMs,
+                label = thTime.label,
+                breakdown = thTime.breakdown,
+                triggeredThinkSpike = thTime.triggeredThinkSpike
+            )
+        } else {
+            BotHumanTiming.compute(
+                baseDelayMs = effectiveBotBaseDelayMs(fastBullet),
+                clockMs = myClockMs,
+                fastBullet = fastBullet,
+                humanVariation = currentPrefs.botHumanVariation,
+                smartTiming = currentPrefs.botHumanTimeManagement,
+                board = board,
+                move = move,
+                analysis = res,
+                legalMoveCount = legalMoves.size,
+                opponentLastTo = lastMoveToSquare,
+                sessionElapsedMs = SystemClock.uptimeMillis() - appSessionStartUptimeMs,
+                justLeftOpeningBook = justLeftBook,
+                justFacedSurprise = justSurprised,
+                plyCount = sessionUcis.size,
+                tiltMomentum = tiltMomentum,
+                complexityScore = compScore,
+                realismIntensityPct = currentPrefs.humanRealismIntensityPct,
+                timingProfile = tcProfile,
+                postTankFastFollowup = postTankFastFollowupsRemaining > 0
+            )
+        }
         if (timing.triggeredThinkSpike) {
             postTankFastFollowupsRemaining = 2
         } else if (postTankFastFollowupsRemaining > 0) {
@@ -6286,7 +6360,7 @@ class WebChessActivity : ComponentActivity() {
             }
             if (prevMoves.isNotEmpty()) {
                 persistOpeningVarietyIfEnabled()
-                com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq)
+                com.maiavision.chess.OpeningRepertoireManager.notifyNewGame(++repertoireGameSeq); trueHumanSession.resetForNewGame()
             }
             gameReview.reset()
             lastOpeningName = null
@@ -6793,7 +6867,13 @@ class WebChessActivity : ComponentActivity() {
                 reviewWindowOffsetX = sp.getFloat("review_window_offset_x", 16f),
                 reviewWindowOffsetY = sp.getFloat("review_window_offset_y", 72f),
                 activeDeviceProfileName = profileName,
-                lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext)
+                lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext),
+                trueHumanConfig = TrueHumanConfig(
+                    enabled = sp.getBoolean("true_human_enabled", true),
+                    targetAccuracyPct = sp.getInt("true_human_target_acc", 76).coerceIn(55, 95),
+                    archetype = TrueHumanArchetype.fromName(sp.getString("true_human_archetype", null)),
+                    autoMapMaiaElo = sp.getBoolean("true_human_auto_elo", true)
+                )
             )
             applyKeepScreenOn()
             pushCanvasState()
