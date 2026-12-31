@@ -234,42 +234,35 @@ object MatchReviewMath {
         PieceType.KING -> 0
     }
 
-    fun scoreToCpWhite(whiteCp: Int, whiteMate: Double?): Int {
+    fun scoreToCpWhite(whiteCp: Int, whiteMate: Number?): Int {
         if (whiteMate != null) {
-            if (whiteMate == 0.0) return -MATE_CP
-            return if (whiteMate > 0.0) MATE_CP else -MATE_CP
+            val m = whiteMate.toDouble()
+            if (m == 0.0) return -MATE_CP
+            return if (m > 0.0) MATE_CP else -MATE_CP
         }
         return whiteCp.coerceIn(-MATE_CP, MATE_CP)
     }
-
-    fun scoreToCpWhite(whiteCp: Int, whiteMate: Int?): Int =
-        scoreToCpWhite(whiteCp, whiteMate?.toDouble())
 
     fun ratingScale(rating: Int?): Double {
         if (rating == null || rating <= 0) return 1.0
         return (0.5 + rating.toDouble() / 2000.0).coerceIn(0.6, 2.2)
     }
 
-    fun whiteWinPercent(whiteCp: Int, whiteMate: Double?, scale: Double = 1.0): Double {
+    fun whiteWinPercent(whiteCp: Int, whiteMate: Number?, scale: Double = 1.0): Double {
         if (whiteMate != null) {
-            if (whiteMate == 0.0) return 0.0
-            return if (whiteMate > 0.0) 100.0 else 0.0
+            val m = whiteMate.toDouble()
+            if (m == 0.0) return 0.0
+            return if (m > 0.0) 100.0 else 0.0
         }
         val clamped = whiteCp.coerceIn(-MATE_CP, MATE_CP)
         val raw = 50.0 + 50.0 * (2.0 / (1.0 + exp(-0.00368208 * scale * clamped)) - 1.0)
         return raw.coerceIn(0.0, 100.0)
     }
 
-    fun whiteWinPercent(whiteCp: Int, whiteMate: Int?, scale: Double = 1.0): Double =
-        whiteWinPercent(whiteCp, whiteMate?.toDouble(), scale)
-
-    fun moverWinPercent(whiteCp: Int, whiteMate: Double?, mover: Color, scale: Double = 1.0): Double {
+    fun moverWinPercent(whiteCp: Int, whiteMate: Number?, mover: Color, scale: Double = 1.0): Double {
         val w = whiteWinPercent(whiteCp, whiteMate, scale)
         return if (mover == Color.WHITE) w else (100.0 - w)
     }
-
-    fun moverWinPercent(whiteCp: Int, whiteMate: Int?, mover: Color, scale: Double = 1.0): Double =
-        moverWinPercent(whiteCp, whiteMate?.toDouble(), mover, scale)
 
     /** Exact per-move accuracy used for phase breakdown (0..100). */
     fun moveAccuracy(winBeforePct: Double, winAfterPct: Double): Float {

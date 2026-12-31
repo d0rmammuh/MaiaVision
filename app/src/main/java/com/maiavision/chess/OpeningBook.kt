@@ -22,8 +22,20 @@ object OpeningBook {
         val uci: String,
         val weight: Int,
         val resultingName: String,
-        val resultingEco: String,
+        val resultingEco: String
+    )
 
+    private data class Entry(
+        val uciPrefix: String,
+        val eco: String,
+        val opening: String,
+        val variation: String = ""
+    ) {
+        val displayTitle: String
+            get() = if (variation.isNotBlank()) "$opening: $variation" else opening
+    }
+
+    private val ENTRIES: List<Entry> = listOf(
         // ═══════════════════════════════════════════════════════════════════
         // v32.0 EXPANDED ECO A00-E99 & CLUB/ONLINE THEORY LINES
         // ═══════════════════════════════════════════════════════════════════
@@ -184,20 +196,8 @@ object OpeningBook {
         Entry("f2f4 e7e5 f4e5 d7d6 e5d6 f8d6", "A02", "Bird's Opening", "From's Gambit"),
         Entry("b1c3 d7d5 e2e4", "A00", "Dunst Opening"),
         Entry("b2b4 e7e5 c1b2", "A00", "Polish / Orangutan Opening"),
-        Entry("g2g4 d7d5 f1g2", "A00", "Grob's Attack")
-    )
+        Entry("g2g4 d7d5 f1g2", "A00", "Grob's Attack"),
 
-    private data class Entry(
-        val uciPrefix: String,
-        val eco: String,
-        val opening: String,
-        val variation: String = ""
-    ) {
-        val displayTitle: String
-            get() = if (variation.isNotBlank()) "$opening: $variation" else opening
-    }
-
-    private val ENTRIES: List<Entry> = listOf(
         // ═══════════════════════════════════════════════════════════════════
         // 1. e4 e5 — OPEN GAMES (Italian, Ruy Lopez, Scotch, Petrov, Vienna, King's Gambit)
         // ═══════════════════════════════════════════════════════════════════

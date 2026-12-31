@@ -283,7 +283,7 @@ object TacticalTrapAnalyzer {
             for (rec in maiaTopMoves.take(4)) {
                 val reply = maiaOpponentReplies[rec.move] ?: continue
                 val sc = maiaMoveWinProbs[rec.move] ?: 0.50f
-                candidates.add(TrapCandidate(rec.move, sc, rec.probability, reply))
+                candidates.add(TrapCandidate(rec.move, sc, rec.probability ?: 0.12f, reply))
             }
         }
 

@@ -807,7 +807,7 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onToggleMultiPv = {
                             val next = !hudState.showMultiPv
-                            studioSp.edit().putBoolean("show_multipv", next).apply()
+                            getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit().putBoolean("show_multipv", next).apply()
                             hudState = hudState.copy(showMultiPv = next)
                             pushCanvasState()
                         },
@@ -1761,8 +1761,8 @@ class WebChessActivity : ComponentActivity() {
                 blackPlayerName = resolvedBlackName,
                 whiteElo = existingMeta.whiteListedElo,
                 blackElo = existingMeta.blackListedElo,
-                eco = existingMeta.ecoCode,
-                ecoUrlBookEndPlies = existingMeta.ecoUrlBookEndPlies
+                eco = existingMeta.openingEco,
+                ecoUrlBookEndPlies = null
             )
 
             // Selective +4 depth second pass (movesToRecheck) on doubtful sacrifices & near-ties
@@ -1816,8 +1816,8 @@ class WebChessActivity : ComponentActivity() {
                             blackPlayerName = resolvedBlackName,
                             whiteElo = existingMeta.whiteListedElo,
                             blackElo = existingMeta.blackListedElo,
-                            eco = existingMeta.ecoCode,
-                            ecoUrlBookEndPlies = existingMeta.ecoUrlBookEndPlies
+                            eco = existingMeta.openingEco,
+                            ecoUrlBookEndPlies = null
                         )
                     }
                 }
@@ -2109,7 +2109,7 @@ class WebChessActivity : ComponentActivity() {
             maiaTopMoves = analysis.maiaTopMoves,
             maiaMoveWinProbs = analysis.maiaMoveWinProbs,
             maiaOpponentReplies = analysis.maiaOpponentReplies,
-            blunderMoves = analysis.blunderMoves
+            blunderMoves = analysis.blunderMoves.keys
         )
         val prevCp = evalBeforePendingMoveCp
         val curCp = analysis.evalWhiteCp
@@ -6444,7 +6444,7 @@ class WebChessActivity : ComponentActivity() {
                     else -> 0
                 }
                 trapTendency = next
-                studioSp.edit().putInt("trap_tendency", next).apply()
+                getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit().putInt("trap_tendency", next).apply()
                 hudState = hudState.copy(trapTendency = next)
                 if (next == 0) {
                     activeOpeningTrap = null
@@ -6470,7 +6470,7 @@ class WebChessActivity : ComponentActivity() {
             }
             HardwareShortcutAction.TOGGLE_MULTIPV -> {
                 val next = !hudState.showMultiPv
-                studioSp.edit().putBoolean("show_multipv", next).apply()
+                getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit().putBoolean("show_multipv", next).apply()
                 hudState = hudState.copy(showMultiPv = next)
                 pushCanvasState()
                 showShortcutToast("🎯 Multi-PV: ${if (next) "ON" else "OFF"}")

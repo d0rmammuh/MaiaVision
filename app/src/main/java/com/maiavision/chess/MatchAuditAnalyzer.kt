@@ -76,7 +76,7 @@ object MatchAuditAnalyzer {
         var maxSfStreak = 0
 
         for (m in moves) {
-            if (filterColor != null && m.moverColor != filterColor) continue
+            if (filterColor != null && (if (m.movedByWhite) Color.WHITE else Color.BLACK) != filterColor) continue
             val isBookOrForced = m.classification == MoveClassification.BOOK || m.isForced
             val sfUci = m.bestUci
             val sfSan = m.bestMoveSan?.takeIf { it.isNotBlank() } ?: (sfUci ?: "–")
@@ -98,9 +98,9 @@ object MatchAuditAnalyzer {
 
             rows.add(
                 AuditRow(
-                    ply = m.ply,
+                    ply = m.plyIndex,
                     moveNumber = m.moveNumber,
-                    moverColor = m.moverColor,
+                    moverColor = (if (m.movedByWhite) Color.WHITE else Color.BLACK),
                     playedSan = m.san,
                     stockfishTopSan = sfSan,
                     maiaTopSan = maiaSan,

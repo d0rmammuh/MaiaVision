@@ -985,7 +985,7 @@ class GameReviewTracker(
                         maiaEval = maiaPos,
                         engineMode = engineMode
                     )
-                    MatchReviewMath.ScoreValue(whiteCp = cp, whiteMate = mate)
+                    MatchReviewMath.ScoreValue(whiteCp = cp, whiteMate = mate?.toDouble())
                 } else {
                     MatchReviewMath.ScoreValue(
                         whiteCp = topLine?.whiteCp ?: 0,

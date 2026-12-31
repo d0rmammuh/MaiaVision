@@ -150,7 +150,7 @@ object TrapGuidanceAnalyzer {
             if (bestWinProb in 0.14f..0.88f) {
                 for (rec in safeRecs) {
                     // Human-natural guard: never suggest bizarre (<6% human policy) computer-only traps
-                    if (rec.probability < 0.06f) continue
+                    if ((rec.probability ?: 0.12f) < 0.06f) continue
                     val wp = analysis.maiaMoveWinProbs[rec.move] ?: continue
                     // Strict soundness guard: never recommend bad/blunder trap moves
                     if (bestWinProb - wp > 0.045f) continue

@@ -229,7 +229,7 @@ object OpeningTheoryBook {
             val inMaster = book.masters.contains(key)
             val inNamed = book.named.contains(key)
             if (inMaster || inNamed) {
-                val san = MoveGenerator.toSan(board, mv)
+                val san = BoardInsightsAnalyzer.moveToSan(board, mv)
                 if (inMaster) masterHits.add(mv to san)
                 else namedOnlyHits.add(mv to san)
             }

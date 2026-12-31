@@ -737,8 +737,8 @@ internal fun GameReviewModal(
                 } else if (hubTab == ReviewHubTab.AUDIT) {
                     MatchAuditTabContent(
                         moves = summary.reviewedMoves,
-                        whiteName = summary.whitePlayerName.ifBlank { "White" },
-                        blackName = summary.blackPlayerName.ifBlank { "Black" },
+                        whiteName = summary.whitePlayerName?.ifBlank { "White" } ?: "White",
+                        blackName = summary.blackPlayerName?.ifBlank { "Black" } ?: "Black",
                         isTablet = isTablet,
                         bn = uiLanguageBn,
                         onJumpToPly = { ply ->
@@ -1157,8 +1157,8 @@ internal fun GameReviewModal(
                                         Spacer(modifier = Modifier.height(10.dp))
                                         PlaystyleProfileCard(
                                             moves = summary.reviewedMoves,
-                                            whiteName = summary.whitePlayerName.ifBlank { "White" },
-                                            blackName = summary.blackPlayerName.ifBlank { "Black" },
+                                            whiteName = summary.whitePlayerName?.ifBlank { "White" } ?: "White",
+                                            blackName = summary.blackPlayerName?.ifBlank { "Black" } ?: "Black",
                                             bn = uiLanguageBn
                                         )
 

@@ -111,7 +111,7 @@ object PlaystyleProfiler {
         for ((moves, side) in games) {
             var castleMoveNum: Int? = null
             for (m in moves) {
-                if (m.moverColor != side) continue
+                if ((if (m.movedByWhite) Color.WHITE else Color.BLACK) != side) continue
                 totalMoves++
                 reviewedMoves++
                 val san = m.san
@@ -143,8 +143,8 @@ object PlaystyleProfiler {
                 }
 
                 val isEndgame = m.moveNumber >= 28
-                if (isEndgame) endgameAcc.add(m.moveAccuracy.toDouble())
-                else otherAcc.add(m.moveAccuracy.toDouble())
+                if (isEndgame) endgameAcc.add(m.moveAccuracyF.toDouble())
+                else otherAcc.add(m.moveAccuracyF.toDouble())
             }
             if (castleMoveNum != null) {
                 castled++

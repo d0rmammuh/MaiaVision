@@ -150,17 +150,18 @@ class MatchReviewParityTest {
     fun matchAuditAnalyzerComputesIconsPercentagesAndVerdict() {
         fun mkMove(ply: Int, played: String, sf: String, maia: String, cls: MoveClassification = MoveClassification.BEST): ReviewedMove {
             return ReviewedMove(
-                ply = ply,
+                plyIndex = ply,
                 moveNumber = (ply + 1) / 2,
-                moverColor = if (ply % 2 == 1) Color.WHITE else Color.BLACK,
+                movedByWhite = (ply % 2 == 1),
                 san = played,
                 playedUci = played,
                 bestUci = sf,
                 bestMoveSan = sf,
                 evalBeforeCp = 20,
                 evalAfterCp = 20,
-                winProbBefore = 52.0,
-                winProbAfter = 52.0,
+                accuracyPct = if (cls == MoveClassification.BEST || cls == MoveClassification.BOOK) 100 else 70,
+                winProbBefore = 52.0f,
+                winProbAfter = 52.0f,
                 centipawnLoss = 0,
                 classification = cls,
                 maiaTopMovesSanPct = listOf(Triple(maia, maia, 48))
