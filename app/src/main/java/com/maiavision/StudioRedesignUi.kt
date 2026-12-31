@@ -4048,7 +4048,7 @@ private fun LazyListScope.proBotTabItems(
                 ProSectionCard(
                     heading = if (bn) "হিউম্যান রিয়েলিজম v2 (পারসোনা ও সাইকোলজি)" else "Human Realism v2 (Persona & Psychology)",
                     headerAction = {
-                        MvBadge("v31.0", pal.primary)
+                        MvBadge("v31.5", pal.primary)
                     }
                 ) {
                     ProMiniLabel(if (bn) "প্লেয়ার পারসোনা (খেলার স্বভাব)" else "Player Persona (Playing Style)")

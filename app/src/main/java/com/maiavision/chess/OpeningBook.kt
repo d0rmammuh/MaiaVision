@@ -49,7 +49,7 @@ object OpeningBook {
         Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5", "C50", "Italian Game", "Giuoco Piano"),
         Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3", "C53", "Italian Game", "Giuoco Piano Main"),
         Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d3 d7d6 e1g1 e8g8", "C54", "Italian Game", "Giuoco Piano Classical"),
-        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d4 e5d4 c3d4 f8b4", "C54", "Italian Game", "Greco Attack"),
+        Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d4 e5d4 c3d4 c5b4", "C54", "Italian Game", "Greco Attack"),
         Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 d2d3", "C50", "Italian Game", "Giuoco Pianissimo"),
         Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 d2d3 g8f6 b1c3 d7d6 e1g1", "C50", "Italian Game", "Giuoco Pianissimo"),
         Entry("e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 e1g1 g8f6 d2d3 d7d6 c2c3", "C50", "Italian Game", "Giuoco Pianissimo"),
@@ -160,7 +160,7 @@ object OpeningBook {
         Entry("e2e4 c7c6 d2d4 d7d5 e4e5", "B12", "Caro-Kann Defense", "Advance Variation"),
         Entry("e2e4 c7c6 d2d4 d7d5 e4e5 c8f5", "B12", "Caro-Kann Defense", "Advance Main Line"),
         Entry("e2e4 c7c6 d2d4 d7d5 e4e5 c8f5 g1f3 e7e6 f1e2 c6c5", "B12", "Caro-Kann Defense", "Advance Short System"),
-        Entry("e2e4 c7c6 d2d4 d7d5 e4e5 c7c5", "B12", "Caro-Kann Defense", "Botvinnik-Carls"),
+        Entry("e2e4 c7c6 d2d4 d7d5 e4e5 c6c5", "B12", "Caro-Kann Defense", "Botvinnik-Carls"),
         Entry("e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 c8f5", "B18", "Caro-Kann Defense", "Classical Variation"),
         Entry("e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 g8f6", "B15", "Caro-Kann Defense", "Tartakower Variation"),
         Entry("e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 b8d7", "B17", "Caro-Kann Defense", "Karpov Variation"),
@@ -314,11 +314,12 @@ object OpeningBook {
                 }
 
                 val mv = Move.fromUci(uci)
-                if (mv == null) {
+                val nextBoard = if (mv != null) runCatching { cursor.applyMove(mv) }.getOrNull() else null
+                if (nextBoard == null) {
                     valid = false
                     break
                 }
-                cursor = cursor.applyMove(mv)
+                cursor = nextBoard
 
                 // Store match for terminal position; for intermediate positions only if absent
                 val afterKey = placementAndTurnKey(cursor)

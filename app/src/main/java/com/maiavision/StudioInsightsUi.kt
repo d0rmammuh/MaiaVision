@@ -148,8 +148,18 @@ internal fun ChangelogModal(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChangelogEntry(
-                        "v28.3",
+                        "v31.5",
                         initiallyOpen = true,
+                        details = "v31.5 — Full-Game Dynamic Trap Engine, Human Realism v2 UI & 144Hz GPU AGSL Display FX Suite: " +
+                            "1) Native ARM64 Stockfish 17 + Rust u64 Bitboard Core (libmaia_core.so) with 100% preserved Eloholic Game Review accuracy, permanent SQLite Games Library, Chess.com/Lichess importers, and 3-tab Stats Hub. " +
+                            "2) Deep 193-Line Transposition-Aware ECO Opening Book (100% verified legal moves) with White & Black side-by-side Book HUD theory moves. " +
+                            "3) Full-Game Dynamic Chess Trap Engine (TacticalTrapAnalyzer): Poisoned-Piece/Bait Trap alerts with no 24-ply cutoff + Maia-powered 'Place a Trap' detector. " +
+                            "4) Human Realism v2 UI Controls with (i) Guides: 5 Player Personas, Per-Game Form Variance (±0–6%), Tilt & Flow Momentum, and CCT Lookahead & Psych Bias. " +
+                            "5) 10 Next-Gen Display FX & GPU AGSL Shaders (144Hz): Non-circular King Check FX (Laser Frame / Diamond / Radar Sweep), Unique Royal Gold-Violet Checkmate FX, Forced Mate in 1–6 Spotlight, AGSL Flowing Energy Arrows, Pin/Fork Laser Rays, King Danger Thermal Aura, Brilliant/Blunder & Capture Sparks, Cinema Focus Dimming, Liquid Mercury Eval Bar, Passed Pawn Promotion Runway Chevrons, 1-Tap Ambient Theme Sync, and Interactive 2x2 Live FX Preview."
+                    )
+                    ChangelogEntry(
+                        "v28.3",
+                        initiallyOpen = false,
                         details = "100% Eloholic-Calibrated Game Review & Guided Coaching (v28.3): " +
                             "1) Eloholic Review Mathematics & Chess.com 99% Calibration: backward position settle() pass to prevent horizon-shift false blunders, rating-scaled Lichess Win% curve, piecewise GAME_WORTH/GAME_SCORE accuracy with blunder penalties, tanh Game Rating + 0.37 lost-game discount, 4-field FEN position deduplication, and full legal exchange/sacrifice/dictated/line-material-loss rules. " +
                             "2) Depth-16 + Selective +4 Depth Recheck & Maia-3 Human Popularity: calibrated Stockfish review default (Fast=12, Balanced=16, Deep=18) with selective +4 depth second pass on doubtful sacrifices & near-ties, plus Maia-3 human move probability % card alongside objective Stockfish analysis. " +

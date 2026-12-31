@@ -2,9 +2,16 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered exclusively by **Maia-3 ONNX** inside a Liquid Glass interface.
 
-> **Latest Release:** `v24.5` • **Author:** `@Dormammuh`
+> **Latest Release:** `v31.5` • **Author:** `@Dormammuh`
 
 ## Key Features
+
+- **v31.5 — Native ARM64 SF17 + Rust Core, Dynamic Trap Engine, Human Realism v2 & 144Hz GPU AGSL Display FX**
+  - **10 Next-Gen Display FX & GPU AGSL Shaders (Android 13+ 144Hz):** Replaced circular King Check blinking with sharp non-circular AGSL shaders (`Laser Frame`, `Diamond`, `Radar Sweep`), added a 100% distinct Royal Gold-Violet **Unique Checkmate FX** (`Crown Burst`, `Gold Shatter`, `Royal Halo` + `♔ CHECKMATE #`), **Forced Mate in 1–6 Spotlight**, **AGSL Flowing Energy Arrows**, **Pin/Fork/Skewer Laser Rays**, **King Danger Thermal Aura**, **Brilliant/Blunder & Capture Sparks**, **Cinema Focus Dimming**, **Liquid Mercury Eval Bar**, **Passed Pawn Runway Chevrons**, **1-Tap Ambient Board Theme Sync**, and an **Interactive 2×2 Live FX Preview Box** directly inside the Display tab.
+  - **Full-Game Dynamic Chess Trap Engine (`TacticalTrapAnalyzer`):** Detects Poisoned-Piece / Bait Traps across Opening, Middlegame & Endgame (no 24-ply cutoff) plus Maia-powered **"Place a Trap"** opportunities.
+  - **Human Realism v2 Studio UI (with `i` Guides):** Customizable **Player Persona** (`Balanced`, `Tactician`, `Solid`, `Blitzer`, `Endgame`), **Per-Game Form Variance (±0–6%)**, **Tilt & Flow Momentum**, and **CCT Lookahead & Psychology Bias**.
+  - **Deep 193-Line ECO Opening Book & Side-by-Side Book HUD:** 100% verified transposition-aware lines up to 16 plies showing both White & Black opening contributions and live Book Theory moves.
+  - **Native ARM64 Stockfish 17 + Rust `u64` Bitboard Core (`libmaia_core.so`) + Eloholic Games Library:** Local SQLite games library (`maia_games_library.db`), Chess.com/Lichess importers, 3-tab Stats Hub, and 100% preserved Eloholic Game Review accuracy.
 
 - **v24.5 Unified Human & Bot Studio, Instant Live Adaptation & IBM Plex Sans**
   - **One Unified Home for Human Play:** Consolidated all human accuracy, realism, lookahead, policy intuition, traps, opening book mode, and timing controls into the Bot (`Human & Bot`) tab with a single unified Persona (`Ultra Human` / `Balanced` / `Sharp` / `Custom`) and single Master Target ELO.
