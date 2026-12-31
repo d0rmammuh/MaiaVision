@@ -2717,7 +2717,16 @@ class WebChessActivity : ComponentActivity() {
                 checkAnimationStyle = snapshot.checkAnimationStyle,
                 checkmateFxStyle = snapshot.checkmateFxStyle,
                 boardTextBadgeStyle = snapshot.boardTextBadgeStyle,
-                forcedMateSpotlightEnabled = snapshot.forcedMateSpotlightEnabled
+                forcedMateSpotlightEnabled = snapshot.forcedMateSpotlightEnabled,
+                tacticalRayStyle = snapshot.tacticalRayStyle,
+                flowingEnergyArrowsEnabled = snapshot.flowingEnergyArrowsEnabled,
+                moveImpactMicroFxEnabled = snapshot.moveImpactMicroFxEnabled,
+                kingThermalAuraEnabled = snapshot.kingThermalAuraEnabled,
+                trapRadarFxEnabled = snapshot.trapRadarFxEnabled,
+                smartFocusDimmingEnabled = snapshot.smartFocusDimmingEnabled,
+                liquidEvalBarEnabled = snapshot.liquidEvalBarEnabled,
+                passedPawnRunwayEnabled = snapshot.passedPawnRunwayEnabled,
+                visualThemePreset = snapshot.visualThemePreset
             )
         }
     }

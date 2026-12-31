@@ -343,34 +343,6 @@ object OpeningBook {
         return if (parts.size >= 2) "${parts[0]} ${parts[1]}" else board.toFen()
     }
 
-    /** Precomputed transposition map: piece-placement + side-to-move -> richest OpeningBookMatch. */
-    private val transpositionMap: Map<String, OpeningBookMatch> by lazy {
-        val map = HashMap<String, OpeningBookMatch>(ENTRIES.size * 2)
-        // Iterate shortest -> longest so deeper/more specific variations overwrite generic ancestors.
-        for (entry in ENTRIES.sortedBy { it.uciPrefix.length }) {
-            var cursor = ChessBoard.startingPosition()
-            var ok = true
-            for (uci in entry.uciPrefix.split(' ')) {
-                val mv = Move.fromUci(uci)
-                if (mv == null) {
-                    ok = false
-                    break
-                }
-                cursor = cursor.applyMove(mv)
-            }
-            if (ok) {
-                val key = placementAndTurnKey(cursor)
-                map[key] = OpeningBookMatch(entry.eco, entry.opening, entry.variation)
-            }
-        }
-        map
-    }
-
-    private fun placementAndTurnKey(board: ChessBoard): String {
-        val parts = board.toFen().split(' ')
-        return if (parts.size >= 2) "${parts[0]} ${parts[1]}" else board.toFen()
-    }
-
     /** True when recorded UCI history really leads to the current board (prevents midgame root-book mistakes). */
     fun historyMatchesBoard(uciMoves: List<String>, board: ChessBoard): Boolean {
         return try {

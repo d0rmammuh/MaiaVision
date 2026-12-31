@@ -74,6 +74,16 @@ class V310TrapAndFxTest {
         assertEquals("CROWN_SHOCKWAVE", prefs.checkmateFxStyle)
         assertEquals("GLASS_PILL", prefs.boardTextBadgeStyle)
         assertTrue(prefs.forcedMateSpotlightEnabled)
+        // v31.1 Display FX defaults
+        assertEquals("LASER", prefs.tacticalRayStyle)
+        assertTrue(prefs.flowingEnergyArrowsEnabled)
+        assertTrue(prefs.moveImpactMicroFxEnabled)
+        assertTrue(prefs.kingThermalAuraEnabled)
+        assertTrue(prefs.trapRadarFxEnabled)
+        assertTrue(prefs.smartFocusDimmingEnabled)
+        assertTrue(prefs.liquidEvalBarEnabled)
+        assertTrue(prefs.passedPawnRunwayEnabled)
+        assertEquals("CYBER_NEON", prefs.visualThemePreset)
 
         assertEquals(HumanPersona.CLUB_TACTICIAN, HumanPersona.fromName("CLUB_TACTICIAN"))
         assertEquals(HumanPersona.BALANCED, HumanPersona.fromName("UNKNOWN_VALUE"))

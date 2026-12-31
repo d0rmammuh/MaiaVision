@@ -15,6 +15,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -3084,12 +3090,191 @@ private fun LazyListScope.proDisplayTabItems(
                 val pal = LocalMvPalette.current
                 val mvType = LocalMvTypography.current
                 var showFxGuide by remember { mutableStateOf(false) }
+                val infiniteFx = rememberInfiniteTransition(label = "live_fx_preview")
+                val fxPhase by infiniteFx.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(animation = tween(1600, easing = LinearEasing)),
+                    label = "fx_phase"
+                )
                 ProSectionCard(
                     heading = if (bn) "বোর্ড GPU শেডার ও ট্যাকটিক্যাল FX" else "Board GPU Shaders & Tactical FX",
                     headerAction = {
                         MvBadge(if (bn) "AGSL 144Hz" else "AGSL GPU", pal.secondary)
                     }
                 ) {
+                    // #10 Interactive Live FX Preview Box (real-time 2x2 board preview inside Display Tab)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(pal.elevatedSurface)
+                            .border(1.dp, pal.secondary.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Canvas(
+                            modifier = Modifier
+                                .size(width = 112.dp, height = 58.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        ) {
+                            val sqW = size.width / 2f
+                            val sqH = size.height
+                            // Left square: Check preview (dark board square)
+                            drawRect(ComposeColor(0xFF1E293B), Offset(0f, 0f), Size(sqW, sqH))
+                            // Right square: Checkmate preview (light board square)
+                            drawRect(ComposeColor(0xFF334155), Offset(sqW, 0f), Size(sqW, sqH))
+                            val pulse = 0.55f + 0.45f * kotlin.math.sin(fxPhase * 6.28318f)
+
+                            // Preview Check FX on left square
+                            val checkCol = ComposeColor(0xFFEF4444).copy(alpha = 0.45f + 0.45f * pulse)
+                            when (state.prefs.checkAnimationStyle) {
+                                "DIAMOND_PULSE" -> {
+                                    val cx = sqW * 0.5f; val cy = sqH * 0.5f; val r = minOf(sqW, sqH) * (0.34f + 0.06f * pulse)
+                                    val pth = androidx.compose.ui.graphics.Path().apply {
+                                        moveTo(cx, cy - r); lineTo(cx + r, cy); lineTo(cx, cy + r); lineTo(cx - r, cy); close()
+                                    }
+                                    drawPath(pth, checkCol, style = Stroke(width = 3.2f))
+                                }
+                                "CORNER_SWEEP" -> {
+                                    val sx = sqW * fxPhase
+                                    drawLine(checkCol, Offset(sx, 2f), Offset((sx - 14f).coerceAtLeast(2f), sqH - 2f), strokeWidth = 4.5f)
+                                    drawRoundRect(checkCol.copy(alpha = 0.55f), Offset(3f, 3f), Size(sqW - 6f, sqH - 6f), CornerRadius(6f), style = Stroke(2.2f))
+                                }
+                                else -> {
+                                    // LASER_FRAME corner brackets
+                                    val pad = 4f; val arm = 12f
+                                    drawLine(checkCol, Offset(pad, pad), Offset(pad + arm, pad), 3.2f)
+                                    drawLine(checkCol, Offset(pad, pad), Offset(pad, pad + arm), 3.2f)
+                                    drawLine(checkCol, Offset(sqW - pad - arm, pad), Offset(sqW - pad, pad), 3.2f)
+                                    drawLine(checkCol, Offset(sqW - pad, pad), Offset(sqW - pad, pad + arm), 3.2f)
+                                    drawLine(checkCol, Offset(pad, sqH - pad), Offset(pad + arm, sqH - pad), 3.2f)
+                                    drawLine(checkCol, Offset(pad, sqH - pad - arm), Offset(pad, sqH - pad), 3.2f)
+                                    drawLine(checkCol, Offset(sqW - pad - arm, sqH - pad), Offset(sqW - pad, sqH - pad), 3.2f)
+                                    drawLine(checkCol, Offset(sqW - pad, sqH - pad - arm), Offset(sqW - pad, sqH - pad), 3.2f)
+                                }
+                            }
+
+                            // Preview Unique Checkmate FX on right square (Royal Gold + Violet)
+                            val mx = sqW * 1.5f; val my = sqH * 0.5f
+                            val gold = ComposeColor(0xFFFACC15).copy(alpha = 0.55f + 0.40f * pulse)
+                            val violet = ComposeColor(0xFFA855F7).copy(alpha = 0.45f + 0.40f * (1f - pulse))
+                            when (state.prefs.checkmateFxStyle) {
+                                "GOLD_SHATTER" -> {
+                                    for (i in 0 until 6) {
+                                        val a = Math.toRadians(i * 60.0 + fxPhase * 60.0)
+                                        val r1 = 6f; val r2 = minOf(sqW, sqH) * 0.40f
+                                        drawLine(gold, Offset(mx + kotlin.math.cos(a).toFloat() * r1, my + kotlin.math.sin(a).toFloat() * r1),
+                                            Offset(mx + kotlin.math.cos(a).toFloat() * r2, my + kotlin.math.sin(a).toFloat() * r2), 2.8f)
+                                    }
+                                }
+                                "ROYAL_HALO" -> {
+                                    drawCircle(violet, radius = minOf(sqW, sqH) * 0.36f, center = Offset(mx, my), style = Stroke(3.6f))
+                                    drawCircle(gold, radius = minOf(sqW, sqH) * (0.24f + 0.06f * pulse), center = Offset(mx, my), style = Stroke(2.4f))
+                                }
+                                else -> {
+                                    // CROWN_SHOCKWAVE
+                                    drawCircle(violet, radius = minOf(sqW, sqH) * (0.14f + 0.28f * fxPhase), center = Offset(mx, my), style = Stroke(3.0f))
+                                    drawRoundRect(gold, Offset(sqW + 4f, 4f), Size(sqW - 8f, sqH - 8f), CornerRadius(7f), style = Stroke(2.4f))
+                                }
+                            }
+
+                            // Flowing Energy Arrow preview across the two squares
+                            if (state.prefs.flowingEnergyArrowsEnabled) {
+                                val ax1 = sqW * 0.28f; val ay1 = sqH * 0.78f
+                                val ax2 = sqW * 1.72f; val ay2 = sqH * 0.24f
+                                drawLine(ComposeColor(0xFF10B981).copy(alpha = 0.85f), Offset(ax1, ay1), Offset(ax2, ay2), 3.6f)
+                                val bx = ax1 + (ax2 - ax1) * fxPhase
+                                val by = ay1 + (ay2 - ay1) * fxPhase
+                                drawCircle(ComposeColor.White.copy(alpha = 0.92f), radius = 3.2f, center = Offset(bx, by))
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val pTitle = if (bn) "লাইভ FX প্রিভিউ" else "LIVE FX PREVIEW"
+                            Text(pTitle, style = mvType.forText(mvType.caption.copy(fontWeight = FontWeight.Bold), pTitle), color = pal.secondary)
+                            val pSub = if (bn) "বামে Check · ডানে Checkmate · উপরে Energy Arrow"
+                                else "Left: Check · Right: Checkmate · Flowing Arrow"
+                            Text(pSub, style = mvType.forText(mvType.captionRegular, pSub), color = pal.textSecondary)
+                        }
+                    }
+
+                    // #9 Ambient Board Theme Sync (1-Tap Preset Packs)
+                    ProMiniLabel(if (bn) "অ্যাম্বিয়েন্ট বোর্ড থিম প্রিসেট (১-ট্যাপ)" else "Ambient Board Theme Sync (1-Tap)")
+                    val themeIds = listOf("CYBER_NEON", "BROADCAST_PRO", "ROYAL_GOLD", "ULTRA_MINIMAL")
+                    ProSegmentedControl(
+                        options = if (bn) listOf("সাইবার নিওন", "ব্রডকাস্ট", "রয়্যাল গোল্ড", "মিনিমাল")
+                            else listOf("Cyber Neon", "Broadcast", "Royal Gold", "Minimal"),
+                        selectedIndex = themeIds.indexOf(state.prefs.visualThemePreset).coerceAtLeast(0),
+                        onSelect = { idx ->
+                            val picked = themeIds[idx]
+                            onTogglePref { cur ->
+                                when (picked) {
+                                    "BROADCAST_PRO" -> cur.copy(
+                                        visualThemePreset = picked,
+                                        gpuBoardShadersEnabled = true,
+                                        squareGlowStyle = "SUBTLE",
+                                        checkAnimationStyle = "CORNER_SWEEP",
+                                        checkmateFxStyle = "ROYAL_HALO",
+                                        boardTextBadgeStyle = "GLASS_PILL",
+                                        tacticalRayStyle = "DOTTED",
+                                        flowingEnergyArrowsEnabled = false,
+                                        moveImpactMicroFxEnabled = true,
+                                        kingThermalAuraEnabled = false,
+                                        smartFocusDimmingEnabled = true,
+                                        liquidEvalBarEnabled = true
+                                    )
+                                    "ROYAL_GOLD" -> cur.copy(
+                                        visualThemePreset = picked,
+                                        gpuBoardShadersEnabled = true,
+                                        squareGlowStyle = "NEON",
+                                        checkAnimationStyle = "DIAMOND_PULSE",
+                                        checkmateFxStyle = "GOLD_SHATTER",
+                                        boardTextBadgeStyle = "GLASS_PILL",
+                                        tacticalRayStyle = "GLOW",
+                                        flowingEnergyArrowsEnabled = true,
+                                        moveImpactMicroFxEnabled = true,
+                                        kingThermalAuraEnabled = true,
+                                        smartFocusDimmingEnabled = true,
+                                        liquidEvalBarEnabled = true
+                                    )
+                                    "ULTRA_MINIMAL" -> cur.copy(
+                                        visualThemePreset = picked,
+                                        gpuBoardShadersEnabled = false,
+                                        squareGlowStyle = "SUBTLE",
+                                        checkAnimationStyle = "LASER_FRAME",
+                                        checkmateFxStyle = "ROYAL_HALO",
+                                        boardTextBadgeStyle = "MINIMAL",
+                                        tacticalRayStyle = "OFF",
+                                        flowingEnergyArrowsEnabled = false,
+                                        moveImpactMicroFxEnabled = false,
+                                        kingThermalAuraEnabled = false,
+                                        trapRadarFxEnabled = false,
+                                        smartFocusDimmingEnabled = false,
+                                        liquidEvalBarEnabled = false,
+                                        passedPawnRunwayEnabled = false
+                                    )
+                                    else -> cur.copy(
+                                        visualThemePreset = "CYBER_NEON",
+                                        gpuBoardShadersEnabled = true,
+                                        squareGlowStyle = "NEON",
+                                        checkAnimationStyle = "LASER_FRAME",
+                                        checkmateFxStyle = "CROWN_SHOCKWAVE",
+                                        boardTextBadgeStyle = "NEON_HIGH",
+                                        tacticalRayStyle = "LASER",
+                                        flowingEnergyArrowsEnabled = true,
+                                        moveImpactMicroFxEnabled = true,
+                                        kingThermalAuraEnabled = true,
+                                        trapRadarFxEnabled = true,
+                                        smartFocusDimmingEnabled = true,
+                                        liquidEvalBarEnabled = true,
+                                        passedPawnRunwayEnabled = true
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    ProRowDivider()
                     ProSettingRow(
                         title = if (bn) "GPU AGSL বোর্ড শেডার (144Hz)" else "GPU AGSL Board Shaders (144Hz)",
                         description = if (bn) "Android 13+ হার্ডওয়্যার শেডারে Check, Checkmate ও Mate FX"
@@ -3140,6 +3325,95 @@ private fun LazyListScope.proDisplayTabItems(
                         options = if (bn) listOf("গ্লাস পিল", "নিওন হাই", "মিনিমাল") else listOf("Glass Pill", "Neon High", "Minimal"),
                         selectedIndex = badgeStyles.indexOf(state.prefs.boardTextBadgeStyle).coerceAtLeast(0),
                         onSelect = { idx -> onTogglePref { it.copy(boardTextBadgeStyle = badgeStyles[idx]) } }
+                    )
+                    ProRowDivider()
+                    ProMiniLabel(if (bn) "Pin / Fork / Skewer লেজার-রে স্টাইল" else "Pin / Fork / Skewer Laser Ray Style")
+                    val rayStyles = listOf("LASER", "DOTTED", "GLOW", "OFF")
+                    ProSegmentedControl(
+                        options = if (bn) listOf("লেজার", "ডটেড", "গ্লো", "অফ") else listOf("Laser", "Dotted", "Glow", "Off"),
+                        selectedIndex = rayStyles.indexOf(state.prefs.tacticalRayStyle).coerceAtLeast(0),
+                        onSelect = { idx -> onTogglePref { it.copy(tacticalRayStyle = rayStyles[idx]) } }
+                    )
+                    ProRowDivider()
+                    ProSettingRow(
+                        title = if (bn) "AGSL ফ্লোয়িং এনার্জি অ্যারো" else "AGSL Flowing Energy Arrows",
+                        description = if (bn) "তীরের লেজ থেকে মাথায় স্মুথ লিকুইড-লাইট প্রবাহ (144Hz GPU)"
+                            else "Luminous liquid-light wave flowing along active move arrows",
+                        icon = Icons.Rounded.AutoAwesome,
+                        iconTint = pal.primary,
+                        checked = state.prefs.flowingEnergyArrowsEnabled,
+                        guide = SettingGuideInfo(
+                            howItWorks = "Android 13+ AGSL GPU শেডার দিয়ে অ্যারোর ভেতর দিয়ে মৃদু আলোর ঢেউ চালায়।",
+                            bestSetting = "সাইবার নিওন বা রয়্যাল গোল্ড থিমে ON রাখুন।",
+                            avoidSetting = "একদম সলিড ফ্ল্যাট তীর চাইলে OFF করুন।"
+                        ),
+                        onToggle = { onTogglePref { it.copy(flowingEnergyArrowsEnabled = !it.flowingEnergyArrowsEnabled) } }
+                    )
+                    ProRowDivider()
+                    ProSettingRow(
+                        title = if (bn) "Brilliant / Blunder ও ক্যাপচার স্পার্ক FX" else "Brilliant / Blunder & Capture Micro-FX",
+                        description = if (bn) "!!-এ ডায়মন্ড স্টারবার্স্ট, ??-এ লাল এজ-ফ্ল্যাশ ও ক্যাপচার স্পার্ক"
+                            else "Cyan starburst on Brilliant, crimson edge flash on Blunder & capture sparks",
+                        icon = Icons.Rounded.Bolt,
+                        iconTint = pal.secondary,
+                        checked = state.prefs.moveImpactMicroFxEnabled,
+                        guide = SettingGuideInfo(
+                            howItWorks = "প্রতিটি ক্যাপচারে ৮-দিকের স্পার্ক, Brilliant চালে সায়ান স্টারবার্স্ট আর Blunder-এ হালকা লাল বর্ডার ফ্ল্যাশ দেখায়।",
+                            bestSetting = "ট্যাকটিক্যাল ফিডব্যাকের জন্য ON রাখুন।",
+                            avoidSetting = "শান্ত/মিনিমাল খেলার জন্য OFF করতে পারেন।"
+                        ),
+                        onToggle = { onTogglePref { it.copy(moveImpactMicroFxEnabled = !it.moveImpactMicroFxEnabled) } }
+                    )
+                    ProRowDivider()
+                    ProSettingRow(
+                        title = if (bn) "কিং ডেঞ্জার থার্মাল আভা (AGSL Aura)" else "King Danger Thermal Aura (AGSL)",
+                        description = if (bn) "রাজা ঝুঁকিতে থাকলে চারপাশে স্মুথ লাল-কমলা GPU থার্মাল আভা"
+                            else "Smooth radial GPU thermal smoke aura around an exposed or checked king",
+                        icon = Icons.Rounded.Security,
+                        iconTint = pal.danger,
+                        checked = state.prefs.kingThermalAuraEnabled,
+                        guide = SettingGuideInfo(
+                            howItWorks = "রাজা চেকে বা বিপদে থাকলে হার্ড বক্সের বদলে স্মুথ থার্মাল আভা দিয়ে ঝুঁকির মাত্রা বোঝায়।",
+                            bestSetting = "কিং সেফটি দ্রুত বুঝতে ON রাখুন।",
+                            avoidSetting = "হালকা বোর্ডের জন্য OFF করুন।"
+                        ),
+                        onToggle = { onTogglePref { it.copy(kingThermalAuraEnabled = !it.kingThermalAuraEnabled) } }
+                    )
+                    ProRowDivider()
+                    ProSettingRow(
+                        title = if (bn) "ট্র্যাপ রাডার লক ও সিনেম্যাটিক ফোকাস ডিম" else "Trap Radar Lock & Cinema Focus Dimming",
+                        description = if (bn) "টোপ স্কয়ারে ক্রসহেয়ার লক + মেট/ট্র্যাপে বাকি তীর অটো সফট-ডিম"
+                            else "Crosshair lock on poisoned bait + auto-dim secondary arrows on Mate/Trap",
+                        icon = Icons.Rounded.Visibility,
+                        iconTint = pal.warning,
+                        checked = state.prefs.trapRadarFxEnabled && state.prefs.smartFocusDimmingEnabled,
+                        guide = SettingGuideInfo(
+                            howItWorks = "ফাঁদ বা ফোর্সড মেট এলে ২য়/৩য় তীরগুলো হালকা ডিম করে দেয় এবং টোপ স্কয়ারে ক্রসহেয়ার লক দেখায়।",
+                            bestSetting = "বোর্ড ক্লাটার-ফ্রি রাখতে ON রাখুন।",
+                            avoidSetting = "সব Multi-PV তীর সবসময় সমান উজ্জ্বল চাইলে OFF করুন।"
+                        ),
+                        onToggle = {
+                            val next = !(state.prefs.trapRadarFxEnabled && state.prefs.smartFocusDimmingEnabled)
+                            onTogglePref { it.copy(trapRadarFxEnabled = next, smartFocusDimmingEnabled = next) }
+                        }
+                    )
+                    ProRowDivider()
+                    ProSettingRow(
+                        title = if (bn) "লিকুইড Eval Bar ও Passed Pawn রানওয়ে" else "Liquid Eval Bar & Pawn Promotion Runway",
+                        description = if (bn) "মেটালিক Eval Bar স্পার্ক + প্রমোশন স্কয়ারে অ্যানিমেটেড শেভরন পথ"
+                            else "Liquid mercury Eval Bar sparks + marching chevrons for passed pawns",
+                        icon = Icons.Rounded.TrendingUp,
+                        iconTint = pal.success,
+                        checked = state.prefs.liquidEvalBarEnabled && state.prefs.passedPawnRunwayEnabled,
+                        guide = SettingGuideInfo(
+                            howItWorks = "সাইডের WDL/Eval বারে গ্লসি লিকুইড শিন ও বড় সুইংয়ে গোল্ডেন স্পার্ক, আর Passed Pawn-এর সামনে রানওয়ে শেভরন দেখায়।",
+                            bestSetting = "এন্ডগেম ও মোমেন্টাম বুঝতে ON রাখুন।",
+                            avoidSetting = "সাধারণ ফ্ল্যাট বার চাইলে OFF করুন।"
+                        ),
+                        onToggle = {
+                            val next = !(state.prefs.liquidEvalBarEnabled && state.prefs.passedPawnRunwayEnabled)
+                            onTogglePref { it.copy(liquidEvalBarEnabled = next, passedPawnRunwayEnabled = next) }
+                        }
                     )
                     Row(
                         modifier = Modifier

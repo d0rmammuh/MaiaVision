@@ -264,6 +264,16 @@ data class OverlayPreferences(
     val checkmateFxStyle: String = "CROWN_SHOCKWAVE",
     val boardTextBadgeStyle: String = "GLASS_PILL",
     val forcedMateSpotlightEnabled: Boolean = true,
+    // v31.1 Next-Gen Board Visual & Animation FX Suite (10 Display Upgrades)
+    val tacticalRayStyle: String = "LASER",
+    val flowingEnergyArrowsEnabled: Boolean = true,
+    val moveImpactMicroFxEnabled: Boolean = true,
+    val kingThermalAuraEnabled: Boolean = true,
+    val trapRadarFxEnabled: Boolean = true,
+    val smartFocusDimmingEnabled: Boolean = true,
+    val liquidEvalBarEnabled: Boolean = true,
+    val passedPawnRunwayEnabled: Boolean = true,
+    val visualThemePreset: String = "CYBER_NEON",
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
@@ -371,6 +381,16 @@ class PreferencesRepository(private val context: Context) {
         val CHECKMATE_FX_STYLE = stringPreferencesKey("checkmate_fx_style")
         val BOARD_TEXT_BADGE_STYLE = stringPreferencesKey("board_text_badge_style")
         val FORCED_MATE_SPOTLIGHT_ENABLED = booleanPreferencesKey("forced_mate_spotlight_enabled")
+        // v31.1 Next-Gen Board Visual & Animation FX keys
+        val TACTICAL_RAY_STYLE = stringPreferencesKey("tactical_ray_style")
+        val FLOWING_ENERGY_ARROWS_ENABLED = booleanPreferencesKey("flowing_energy_arrows_enabled")
+        val MOVE_IMPACT_MICRO_FX_ENABLED = booleanPreferencesKey("move_impact_micro_fx_enabled")
+        val KING_THERMAL_AURA_ENABLED = booleanPreferencesKey("king_thermal_aura_enabled")
+        val TRAP_RADAR_FX_ENABLED = booleanPreferencesKey("trap_radar_fx_enabled")
+        val SMART_FOCUS_DIMMING_ENABLED = booleanPreferencesKey("smart_focus_dimming_enabled")
+        val LIQUID_EVAL_BAR_ENABLED = booleanPreferencesKey("liquid_eval_bar_enabled")
+        val PASSED_PAWN_RUNWAY_ENABLED = booleanPreferencesKey("passed_pawn_runway_enabled")
+        val VISUAL_THEME_PRESET = stringPreferencesKey("visual_theme_preset")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data
@@ -470,7 +490,16 @@ class PreferencesRepository(private val context: Context) {
             checkAnimationStyle = prefs[Keys.CHECK_ANIMATION_STYLE] ?: "LASER_FRAME",
             checkmateFxStyle = prefs[Keys.CHECKMATE_FX_STYLE] ?: "CROWN_SHOCKWAVE",
             boardTextBadgeStyle = prefs[Keys.BOARD_TEXT_BADGE_STYLE] ?: "GLASS_PILL",
-            forcedMateSpotlightEnabled = prefs[Keys.FORCED_MATE_SPOTLIGHT_ENABLED] ?: true
+            forcedMateSpotlightEnabled = prefs[Keys.FORCED_MATE_SPOTLIGHT_ENABLED] ?: true,
+            tacticalRayStyle = prefs[Keys.TACTICAL_RAY_STYLE] ?: "LASER",
+            flowingEnergyArrowsEnabled = prefs[Keys.FLOWING_ENERGY_ARROWS_ENABLED] ?: true,
+            moveImpactMicroFxEnabled = prefs[Keys.MOVE_IMPACT_MICRO_FX_ENABLED] ?: true,
+            kingThermalAuraEnabled = prefs[Keys.KING_THERMAL_AURA_ENABLED] ?: true,
+            trapRadarFxEnabled = prefs[Keys.TRAP_RADAR_FX_ENABLED] ?: true,
+            smartFocusDimmingEnabled = prefs[Keys.SMART_FOCUS_DIMMING_ENABLED] ?: true,
+            liquidEvalBarEnabled = prefs[Keys.LIQUID_EVAL_BAR_ENABLED] ?: true,
+            passedPawnRunwayEnabled = prefs[Keys.PASSED_PAWN_RUNWAY_ENABLED] ?: true,
+            visualThemePreset = prefs[Keys.VISUAL_THEME_PRESET] ?: "CYBER_NEON"
         )
     }
 
@@ -559,7 +588,16 @@ class PreferencesRepository(private val context: Context) {
         checkAnimationStyle: String? = null,
         checkmateFxStyle: String? = null,
         boardTextBadgeStyle: String? = null,
-        forcedMateSpotlightEnabled: Boolean? = null
+        forcedMateSpotlightEnabled: Boolean? = null,
+        tacticalRayStyle: String? = null,
+        flowingEnergyArrowsEnabled: Boolean? = null,
+        moveImpactMicroFxEnabled: Boolean? = null,
+        kingThermalAuraEnabled: Boolean? = null,
+        trapRadarFxEnabled: Boolean? = null,
+        smartFocusDimmingEnabled: Boolean? = null,
+        liquidEvalBarEnabled: Boolean? = null,
+        passedPawnRunwayEnabled: Boolean? = null,
+        visualThemePreset: String? = null
     ) {
         context.dataStore.edit { prefs ->
             arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
@@ -608,6 +646,15 @@ class PreferencesRepository(private val context: Context) {
             checkmateFxStyle?.let { prefs[Keys.CHECKMATE_FX_STYLE] = it }
             boardTextBadgeStyle?.let { prefs[Keys.BOARD_TEXT_BADGE_STYLE] = it }
             forcedMateSpotlightEnabled?.let { prefs[Keys.FORCED_MATE_SPOTLIGHT_ENABLED] = it }
+            tacticalRayStyle?.let { prefs[Keys.TACTICAL_RAY_STYLE] = it }
+            flowingEnergyArrowsEnabled?.let { prefs[Keys.FLOWING_ENERGY_ARROWS_ENABLED] = it }
+            moveImpactMicroFxEnabled?.let { prefs[Keys.MOVE_IMPACT_MICRO_FX_ENABLED] = it }
+            kingThermalAuraEnabled?.let { prefs[Keys.KING_THERMAL_AURA_ENABLED] = it }
+            trapRadarFxEnabled?.let { prefs[Keys.TRAP_RADAR_FX_ENABLED] = it }
+            smartFocusDimmingEnabled?.let { prefs[Keys.SMART_FOCUS_DIMMING_ENABLED] = it }
+            liquidEvalBarEnabled?.let { prefs[Keys.LIQUID_EVAL_BAR_ENABLED] = it }
+            passedPawnRunwayEnabled?.let { prefs[Keys.PASSED_PAWN_RUNWAY_ENABLED] = it }
+            visualThemePreset?.let { prefs[Keys.VISUAL_THEME_PRESET] = it }
         }
     }
 

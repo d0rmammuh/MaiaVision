@@ -466,6 +466,69 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             }.getOrNull()
         } else null
     }
+    // v31.1 Independent continuous 144Hz phase clock (breaks mechanical single-pulse sync)
+    private fun livePhase(periodMs: Float): Float {
+        if (!prefs.arrowAnimationEnabled || prefs.batterySaverAnimations) return 0.5f
+        return ((SystemClock.uptimeMillis() % periodMs.toLong()).toFloat() / periodMs).coerceIn(0f, 1f)
+    }
+
+    // v31.1 GPU AGSL Shader #4: Flowing Liquid-Light Energy Arrows (tail -> tip luminous wave)
+    private val agslFlowArrowShader: Any? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                RuntimeShader(
+                    """
+                    uniform float4 uLine;
+                    uniform float4 uColor;
+                    uniform float uPhase;
+                    half4 main(float2 fragCoord) {
+                        float2 a = uLine.xy;
+                        float2 b = uLine.zw;
+                        float2 ab = b - a;
+                        float len2 = max(dot(ab, ab), 1.0);
+                        float t = clamp(dot(fragCoord - a, ab) / len2, 0.0, 1.0);
+                        float wave = exp(-pow((t - fract(uPhase)) * 5.2, 2.0));
+                        float wave2 = exp(-pow((t - fract(uPhase + 0.5)) * 5.8, 2.0)) * 0.45;
+                        float tipBoost = smoothstep(0.55, 1.0, t) * 0.18;
+                        float3 baseCol = uColor.rgb * (0.90 + tipBoost);
+                        float3 hiCol = mix(baseCol, float3(1.0, 1.0, 1.0), clamp((wave + wave2) * 0.48, 0.0, 0.65));
+                        return half4(hiCol, uColor.a);
+                    }
+                    """.trimIndent()
+                )
+            }.getOrNull()
+        } else null
+    }
+
+    // v31.1 GPU AGSL Shader #5: King Danger Thermal Smoke Aura
+    private val agslThermalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val agslKingThermalShader: Any? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                RuntimeShader(
+                    """
+                    uniform float4 uRect;
+                    uniform float uPhase;
+                    uniform float uHeat;
+                    half4 main(float2 fragCoord) {
+                        float2 center = (uRect.xy + uRect.zw) * 0.5;
+                        float2 halfSize = max((uRect.zw - uRect.xy) * 0.5, float2(1.0));
+                        float2 p = (fragCoord - center) / halfSize;
+                        float r = length(p);
+                        float ang = atan(p.y, p.x);
+                        float smoke = 0.5 + 0.5 * sin(ang * 3.0 - uPhase * 6.28318 + r * 4.0);
+                        float aura = (1.0 - smoothstep(0.18, 1.05, r)) * (0.62 + 0.38 * smoke) * uHeat;
+                        float3 ember = float3(0.96, 0.35, 0.12);
+                        float3 core = float3(0.94, 0.16, 0.22);
+                        float3 col = mix(ember, core, clamp(1.0 - r, 0.0, 1.0));
+                        return half4(col * aura, aura * 0.55);
+                    }
+                    """.trimIndent()
+                )
+            }.getOrNull()
+        } else null
+    }
+    private val microFxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val squareRect = RectF()
     private val markerPath = Path()
     private val telemetryClipPath = Path()
@@ -1053,6 +1116,10 @@ internal class WebBoardArrowView(context: Context) : View(context) {
 
             val hasAnyBlunder = visibleMaia.any { isRecUnsafe(it) }
             val bestSafeMove = visibleMaia.firstOrNull { !isRecUnsafe(it) }?.move
+            val criticalCinemaFocus = prefs.smartFocusDimmingEnabled && !prefs.stealthDotMode && (
+                matedKingSquare != null || lastKnownEvalMate != null || activeOpeningTrap != null ||
+                    boardInsights.whiteInCheck || boardInsights.blackInCheck
+            )
             val drawOrder = visibleMaia.indices.sortedWith(
                 compareBy<Int> { if (isRecUnsafe(visibleMaia[it])) 0 else 1 }.thenByDescending { it }
             )
@@ -1069,11 +1136,16 @@ internal class WebBoardArrowView(context: Context) : View(context) {
                 }
                 val isUnsafeMaia = isRecUnsafe(rec)
                 val isPromotedSafe = !isUnsafeMaia && rec.move == bestSafeMove
-                val alphaScale = when {
+                val baseAlphaScale = when {
                     isUnsafeMaia -> 0.72f
                     isPromotedSafe -> 1.0f
                     displayIdx == 1 -> 0.92f
                     else -> 0.86f
+                }
+                val alphaScale = if (criticalCinemaFocus && displayIdx > 0 && !isPromotedSafe) {
+                    baseAlphaScale * 0.48f
+                } else {
+                    baseAlphaScale
                 }
                 val widthScale = when {
                     isUnsafeMaia -> 0.66f
@@ -1197,6 +1269,30 @@ internal class WebBoardArrowView(context: Context) : View(context) {
 
         liveBadge?.let { badge ->
             drawMoveClassificationBadge(canvas, badge, sqW, sqH)
+            if (prefs.moveImpactMicroFxEnabled && !prefs.batterySaverAnimations && badgeRippleProgress < 0.99f) {
+                val fade = (1f - badgeRippleProgress).coerceIn(0f, 1f)
+                when (badge.tier) {
+                    MoveBadgeTier.BRILLIANT, MoveBadgeTier.GREAT -> {
+                        val (bx, by) = squareCenter(badge.targetSquare)
+                        microFxPaint.color = Color.argb((fade * 240f).toInt(), 34, 211, 238)
+                        microFxPaint.strokeWidth = (sqSize * 0.042f * fade).coerceAtLeast(1.8f)
+                        val rIn = sqSize * (0.24f + badgeRippleProgress * 0.25f)
+                        val rOut = sqSize * (0.48f + badgeRippleProgress * 0.42f)
+                        for (k in 0 until 8) {
+                            val a = Math.toRadians(k * 45.0)
+                            val ca = kotlin.math.cos(a).toFloat()
+                            val sa = kotlin.math.sin(a).toFloat()
+                            canvas.drawLine(bx + ca * rIn, by + sa * rIn, bx + ca * rOut, by + sa * rOut, microFxPaint)
+                        }
+                    }
+                    MoveBadgeTier.BLUNDER, MoveBadgeTier.MISS -> {
+                        microFxPaint.color = Color.argb((fade * 140f).toInt(), 239, 68, 68)
+                        microFxPaint.strokeWidth = (sqSize * 0.14f).coerceIn(6f, 18f)
+                        canvas.drawRect(boardRect, microFxPaint)
+                    }
+                    else -> {}
+                }
+            }
         }
 
         // Display Feature #6: Edge WDL Advantage Bar along inside right edge of board
@@ -1260,6 +1356,7 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         edgeWdlPaint.color = Color.argb(120, 15, 23, 42)
         canvas.drawRoundRect(squareRect, barW / 2f, barW / 2f, edgeWdlPaint)
 
+        val dividerY: Float
         if (whiteAtBottom) {
             val bH = (barH - wH - dH).coerceAtLeast(0f)
             edgeWdlPaint.color = blackColor
@@ -1268,6 +1365,7 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             canvas.drawRect(barLeft, barTop + bH, barRight, barTop + bH + dH, edgeWdlPaint)
             edgeWdlPaint.color = whiteColor
             canvas.drawRect(barLeft, barTop + bH + dH, barRight, barBottom, edgeWdlPaint)
+            dividerY = barTop + bH + dH * 0.5f
         } else {
             edgeWdlPaint.color = whiteColor
             canvas.drawRect(barLeft, barTop, barRight, barTop + wH, edgeWdlPaint)
@@ -1275,6 +1373,22 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             canvas.drawRect(barLeft, barTop + wH, barRight, barTop + wH + dH, edgeWdlPaint)
             edgeWdlPaint.color = blackColor
             canvas.drawRect(barLeft, barTop + wH + dH, barRight, barBottom, edgeWdlPaint)
+            dividerY = barTop + wH + dH * 0.5f
+        }
+        if (prefs.liquidEvalBarEnabled && !prefs.batterySaverAnimations) {
+            edgeWdlPaint.color = Color.argb(65, 255, 255, 255)
+            canvas.drawRect(barLeft + barW * 0.16f, barTop + 2f, barLeft + barW * 0.42f, barBottom - 2f, edgeWdlPaint)
+            val phase = livePhase(1800f)
+            val swing = abs(wFrac - 0.5f)
+            val sparkAlpha = (150 + (swing * 200f).toInt()).coerceIn(140, 255)
+            val sparkCol = if (swing > 0.24f) Color.argb(sparkAlpha, 250, 204, 21) else Color.argb(sparkAlpha, 56, 189, 248)
+            edgeWdlPaint.color = sparkCol
+            canvas.drawRoundRect(barLeft - 1.5f, dividerY - 2.2f, barRight + 1.5f, dividerY + 2.2f, 2f, 2f, edgeWdlPaint)
+            if (swing > 0.22f) {
+                val sparkR = barW * (0.55f + 0.35f * kotlin.math.sin(phase * Math.PI).toFloat())
+                edgeWdlPaint.color = Color.argb(120, 250, 204, 21)
+                canvas.drawCircle((barLeft + barRight) * 0.5f, dividerY, sparkR, edgeWdlPaint)
+            }
         }
     }
 
@@ -1454,12 +1568,33 @@ internal class WebBoardArrowView(context: Context) : View(context) {
                 drawEnhancedSquareHighlight(canvas, toSq, sqW, sqH, trailColor, kind, isFromSquare = false)
             }
         }
+        if (prefs.moveImpactMicroFxEnabled && fromSq != null && toSq != null && captureRippleProgress < 0.99f && !prefs.batterySaverAnimations) {
+            val (fx, fy) = squareCenter(fromSq)
+            val (tx, ty) = squareCenter(toSq)
+            val fade = (1f - captureRippleProgress).coerceIn(0f, 1f)
+            microFxPaint.color = Color.argb((fade * 145f).toInt(), 56, 189, 248)
+            microFxPaint.strokeWidth = (sqSize * 0.085f * fade).coerceAtLeast(1.8f)
+            canvas.drawLine(fx, fy, tx, ty, microFxPaint)
+        }
         if (toSq != null && captureRippleProgress < 0.99f) {
             val (cx, cy) = squareCenter(toSq)
+            val fade = (1f - captureRippleProgress).coerceIn(0f, 1f)
             val r = sqSize * (0.30f + captureRippleProgress * 0.45f)
-            badgeRipplePaint.color = Color.argb(((1f - captureRippleProgress) * 195f).toInt().coerceIn(0, 195), 56, 189, 248)
+            badgeRipplePaint.color = Color.argb((fade * 195f).toInt().coerceIn(0, 195), 56, 189, 248)
             badgeRipplePaint.strokeWidth = (sqSize * 0.055f * (1f - captureRippleProgress * 0.55f)).coerceAtLeast(2f)
             canvas.drawCircle(cx, cy, r, badgeRipplePaint)
+            if (prefs.moveImpactMicroFxEnabled && !prefs.batterySaverAnimations) {
+                microFxPaint.color = Color.argb((fade * 220f).toInt(), 125, 211, 252)
+                microFxPaint.strokeWidth = (sqSize * 0.032f * fade).coerceAtLeast(1.4f)
+                val innerR = sqSize * (0.20f + captureRippleProgress * 0.34f)
+                val outerR = sqSize * (0.34f + captureRippleProgress * 0.52f)
+                for (i in 0 until 8) {
+                    val ang = Math.toRadians(i * 45.0 + 22.5)
+                    val ca = kotlin.math.cos(ang).toFloat()
+                    val sa = kotlin.math.sin(ang).toFloat()
+                    canvas.drawLine(cx + ca * innerR, cy + sa * innerR, cx + ca * outerR, cy + sa * outerR, microFxPaint)
+                }
+            }
         }
     }
 
@@ -1509,7 +1644,30 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         val gCol = Color.green(rayColor)
         val bCol = Color.blue(rayColor)
 
-        if ((motif.type == TacticalMotifType.PIN || motif.type == TacticalMotifType.SKEWER) &&
+        val rayStyle = prefs.tacticalRayStyle
+        if (rayStyle != "OFF" && motif.type == TacticalMotifType.FORK &&
+            (motif.pinnerSquare != null || motif.anchorSquare != null)
+        ) {
+            val (mx, my) = squareCenter(motif.square)
+            val fPhase = livePhase(1200f)
+            val pulse = 0.72f + 0.28f * kotlin.math.sin(fPhase * 6.28318f)
+            val targets = listOfNotNull(motif.pinnerSquare, motif.anchorSquare)
+            for (tSq in targets) {
+                val (tx, ty) = squareCenter(tSq)
+                pinLaserPaint.pathEffect = if (rayStyle == "DOTTED") {
+                    DashPathEffect(floatArrayOf(sqSize * 0.10f, sqSize * 0.08f), fPhase * sqSize * 0.36f)
+                } else null
+                pinLaserPaint.color = Color.argb((225 * pulse).toInt().coerceIn(130, 255), rCol, gCol, bCol)
+                pinLaserPaint.strokeWidth = (sqSize * if (rayStyle == "GLOW") 0.075f else 0.048f).coerceIn(2.6f, 7.5f)
+                canvas.drawLine(mx, my, tx, ty, pinLaserPaint)
+                pinLaserPaint.pathEffect = null
+                val bx = mx + (tx - mx) * fPhase
+                val by = my + (ty - my) * fPhase
+                dotPaint.color = Color.argb(240, 255, 255, 255)
+                canvas.drawCircle(bx, by, (sqSize * 0.052f).coerceIn(3f, 6.5f), dotPaint)
+            }
+        }
+        if (rayStyle != "OFF" && (motif.type == TacticalMotifType.PIN || motif.type == TacticalMotifType.SKEWER) &&
             motif.pinnerSquare != null && motif.anchorSquare != null
         ) {
             val (px, py) = squareCenter(motif.pinnerSquare)
@@ -1555,6 +1713,13 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             badgeBorderPaint.color = Color.argb((210 * pulseAlpha).toInt(), rCol, gCol, bCol)
             badgeBorderPaint.strokeWidth = (sqSize * 0.036f).coerceIn(2f, 3.8f)
             canvas.drawCircle(ax, ay, nodeR * 1.15f, badgeBorderPaint)
+            if (rayStyle == "LASER" && !prefs.batterySaverAnimations) {
+                val pPhase = livePhase(1350f)
+                val bx = px + (ax - px) * pPhase
+                val by = py + (ay - py) * pPhase
+                dotPaint.color = Color.argb(245, 255, 255, 255)
+                canvas.drawCircle(bx, by, (sqSize * 0.055f).coerceIn(3.2f, 7f), dotPaint)
+            }
         }
 
         val (row, col) = ChessBoard.squareToVisualRowCol(motif.square, isFlipped)
@@ -1669,6 +1834,32 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             val sqBottom = sqTop + sqH
             val badgeOnSameSquare = liveBadge?.targetSquare == sq
 
+            if (prefs.kingThermalAuraEnabled && (inCheck || level == KingSafetyLevel.DANGER || level == KingSafetyLevel.EXPOSED) && sq != matedKingSquare) {
+                val heat = when {
+                    inCheck -> 1.0f
+                    level == KingSafetyLevel.DANGER -> 0.78f
+                    else -> 0.45f
+                }
+                val padAura = sqSize * 0.34f
+                val usedThermal = if (prefs.gpuBoardShadersEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val shader = agslKingThermalShader as? RuntimeShader
+                    if (shader != null) {
+                        runCatching {
+                            shader.setFloatUniform("uRect", sqLeft - padAura, sqTop - padAura, sqRight + padAura, sqBottom + padAura)
+                            shader.setFloatUniform("uPhase", livePhase(2400f))
+                            shader.setFloatUniform("uHeat", heat)
+                            agslThermalPaint.shader = shader
+                            canvas.drawRect(sqLeft - padAura, sqTop - padAura, sqRight + padAura, sqBottom + padAura, agslThermalPaint)
+                            true
+                        }.getOrDefault(false)
+                    } else false
+                } else false
+                if (!usedThermal) {
+                    agslThermalPaint.shader = null
+                    agslThermalPaint.color = Color.argb((heat * 52f).toInt().coerceIn(18, 60), 239, 68, 68)
+                    canvas.drawCircle((sqLeft + sqRight) * 0.5f, (sqTop + sqBottom) * 0.5f, sqSize * 0.68f, agslThermalPaint)
+                }
+            }
             when {
                 inCheck && sq == matedKingSquare -> {
                     // Checkmate has its own unique Royal celebration; skip Check FX on the mated king
@@ -1836,9 +2027,26 @@ internal class WebBoardArrowView(context: Context) : View(context) {
                 val prevEffect = pinLaserPaint.pathEffect
                 pinLaserPaint.color = Color.argb(if (pp.isUnstoppable) 220 else 180, Color.red(accent), Color.green(accent), Color.blue(accent))
                 pinLaserPaint.strokeWidth = (sqSize * 0.045f).coerceIn(2.2f, 4.8f)
-                pinLaserPaint.pathEffect = DashPathEffect(floatArrayOf((sqSize * 0.12f).coerceIn(6f, 12f), (sqSize * 0.09f).coerceIn(5f, 9f)), 0f)
-                canvas.drawLine(px, py, qx, qy, pinLaserPaint)
-                pinLaserPaint.pathEffect = prevEffect
+                if (prefs.passedPawnRunwayEnabled && !prefs.batterySaverAnimations) {
+                    val runPhase = livePhase(1100f)
+                    val chevCount = (pp.stepsToPromote.coerceIn(1, 5) * 2)
+                    val dirY = if (qy < py) -1f else 1f
+                    microFxPaint.strokeWidth = (sqSize * 0.042f).coerceIn(2.2f, 4.6f)
+                    val halfW = (sqSize * 0.14f).coerceIn(6f, 14f)
+                    val chevH = (sqSize * 0.10f).coerceIn(4f, 10f) * dirY
+                    for (ci in 0 until chevCount) {
+                        val t = ((ci.toFloat() / chevCount.toFloat()) + runPhase) % 1f
+                        val cy = py + (qy - py) * t
+                        val a = (kotlin.math.sin(t * Math.PI) * 235.0).toInt().coerceIn(55, 240)
+                        microFxPaint.color = Color.argb(a, Color.red(accent), Color.green(accent), Color.blue(accent))
+                        canvas.drawLine(px - halfW, cy - chevH, px, cy, microFxPaint)
+                        canvas.drawLine(px + halfW, cy - chevH, px, cy, microFxPaint)
+                    }
+                } else {
+                    pinLaserPaint.pathEffect = DashPathEffect(floatArrayOf((sqSize * 0.12f).coerceIn(6f, 12f), (sqSize * 0.09f).coerceIn(5f, 9f)), 0f)
+                    canvas.drawLine(px, py, qx, qy, pinLaserPaint)
+                    pinLaserPaint.pathEffect = prevEffect
+                }
 
                 val crownR = (sqSize * 0.155f * badgeScale).coerceIn(9f, 22f)
                 moveBadgeFillPaint.color = Color.argb(236, 12, 22, 38)
@@ -2315,6 +2523,16 @@ internal class WebBoardArrowView(context: Context) : View(context) {
             if (avoidMove != null) {
                 drawEnhancedSquareHighlight(canvas, avoidMove.to, sqW, sqH, cachedThreatColor, SquareHighlightKind.DANGER_CHECK)
                 val (ax, ay) = squareCenter(avoidMove.to)
+                if (prefs.trapRadarFxEnabled && !prefs.batterySaverAnimations) {
+                    val rPhase = livePhase(1500f)
+                    val lockR = sqSize * (0.34f + 0.07f * kotlin.math.sin(rPhase * 6.28318f))
+                    microFxPaint.color = Color.argb(235, 248, 113, 113)
+                    microFxPaint.strokeWidth = (sqSize * 0.036f).coerceIn(2f, 4f)
+                    canvas.drawLine(ax - lockR, ay, ax - lockR * 0.45f, ay, microFxPaint)
+                    canvas.drawLine(ax + lockR * 0.45f, ay, ax + lockR, ay, microFxPaint)
+                    canvas.drawLine(ax, ay - lockR, ax, ay - lockR * 0.45f, microFxPaint)
+                    canvas.drawLine(ax, ay + lockR * 0.45f, ax, ay + lockR, microFxPaint)
+                }
                 drawSingleTagPill(
                     canvas, ax, ay - sqSize * 0.28f, sqSize,
                     if (uiLanguageBn) "⛔ এড়ান $uci" else "⛔ Avoid $uci",
@@ -2733,12 +2951,30 @@ internal class WebBoardArrowView(context: Context) : View(context) {
                     val tipB = (b + (255 - b) * 0.16f).toInt().coerceAtMost(255)
                     val tipColor = Color.argb(alpha, tipR, tipG, tipB)
                     unifiedArrowFillPaint.alpha = 255
-                    unifiedArrowFillPaint.shader = LinearGradient(
-                        gradStartX, gradStartY, gradEndX, gradEndY,
-                        tailColor, tipColor, Shader.TileMode.CLAMP
-                    )
-                    canvas.drawPath(arrowPath, unifiedArrowFillPaint)
-                    unifiedArrowFillPaint.shader = null
+                    val usedFlowAgsl = if (prefs.flowingEnergyArrowsEnabled && prefs.gpuBoardShadersEnabled &&
+                        !prefs.batterySaverAnimations && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        val fShader = agslFlowArrowShader as? RuntimeShader
+                        if (fShader != null) {
+                            runCatching {
+                                fShader.setFloatUniform("uLine", gradStartX, gradStartY, gradEndX, gradEndY)
+                                fShader.setFloatUniform("uColor", r / 255f, g / 255f, b / 255f, alpha / 255f)
+                                fShader.setFloatUniform("uPhase", livePhase(1550f))
+                                unifiedArrowFillPaint.shader = fShader
+                                canvas.drawPath(arrowPath, unifiedArrowFillPaint)
+                                unifiedArrowFillPaint.shader = null
+                                true
+                            }.getOrDefault(false)
+                        } else false
+                    } else false
+                    if (!usedFlowAgsl) {
+                        unifiedArrowFillPaint.shader = LinearGradient(
+                            gradStartX, gradStartY, gradEndX, gradEndY,
+                            tailColor, tipColor, Shader.TileMode.CLAMP
+                        )
+                        canvas.drawPath(arrowPath, unifiedArrowFillPaint)
+                        unifiedArrowFillPaint.shader = null
+                    }
 
                     unifiedArrowRimPaint.color = Color.argb((alpha * 0.44f).toInt(), 255, 255, 255)
                     unifiedArrowRimPaint.strokeWidth = 1.5f
