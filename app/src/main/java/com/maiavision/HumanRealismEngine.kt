@@ -33,6 +33,79 @@ internal data class AccuracyGovernorProfile(
  * Calibrates target human accuracy by ELO, position complexity, fatigue & clock pressure,
  * prevents robotic perfection at lower/mid ELOs, and verifies all live subsystems.
  */
+
+internal enum class HumanPersona(
+    val displayName: String,
+    val tradeBiasWhenWinning: Float,
+    val swindleBiasWhenLosing: Float,
+    val cctLookaheadWeight: Float,
+    val formSpreadPct: Float,
+    val bookDepthDelta: Int
+) {
+    BALANCED("Balanced Human", 0.035f, 0.025f, 1.00f, 5.0f, 0),
+    CLUB_TACTICIAN("Club Tactician", 0.015f, 0.045f, 1.12f, 6.5f, -1),
+    SOLID_POSITIONAL("Solid Positional", 0.050f, 0.015f, 0.94f, 3.8f, 2),
+    FAST_BLITZER("Fast Blitzer", 0.030f, 0.040f, 0.90f, 7.0f, -2),
+    ENDGAME_GRINDER("Endgame Grinder", 0.060f, 0.020f, 1.02f, 4.0f, 1);
+
+    companion object {
+        fun fromName(raw: String?): HumanPersona =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: BALANCED
+    }
+}
+
+/**
+ * v30.2 HumanRealismEngine v2 per-game psychological session:
+ *  - Per-game Gaussian form offset (-6%..+6%) so games naturally vary ("in the zone" vs "off game")
+ *  - Tilt clustering (2-3 plies after a major blunder) & Flow streak (confident focus)
+ */
+internal data class GameRealismSession(
+    val persona: HumanPersona = HumanPersona.BALANCED,
+    val gameFormOffsetPct: Int = 0,
+    val tiltPliesRemaining: Int = 0,
+    val flowStreak: Int = 0
+) {
+    fun onMoveOutcome(evalDropCp: Int): GameRealismSession = when {
+        evalDropCp >= 180 -> copy(
+            tiltPliesRemaining = (tiltPliesRemaining + 2).coerceAtMost(4),
+            flowStreak = 0
+        )
+        evalDropCp <= 25 -> copy(
+            tiltPliesRemaining = (tiltPliesRemaining - 1).coerceAtLeast(0),
+            flowStreak = (flowStreak + 1).coerceAtMost(8)
+        )
+        else -> copy(
+            tiltPliesRemaining = (tiltPliesRemaining - 1).coerceAtLeast(0),
+            flowStreak = (flowStreak - 1).coerceAtLeast(0)
+        )
+    }
+
+    fun effectiveTempMultiplier(): Float {
+        var mult = 1.0f
+        if (tiltPliesRemaining > 0) mult += 0.14f
+        if (flowStreak >= 4) mult -= 0.08f
+        return mult.coerceIn(0.85f, 1.25f)
+    }
+
+    companion object {
+        fun startNew(
+            persona: HumanPersona = HumanPersona.BALANCED,
+            maxVariancePct: Int = 6,
+            random: kotlin.random.Random = kotlin.random.Random.Default
+        ): GameRealismSession {
+            val bound = maxVariancePct.coerceIn(0, 6)
+            if (bound == 0) return GameRealismSession(persona = persona, gameFormOffsetPct = 0)
+            // Box-Muller approximate Gaussian clamped to [-bound, +bound]
+            val u1 = random.nextDouble().coerceIn(1e-6, 0.999999)
+            val u2 = random.nextDouble()
+            val z = kotlin.math.sqrt(-2.0 * kotlin.math.ln(u1)) * kotlin.math.cos(2.0 * kotlin.math.PI * u2)
+            val spread = minOf(persona.formSpreadPct.toDouble(), bound.toDouble())
+            val offset = (z * (spread / 2.0)).toInt().coerceIn(-bound, bound)
+            return GameRealismSession(persona = persona, gameFormOffsetPct = offset)
+        }
+    }
+}
+
 internal object HumanRealismEngine {
 
     fun targetAccuracyBandForElo(elo: Int): IntRange = when {
@@ -283,13 +356,13 @@ internal object HumanRealismEngine {
         if (ownReviewedMoves >= 4) {
             val delta = liveAccuracyPct - bandCenter
             when {
-                liveAccuracyPct > band.last + 2 || delta >= 4 -> {
+                liveAccuracyPct > band.last + 4 || (ownReviewedMoves % 3 == 0 && delta >= 6) -> {
                     // Playing too strong/robotic for target ELO -> ease softmax, but keep 2000+ master floor strict when time remains
                     if (highEloMaster && !lowClockPressure) {
                         tempScale += 0.12f
                         maxSample = 4
                     } else {
-                        tempScale += 0.36f * intensityNorm
+                        tempScale += 0.24f * intensityNorm
                         softDropAllowance = (softDropAllowance + 0.06f * intensityNorm).coerceAtMost(0.20f)
                         policyBoost = (policyBoost + 0.16f * intensityNorm).coerceAtMost(0.35f)
                         maxSample = 5

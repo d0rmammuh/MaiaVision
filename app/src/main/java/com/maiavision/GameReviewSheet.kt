@@ -324,9 +324,11 @@ internal fun GameReviewModal(
                     append(pgnBody)
                 }
                 val liveRecord = OnlineGameImporters.fromPgn(
-                    rawPgn = synthPgn,
+                    pgn = synthPgn,
                     platform = GamePlatform.LIVE,
-                    owner = "live:local"
+                    fallbackWhite = wName,
+                    fallbackBlack = bName,
+                    fallbackPlies = summary.moveCount
                 ).copy(
                     plies = summary.moveCount,
                     whiteRating = summary.whiteListedElo,

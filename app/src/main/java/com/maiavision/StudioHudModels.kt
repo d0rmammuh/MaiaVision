@@ -45,7 +45,12 @@ internal data class BookMoveHudState(
     val oppLastMoveSan: String = "",
     val oppLastMoveInBook: Boolean? = null,
     val outOfBookMoveNumber: Int? = null,
-    val outOfBookByWhite: Boolean? = null
+    val outOfBookByWhite: Boolean? = null,
+    val whiteLastMoveSan: String = "",
+    val whiteSideLabel: String = "",
+    val blackLastMoveSan: String = "",
+    val blackSideLabel: String = "",
+    val theoryNextMoves: List<String> = emptyList()
 )
 
 internal data class UiRectPx(

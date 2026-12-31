@@ -309,6 +309,20 @@ class EngineCoordinator(
                     com.maiavision.data.BotEngineStyle.MAIA_BALANCED -> 0
                 }
             } else 0
+            val personaTradeBias = when (prefs.humanPersona) {
+                "CLUB_TACTICIAN" -> 0.015f
+                "SOLID_POSITIONAL" -> 0.050f
+                "FAST_BLITZER" -> 0.030f
+                "ENDGAME_GRINDER" -> 0.060f
+                else -> 0.035f
+            }
+            val personaSwindleBias = when (prefs.humanPersona) {
+                "CLUB_TACTICIAN" -> 0.045f
+                "SOLID_POSITIONAL" -> 0.015f
+                "FAST_BLITZER" -> 0.040f
+                "ENDGAME_GRINDER" -> 0.020f
+                else -> 0.025f
+            }
             val outcome = maiaEngine.refineWithHumanLookaheadDetailed(
                 board = board,
                 history = history,
@@ -317,7 +331,10 @@ class EngineCoordinator(
                 oppoElo = effectiveOppoElo,
                 maxCandidates = maxLookahead,
                 policyWeightPct = (prefs.maiaLookaheadPolicyPct + stylePolicyBias).coerceIn(40, 90),
-                enableSecondPly = !lightweight
+                enableSecondPly = !lightweight,
+                cctAndPsychBiasEnabled = prefs.cctAndPsychBiasEnabled,
+                tradeBiasWhenWinning = personaTradeBias,
+                swindleBiasWhenLosing = personaSwindleBias
             )
             currentCoroutineContext().ensureActive()
             lookaheadOutcome = outcome
@@ -408,6 +425,7 @@ class EngineCoordinator(
             maiaOpponentReplies = repliesMap,
             maiaLookaheadScores = lookaheadScoresMap,
             maiaLookaheadTwoPly = twoPlyMap,
+            maiaLookaheadOutcome = lookaheadOutcome,
             isAnalyzing = false,
             stageOneReady = true,
             timestampMs = System.currentTimeMillis()

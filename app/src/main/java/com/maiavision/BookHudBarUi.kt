@@ -296,6 +296,73 @@ internal fun MovableBookIndicatorBar(
                 )
             }
 
+            // v30.2 Detailed White & Black Opening Moves + Combined Theory Next Moves
+            if (bookHud.whiteLastMoveSan.isNotBlank() || bookHud.blackLastMoveSan.isNotBlank()) {
+                val mvTypeDetail = LocalMvTypography.current
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (bookHud.whiteLastMoveSan.isNotBlank()) {
+                        val wText = buildString {
+                            append("W: ${bookHud.whiteLastMoveSan}")
+                            if (bookHud.whiteSideLabel.isNotBlank()) append(" · ${bookHud.whiteSideLabel}")
+                        }
+                        Text(
+                            text = wText,
+                            style = mvTypeDetail.caption.copy(fontWeight = FontWeight.Medium),
+                            color = pal.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.White.copy(alpha = if (pal.isDark) 0.08f else 0.65f))
+                                .border(0.6.dp, pal.subtleBorder, RoundedCornerShape(5.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.5.dp)
+                        )
+                    }
+                    if (bookHud.blackLastMoveSan.isNotBlank()) {
+                        val bText = buildString {
+                            append("B: ${bookHud.blackLastMoveSan}")
+                            if (bookHud.blackSideLabel.isNotBlank()) append(" · ${bookHud.blackSideLabel}")
+                        }
+                        Text(
+                            text = bText,
+                            style = mvTypeDetail.caption.copy(fontWeight = FontWeight.Medium),
+                            color = pal.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(pal.elevatedSurface.copy(alpha = 0.85f))
+                                .border(0.6.dp, pal.subtleBorder, RoundedCornerShape(5.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.5.dp)
+                        )
+                    }
+                }
+            }
+
+            if (bookHud.theoryNextMoves.isNotEmpty() && bookHud.phaseStatus == BookPhaseStatus.IN_BOOK) {
+                val mvTypeTheory = LocalMvTypography.current
+                val theoryLine = (if (uiLanguageBn) "বুক থিওরি: " else "Book Moves: ") +
+                    bookHud.theoryNextMoves.joinToString("  ·  ")
+                Text(
+                    text = theoryLine,
+                    style = mvTypeTheory.forText(mvTypeTheory.caption.copy(fontWeight = FontWeight.SemiBold), theoryLine),
+                    color = phaseColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(phaseColor.copy(alpha = 0.10f))
+                        .padding(horizontal = 6.dp, vertical = 2.5.dp)
+                )
+            }
+
             // Bottom Row: Full non-truncated move/phase explanation + side-by-side You / Opp Book Chips
             Row(
                 modifier = Modifier.fillMaxWidth(),

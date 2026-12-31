@@ -936,7 +936,10 @@ class Maia3Engine : AutoCloseable {
         oppoElo: Int? = null,
         maxCandidates: Int = 5,
         policyWeightPct: Int = 65,
-        enableSecondPly: Boolean = true
+        enableSecondPly: Boolean = true,
+        cctAndPsychBiasEnabled: Boolean = true,
+        tradeBiasWhenWinning: Float = 0.032f,
+        swindleBiasWhenLosing: Float = 0.025f
     ): MaiaLookaheadOutcome = mutex.withLock {
         val fallback = MaiaLookaheadOutcome(candidates, emptyMap(), emptyMap(), emptyMap(), emptyList())
         val activeSession = session ?: return@withLock fallback
@@ -1028,15 +1031,34 @@ class Maia3Engine : AutoCloseable {
         val maxPolicy = toEval.maxOf { (it.probability ?: 0.01f).coerceAtLeast(0.01f) }.coerceAtLeast(0.01f)
 
         val scored = toEval.mapIndexed { idx, rec ->
-            val combined = MaiaScoringPolicy.blendCandidate(
+            val isCaptureOrPromo = board.pieceAt(rec.move.to) != null || rec.move.promotion != null
+            val givesCheck = childBoards[idx].isInCheck(childBoards[idx].sideToMove)
+            val isForcingCct = isCaptureOrPromo || givesCheck
+            // v30.2 CCT-weighted human lookahead: humans calculate Checks/Captures/Threats sharply,
+            // while quiet moves lean slightly more on Maia's natural human policy.
+            val effectivePolicyWeight = if (cctAndPsychBiasEnabled) {
+                if (isForcingCct) (policyWeightPct - 8).coerceIn(35, 85)
+                else (policyWeightPct + 7).coerceIn(45, 90)
+            } else {
+                policyWeightPct.coerceIn(40, 90)
+            }
+            val valScore = ourFinalValue[idx]
+            // v31.0 Human Simplification & Swindle psychology (controlled by Persona & toggle; zero effect on review accuracy)
+            val psychBias = if (cctAndPsychBiasEnabled) when {
+                valScore > 0.78f && isCaptureOrPromo -> tradeBiasWhenWinning
+                valScore < 0.25f && isCaptureOrPromo -> -swindleBiasWhenLosing
+                isEndgame && rec.move.promotion != null -> 0.035f
+                else -> 0.0f
+            } else 0.0f
+            val combined = (MaiaScoringPolicy.blendCandidate(
                 policyProbability = rec.probability ?: 0.01f,
-                valueScore = ourFinalValue[idx],
+                valueScore = valScore,
                 maxPolicy = maxPolicy,
                 minValue = ourFinalValue.minOrNull() ?: 0.5f,
                 maxValue = ourFinalValue.maxOrNull() ?: 0.5f,
-                policyWeightPct = policyWeightPct,
+                policyWeightPct = effectivePolicyWeight,
                 isEndgame = isEndgame
-            )
+            ) + psychBias).coerceIn(0f, 1.25f)
             Triple(rec, combined, ourFinalValue[idx])
         }.sortedWith(
             compareByDescending<Triple<EngineMoveRecommendation, Float, Float>> { it.second }

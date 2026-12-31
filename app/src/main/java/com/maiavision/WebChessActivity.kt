@@ -70,6 +70,7 @@ import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.OpeningBook
 import com.maiavision.chess.OpeningTrapAlert
 import com.maiavision.chess.OpeningTrapBook
+import com.maiavision.chess.TacticalTrapAnalyzer
 import com.maiavision.chess.PieceType
 import com.maiavision.chess.Square
 import com.maiavision.chess.TacticalMotif
@@ -2085,7 +2086,13 @@ class WebChessActivity : ComponentActivity() {
             return
         }
         val moveCountPlies = gameReview.summary().moveCount
-        activeOpeningTrap = OpeningTrapBook.detect(board, moveCountPlies)
+        val safeBestUci = analysis.maiaTopMoves.firstOrNull { it.move !in analysis.blunderMoves }?.move?.toUci()
+        activeOpeningTrap = TacticalTrapAnalyzer.detect(
+            board = board,
+            moveCountPlies = moveCountPlies,
+            bestMoveUci = safeBestUci,
+            maiaLookahead = analysis.maiaLookaheadOutcome
+        )
         val viewerColor = if (lastPlayerIsWhite) com.maiavision.chess.Color.WHITE else com.maiavision.chess.Color.BLACK
         val prevCp = evalBeforePendingMoveCp
         val curCp = analysis.evalWhiteCp
@@ -2222,7 +2229,10 @@ class WebChessActivity : ComponentActivity() {
             kingEscapeInfos = kingEscapeInfos,
             hasDefenseAction = bestDefUci != null,
             trapGuidance = trapGuide,
-            controlGrid = controlGrid
+            controlGrid = controlGrid,
+            matedKingSq = if (board != null && board.isInCheck(board.sideToMove) && MoveGenerator.generateLegalMoves(board).isEmpty()) {
+                board.findKing(board.sideToMove)
+            } else null
         )
     }
 
@@ -2698,7 +2708,25 @@ class WebChessActivity : ComponentActivity() {
                 showMateRadar = snapshot.showMateRadar,
                 hudGlassOpacity = snapshot.hudGlassOpacity,
                 stealthFabOpacity = snapshot.stealthFabOpacity,
-                lastMoveHighlightStyle = snapshot.lastMoveHighlightStyle
+                lastMoveHighlightStyle = snapshot.lastMoveHighlightStyle,
+                humanPersona = snapshot.humanPersona,
+                perGameFormVariancePct = snapshot.perGameFormVariancePct,
+                tiltFlowMomentumEnabled = snapshot.tiltFlowMomentumEnabled,
+                cctAndPsychBiasEnabled = snapshot.cctAndPsychBiasEnabled,
+                gpuBoardShadersEnabled = snapshot.gpuBoardShadersEnabled,
+                checkAnimationStyle = snapshot.checkAnimationStyle,
+                checkmateFxStyle = snapshot.checkmateFxStyle,
+                boardTextBadgeStyle = snapshot.boardTextBadgeStyle,
+                forcedMateSpotlightEnabled = snapshot.forcedMateSpotlightEnabled,
+                tacticalRayStyle = snapshot.tacticalRayStyle,
+                flowingEnergyArrowsEnabled = snapshot.flowingEnergyArrowsEnabled,
+                moveImpactMicroFxEnabled = snapshot.moveImpactMicroFxEnabled,
+                kingThermalAuraEnabled = snapshot.kingThermalAuraEnabled,
+                trapRadarFxEnabled = snapshot.trapRadarFxEnabled,
+                smartFocusDimmingEnabled = snapshot.smartFocusDimmingEnabled,
+                liquidEvalBarEnabled = snapshot.liquidEvalBarEnabled,
+                passedPawnRunwayEnabled = snapshot.passedPawnRunwayEnabled,
+                visualThemePreset = snapshot.visualThemePreset
             )
         }
     }
@@ -6118,12 +6146,15 @@ class WebChessActivity : ComponentActivity() {
                     uci
                 }
                 val prevHud = currentBookHud
-                val wasOut = prevHud.phaseStatus == BookPhaseStatus.OUT_OF_BOOK
-                val newPhase = when {
-                    wasOut && bookMatch == null -> BookPhaseStatus.OUT_OF_BOOK
-                    inBookNow -> BookPhaseStatus.IN_BOOK
-                    else -> BookPhaseStatus.OUT_OF_BOOK
+                val newPhase = if (inBookNow) BookPhaseStatus.IN_BOOK else BookPhaseStatus.OUT_OF_BOOK
+                val theoryNextSan = OpeningBook.getTheoryNextMoves(uciMoves, parsed, maxCount = 3).mapNotNull { tm ->
+                    val mv = com.maiavision.chess.Move.fromUci(tm.uci) ?: return@mapNotNull null
+                    val mvSan = try { BoardInsightsAnalyzer.moveToSan(parsed, mv) } catch (_: Exception) { tm.uci }
+                    val shortVar = tm.resultingName.substringAfter(": ", "").take(16)
+                    if (shortVar.isNotBlank() && shortVar != bookMatch?.variation) "$mvSan ($shortVar)" else mvSan
                 }
+                val whiteLabel = OpeningBook.describeSideContribution(uciMoves, isWhite = true)
+                val blackLabel = OpeningBook.describeSideContribution(uciMoves, isWhite = false)
                 currentBookHud = prevHud.copy(
                     ecoCode = bookMatch?.eco ?: prevHud.ecoCode,
                     openingName = bookMatch?.opening ?: (lastOpeningName ?: prevHud.openingName),
@@ -6142,7 +6173,12 @@ class WebChessActivity : ComponentActivity() {
                     } else null,
                     outOfBookByWhite = if (newPhase == BookPhaseStatus.OUT_OF_BOOK) {
                         prevHud.outOfBookByWhite ?: moverIsWhite
-                    } else null
+                    } else null,
+                    whiteLastMoveSan = if (moverIsWhite) "$moveNumber. $san" else prevHud.whiteLastMoveSan,
+                    whiteSideLabel = whiteLabel.ifBlank { prevHud.whiteSideLabel },
+                    blackLastMoveSan = if (!moverIsWhite) "$moveNumber... $san" else prevHud.blackLastMoveSan,
+                    blackSideLabel = blackLabel.ifBlank { prevHud.blackSideLabel },
+                    theoryNextMoves = theoryNextSan
                 )
 
                 val movedPiece = parsed.pieceAt(transitionMove.to)

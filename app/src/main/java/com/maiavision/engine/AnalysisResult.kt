@@ -44,6 +44,7 @@ data class AnalysisResult(
     val maiaLookaheadScores: Map<Move, Float> = emptyMap(),
     // 2-ply Maia Value-head expected score after opponent's predicted reply.
     val maiaLookaheadTwoPly: Map<Move, Float> = emptyMap(),
+    val maiaLookaheadOutcome: MaiaLookaheadOutcome? = null,
     val stageOneReady: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis()
 ) {

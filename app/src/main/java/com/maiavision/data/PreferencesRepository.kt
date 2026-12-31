@@ -253,6 +253,27 @@ data class OverlayPreferences(
     val hudGlassOpacity: Float = 0.94f,
     val stealthFabOpacity: Float = 0.90f,
     val lastMoveHighlightStyle: String = "SUBTLE",
+    // v31.0 HumanRealismEngine v2 UI Controls
+    val humanPersona: String = "BALANCED",
+    val perGameFormVariancePct: Int = 4,
+    val tiltFlowMomentumEnabled: Boolean = true,
+    val cctAndPsychBiasEnabled: Boolean = true,
+    // v31.0 Board GPU Shaders & Tactical FX Customization
+    val gpuBoardShadersEnabled: Boolean = true,
+    val checkAnimationStyle: String = "LASER_FRAME",
+    val checkmateFxStyle: String = "CROWN_SHOCKWAVE",
+    val boardTextBadgeStyle: String = "GLASS_PILL",
+    val forcedMateSpotlightEnabled: Boolean = true,
+    // v31.1 Next-Gen Board Visual & Animation FX Suite (10 Display Upgrades)
+    val tacticalRayStyle: String = "LASER",
+    val flowingEnergyArrowsEnabled: Boolean = true,
+    val moveImpactMicroFxEnabled: Boolean = true,
+    val kingThermalAuraEnabled: Boolean = true,
+    val trapRadarFxEnabled: Boolean = true,
+    val smartFocusDimmingEnabled: Boolean = true,
+    val liquidEvalBarEnabled: Boolean = true,
+    val passedPawnRunwayEnabled: Boolean = true,
+    val visualThemePreset: String = "CYBER_NEON",
     // Non-persisted runtime hints computed from live game/bot state
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
@@ -350,6 +371,26 @@ class PreferencesRepository(private val context: Context) {
         val BULLET_TIMING_JSON = stringPreferencesKey("bullet_timing_json")
         val BLITZ_TIMING_JSON = stringPreferencesKey("blitz_timing_json")
         val RAPID_TIMING_JSON = stringPreferencesKey("rapid_timing_json")
+        // v31.0 HumanRealismEngine v2 & Board GPU FX keys
+        val HUMAN_PERSONA = stringPreferencesKey("human_persona")
+        val PER_GAME_FORM_VARIANCE_PCT = intPreferencesKey("per_game_form_variance_pct")
+        val TILT_FLOW_MOMENTUM_ENABLED = booleanPreferencesKey("tilt_flow_momentum_enabled")
+        val CCT_AND_PSYCH_BIAS_ENABLED = booleanPreferencesKey("cct_and_psych_bias_enabled")
+        val GPU_BOARD_SHADERS_ENABLED = booleanPreferencesKey("gpu_board_shaders_enabled")
+        val CHECK_ANIMATION_STYLE = stringPreferencesKey("check_animation_style")
+        val CHECKMATE_FX_STYLE = stringPreferencesKey("checkmate_fx_style")
+        val BOARD_TEXT_BADGE_STYLE = stringPreferencesKey("board_text_badge_style")
+        val FORCED_MATE_SPOTLIGHT_ENABLED = booleanPreferencesKey("forced_mate_spotlight_enabled")
+        // v31.1 Next-Gen Board Visual & Animation FX keys
+        val TACTICAL_RAY_STYLE = stringPreferencesKey("tactical_ray_style")
+        val FLOWING_ENERGY_ARROWS_ENABLED = booleanPreferencesKey("flowing_energy_arrows_enabled")
+        val MOVE_IMPACT_MICRO_FX_ENABLED = booleanPreferencesKey("move_impact_micro_fx_enabled")
+        val KING_THERMAL_AURA_ENABLED = booleanPreferencesKey("king_thermal_aura_enabled")
+        val TRAP_RADAR_FX_ENABLED = booleanPreferencesKey("trap_radar_fx_enabled")
+        val SMART_FOCUS_DIMMING_ENABLED = booleanPreferencesKey("smart_focus_dimming_enabled")
+        val LIQUID_EVAL_BAR_ENABLED = booleanPreferencesKey("liquid_eval_bar_enabled")
+        val PASSED_PAWN_RUNWAY_ENABLED = booleanPreferencesKey("passed_pawn_runway_enabled")
+        val VISUAL_THEME_PRESET = stringPreferencesKey("visual_theme_preset")
     }
 
     val preferencesFlow: Flow<OverlayPreferences> = context.dataStore.data
@@ -440,7 +481,25 @@ class PreferencesRepository(private val context: Context) {
             showMateRadar = prefs[Keys.SHOW_MATE_RADAR] ?: true,
             hudGlassOpacity = (prefs[Keys.HUD_GLASS_OPACITY] ?: 0.94f).coerceIn(0.60f, 1.0f),
             stealthFabOpacity = (prefs[Keys.STEALTH_FAB_OPACITY] ?: 0.90f).coerceIn(0.10f, 1.0f),
-            lastMoveHighlightStyle = prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] ?: "SUBTLE"
+            lastMoveHighlightStyle = prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] ?: "SUBTLE",
+            humanPersona = prefs[Keys.HUMAN_PERSONA] ?: "BALANCED",
+            perGameFormVariancePct = (prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] ?: 4).coerceIn(0, 6),
+            tiltFlowMomentumEnabled = prefs[Keys.TILT_FLOW_MOMENTUM_ENABLED] ?: true,
+            cctAndPsychBiasEnabled = prefs[Keys.CCT_AND_PSYCH_BIAS_ENABLED] ?: true,
+            gpuBoardShadersEnabled = prefs[Keys.GPU_BOARD_SHADERS_ENABLED] ?: true,
+            checkAnimationStyle = prefs[Keys.CHECK_ANIMATION_STYLE] ?: "LASER_FRAME",
+            checkmateFxStyle = prefs[Keys.CHECKMATE_FX_STYLE] ?: "CROWN_SHOCKWAVE",
+            boardTextBadgeStyle = prefs[Keys.BOARD_TEXT_BADGE_STYLE] ?: "GLASS_PILL",
+            forcedMateSpotlightEnabled = prefs[Keys.FORCED_MATE_SPOTLIGHT_ENABLED] ?: true,
+            tacticalRayStyle = prefs[Keys.TACTICAL_RAY_STYLE] ?: "LASER",
+            flowingEnergyArrowsEnabled = prefs[Keys.FLOWING_ENERGY_ARROWS_ENABLED] ?: true,
+            moveImpactMicroFxEnabled = prefs[Keys.MOVE_IMPACT_MICRO_FX_ENABLED] ?: true,
+            kingThermalAuraEnabled = prefs[Keys.KING_THERMAL_AURA_ENABLED] ?: true,
+            trapRadarFxEnabled = prefs[Keys.TRAP_RADAR_FX_ENABLED] ?: true,
+            smartFocusDimmingEnabled = prefs[Keys.SMART_FOCUS_DIMMING_ENABLED] ?: true,
+            liquidEvalBarEnabled = prefs[Keys.LIQUID_EVAL_BAR_ENABLED] ?: true,
+            passedPawnRunwayEnabled = prefs[Keys.PASSED_PAWN_RUNWAY_ENABLED] ?: true,
+            visualThemePreset = prefs[Keys.VISUAL_THEME_PRESET] ?: "CYBER_NEON"
         )
     }
 
@@ -520,7 +579,25 @@ class PreferencesRepository(private val context: Context) {
         showMateRadar: Boolean? = null,
         hudGlassOpacity: Float? = null,
         stealthFabOpacity: Float? = null,
-        lastMoveHighlightStyle: String? = null
+        lastMoveHighlightStyle: String? = null,
+        humanPersona: String? = null,
+        perGameFormVariancePct: Int? = null,
+        tiltFlowMomentumEnabled: Boolean? = null,
+        cctAndPsychBiasEnabled: Boolean? = null,
+        gpuBoardShadersEnabled: Boolean? = null,
+        checkAnimationStyle: String? = null,
+        checkmateFxStyle: String? = null,
+        boardTextBadgeStyle: String? = null,
+        forcedMateSpotlightEnabled: Boolean? = null,
+        tacticalRayStyle: String? = null,
+        flowingEnergyArrowsEnabled: Boolean? = null,
+        moveImpactMicroFxEnabled: Boolean? = null,
+        kingThermalAuraEnabled: Boolean? = null,
+        trapRadarFxEnabled: Boolean? = null,
+        smartFocusDimmingEnabled: Boolean? = null,
+        liquidEvalBarEnabled: Boolean? = null,
+        passedPawnRunwayEnabled: Boolean? = null,
+        visualThemePreset: String? = null
     ) {
         context.dataStore.edit { prefs ->
             arrowThicknessScale?.let { prefs[Keys.ARROW_THICKNESS_SCALE] = it.coerceIn(0.6f, 1.5f) }
@@ -560,6 +637,24 @@ class PreferencesRepository(private val context: Context) {
             hudGlassOpacity?.let { prefs[Keys.HUD_GLASS_OPACITY] = it.coerceIn(0.60f, 1.0f) }
             stealthFabOpacity?.let { prefs[Keys.STEALTH_FAB_OPACITY] = it.coerceIn(0.10f, 1.0f) }
             lastMoveHighlightStyle?.let { prefs[Keys.LAST_MOVE_HIGHLIGHT_STYLE] = it }
+            humanPersona?.let { prefs[Keys.HUMAN_PERSONA] = it }
+            perGameFormVariancePct?.let { prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] = it.coerceIn(0, 6) }
+            tiltFlowMomentumEnabled?.let { prefs[Keys.TILT_FLOW_MOMENTUM_ENABLED] = it }
+            cctAndPsychBiasEnabled?.let { prefs[Keys.CCT_AND_PSYCH_BIAS_ENABLED] = it }
+            gpuBoardShadersEnabled?.let { prefs[Keys.GPU_BOARD_SHADERS_ENABLED] = it }
+            checkAnimationStyle?.let { prefs[Keys.CHECK_ANIMATION_STYLE] = it }
+            checkmateFxStyle?.let { prefs[Keys.CHECKMATE_FX_STYLE] = it }
+            boardTextBadgeStyle?.let { prefs[Keys.BOARD_TEXT_BADGE_STYLE] = it }
+            forcedMateSpotlightEnabled?.let { prefs[Keys.FORCED_MATE_SPOTLIGHT_ENABLED] = it }
+            tacticalRayStyle?.let { prefs[Keys.TACTICAL_RAY_STYLE] = it }
+            flowingEnergyArrowsEnabled?.let { prefs[Keys.FLOWING_ENERGY_ARROWS_ENABLED] = it }
+            moveImpactMicroFxEnabled?.let { prefs[Keys.MOVE_IMPACT_MICRO_FX_ENABLED] = it }
+            kingThermalAuraEnabled?.let { prefs[Keys.KING_THERMAL_AURA_ENABLED] = it }
+            trapRadarFxEnabled?.let { prefs[Keys.TRAP_RADAR_FX_ENABLED] = it }
+            smartFocusDimmingEnabled?.let { prefs[Keys.SMART_FOCUS_DIMMING_ENABLED] = it }
+            liquidEvalBarEnabled?.let { prefs[Keys.LIQUID_EVAL_BAR_ENABLED] = it }
+            passedPawnRunwayEnabled?.let { prefs[Keys.PASSED_PAWN_RUNWAY_ENABLED] = it }
+            visualThemePreset?.let { prefs[Keys.VISUAL_THEME_PRESET] = it }
         }
     }
 
@@ -594,7 +689,11 @@ class PreferencesRepository(private val context: Context) {
         eloScaledBookDepth: Boolean? = null,
         humanAccuracyBiasPct: Int? = null,
         humanRealismIntensityPct: Int? = null,
-        openingBookMode: String? = null
+        openingBookMode: String? = null,
+        humanPersona: String? = null,
+        perGameFormVariancePct: Int? = null,
+        tiltFlowMomentumEnabled: Boolean? = null,
+        cctAndPsychBiasEnabled: Boolean? = null
     ) {
         context.dataStore.edit { prefs ->
             botPlayMode?.let { prefs[Keys.BOT_PLAY_MODE] = it.name }
@@ -621,6 +720,10 @@ class PreferencesRepository(private val context: Context) {
             humanAccuracyBiasPct?.let { prefs[Keys.HUMAN_ACCURACY_BIAS_PCT] = it.coerceIn(-12, 12) }
             humanRealismIntensityPct?.let { prefs[Keys.HUMAN_REALISM_INTENSITY_PCT] = it.coerceIn(50, 150) }
             openingBookMode?.let { prefs[Keys.OPENING_BOOK_MODE] = it }
+            humanPersona?.let { prefs[Keys.HUMAN_PERSONA] = it }
+            perGameFormVariancePct?.let { prefs[Keys.PER_GAME_FORM_VARIANCE_PCT] = it.coerceIn(0, 6) }
+            tiltFlowMomentumEnabled?.let { prefs[Keys.TILT_FLOW_MOMENTUM_ENABLED] = it }
+            cctAndPsychBiasEnabled?.let { prefs[Keys.CCT_AND_PSYCH_BIAS_ENABLED] = it }
         }
     }
 
@@ -649,7 +752,11 @@ class PreferencesRepository(private val context: Context) {
             eloScaledBookDepth = config.eloScaledBookDepth,
             humanAccuracyBiasPct = config.humanAccuracyBiasPct,
             humanRealismIntensityPct = config.humanRealismIntensityPct,
-            openingBookMode = config.openingBookMode
+            openingBookMode = config.openingBookMode,
+            humanPersona = config.humanPersona,
+            perGameFormVariancePct = config.perGameFormVariancePct,
+            tiltFlowMomentumEnabled = config.tiltFlowMomentumEnabled,
+            cctAndPsychBiasEnabled = config.cctAndPsychBiasEnabled
         )
     }
 
