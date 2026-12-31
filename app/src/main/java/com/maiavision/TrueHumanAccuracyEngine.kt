@@ -75,7 +75,8 @@ data class TrueHumanMoveDecision(
     val runningAccuracyPct: Float,
     val controllerState: AccuracyControllerState,
     val followedPlan: Boolean,
-    val reasonTag: String
+    val reasonTag: String,
+    val matchedTop1Policy: Boolean = false
 )
 
 data class TrueHumanTimingDecision(
@@ -156,8 +157,8 @@ object TrueHumanAccuracyEngine {
         botMovesPlayed: Int,
         top1Matches: Int,
         recentDelaysMs: List<Long>,
-        easyAccuracies: List<Float>,
-        complexAccuracies: List<Float>,
+        easyAccuracies: List<Int>,
+        complexAccuracies: List<Int>,
         complexityScore: Int,
         lastTimingFormula: String,
         lastTouchTransport: String,
@@ -643,7 +644,8 @@ class TrueHumanGameSession(
             runningAccuracyPct = running,
             controllerState = state,
             followedPlan = followedPlan,
-            reasonTag = reasonTag
+            reasonTag = reasonTag,
+            matchedTop1Policy = analysis.maia1?.move == chosen
         )
     }
 }
