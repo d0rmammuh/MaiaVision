@@ -4671,6 +4671,7 @@ private fun LazyListScope.proBotTabItems(
                         checked = state.prefs.botOpeningVariety,
                         onToggle = onToggleBotOpeningVariety
                     )
+                    OpeningRepertoirePickerSection(bn = bn)
                     ProRowDivider()
                     ProSettingRow(
                         title = "Opening Traps",

@@ -6,21 +6,22 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.tanh
+import kotlin.math.truncate
 
 /**
- * Chess.com-calibrated Game Review engine mathematics, thresholds, legal exchange
- * / sacrifice / line-material-loss analyzers, and move classification rules.
+ * Calibrated Game Review engine mathematics, thresholds, legal exchange / sacrifice /
+ * line-material-loss analyzers, and 11-class move classification rules for Maia Vision Match Lab.
  *
- * Implements:
+ * Implements exact 1:1 review calibration:
  * - Rating-scaled Lichess WinPercent curve (`ratingScale`) for move labels
- * - Plain expected-points `settle()` backward pass + piecewise `GAME_WORTH` & `GAME_SCORE`
- *   (negative blunder scores + plain average) for Chess.com-grade Game Accuracy
+ * - Terminal checkmate `±0.5` seeding + backward `settle()` pass (`truncate(mate) + sign`)
+ * - Piecewise `GAME_WORTH` & `GAME_SCORE` (negative blunder scores + plain average)
  * - `tanh` Game Rating estimation + lost-game discount (`GAME_LOST_DISCOUNT = 0.37`)
  * - Complete 11-class move classification (`classifyMove`) with forced/dictated-move filtering,
  *   sacrifice (`offeredMaterial`), `lineMaterialLoss`, `mateLabel`, `levelEnding`, and
  *   selective `movesToRecheck` candidate selection (+4 ply deeper second pass)
  */
-object EloholicReviewMath {
+object MatchReviewMath {
 
     const val MATE_CP = 1000
     const val RECHECK_EXTRA_DEPTH = 4
@@ -84,6 +85,7 @@ object EloholicReviewMath {
 
         val MATE_SLOWER_EXCELLENT = intArrayOf(1, 1, 2, 4)
 
+        const val BOOK_LINK_GAP = 6
         const val RECHECK_LOSS = 0.03
     }
 
@@ -119,13 +121,30 @@ object EloholicReviewMath {
     private const val RATING_PER_ACC_POINT = 20.0
     private const val UNRATED_SPREAD = 500.0
 
+    /**
+     * Position score from White's perspective.
+     * `whiteMate` uses `Double?` so terminal checkmate on the board is represented
+     * as `+0.5` (Black mated, White wins) or `-0.5` (White mated, Black wins),
+     * matching `truncate(played.mate) + sign` in `settle()`.
+     */
     data class ScoreValue(
         val whiteCp: Int = 0,
-        val whiteMate: Int? = null
+        val whiteMate: Double? = null
     ) {
+        constructor(whiteCp: Int, whiteMateInt: Int?) : this(whiteCp, whiteMateInt?.toDouble())
+
+        val whiteMateInt: Int?
+            get() = whiteMate?.let { m ->
+                when {
+                    abs(m) < 1.0 && m > 0.0 -> 1
+                    abs(m) < 1.0 && m < 0.0 -> -1
+                    else -> m.toInt()
+                }
+            }
+
         fun moverCp(moverColor: Color): Int {
             val raw = if (whiteMate != null) {
-                if (whiteMate == 0) -MATE_CP else if (whiteMate > 0) MATE_CP else -MATE_CP
+                if (whiteMate == 0.0) -MATE_CP else if (whiteMate > 0.0) MATE_CP else -MATE_CP
             } else {
                 whiteCp.coerceIn(-MATE_CP, MATE_CP)
             }
@@ -134,8 +153,9 @@ object EloholicReviewMath {
 
         fun moverMate(moverColor: Color): Int? {
             val m = whiteMate ?: return null
-            if (m == 0) return -1
-            return if (moverColor == Color.WHITE) m else -m
+            if (abs(m) < 1.0) return null // terminal mate handled via givesMate
+            val intM = m.toInt()
+            return if (moverColor == Color.WHITE) intM else -intM
         }
     }
 
@@ -193,6 +213,18 @@ object EloholicReviewMath {
     fun fenKey4(board: ChessBoard): String =
         board.toFen().split(' ').take(4).joinToString(" ")
 
+    /** Terminal evaluation for checkmate (`±0.5`) or stalemate (`0 cp`), or null if non-terminal. */
+    fun terminalScoreForBoard(board: ChessBoard): ScoreValue? {
+        val legal = MoveGenerator.generateLegalMoves(board)
+        if (legal.isNotEmpty()) return null
+        return if (board.isInCheck(board.sideToMove)) {
+            // Side to move is mated: if White is mated -> -0.5, if Black is mated -> +0.5
+            ScoreValue(whiteCp = 0, whiteMate = if (board.sideToMove == Color.WHITE) -0.5 else 0.5)
+        } else {
+            ScoreValue(whiteCp = 0, whiteMate = null)
+        }
+    }
+
     fun pieceValuePawns(type: PieceType): Int = when (type) {
         PieceType.PAWN -> 1
         PieceType.KNIGHT -> 3
@@ -202,33 +234,42 @@ object EloholicReviewMath {
         PieceType.KING -> 0
     }
 
-    fun scoreToCpWhite(whiteCp: Int, whiteMate: Int?): Int {
+    fun scoreToCpWhite(whiteCp: Int, whiteMate: Double?): Int {
         if (whiteMate != null) {
-            if (whiteMate == 0) return -MATE_CP
-            return if (whiteMate > 0) MATE_CP else -MATE_CP
+            if (whiteMate == 0.0) return -MATE_CP
+            return if (whiteMate > 0.0) MATE_CP else -MATE_CP
         }
         return whiteCp.coerceIn(-MATE_CP, MATE_CP)
     }
+
+    fun scoreToCpWhite(whiteCp: Int, whiteMate: Int?): Int =
+        scoreToCpWhite(whiteCp, whiteMate?.toDouble())
 
     fun ratingScale(rating: Int?): Double {
         if (rating == null || rating <= 0) return 1.0
         return (0.5 + rating.toDouble() / 2000.0).coerceIn(0.6, 2.2)
     }
 
-    fun whiteWinPercent(whiteCp: Int, whiteMate: Int?, scale: Double = 1.0): Double {
+    fun whiteWinPercent(whiteCp: Int, whiteMate: Double?, scale: Double = 1.0): Double {
         if (whiteMate != null) {
-            if (whiteMate == 0) return 0.0
-            return if (whiteMate > 0) 100.0 else 0.0
+            if (whiteMate == 0.0) return 0.0
+            return if (whiteMate > 0.0) 100.0 else 0.0
         }
         val clamped = whiteCp.coerceIn(-MATE_CP, MATE_CP)
         val raw = 50.0 + 50.0 * (2.0 / (1.0 + exp(-0.00368208 * scale * clamped)) - 1.0)
         return raw.coerceIn(0.0, 100.0)
     }
 
-    fun moverWinPercent(whiteCp: Int, whiteMate: Int?, mover: Color, scale: Double = 1.0): Double {
+    fun whiteWinPercent(whiteCp: Int, whiteMate: Int?, scale: Double = 1.0): Double =
+        whiteWinPercent(whiteCp, whiteMate?.toDouble(), scale)
+
+    fun moverWinPercent(whiteCp: Int, whiteMate: Double?, mover: Color, scale: Double = 1.0): Double {
         val w = whiteWinPercent(whiteCp, whiteMate, scale)
         return if (mover == Color.WHITE) w else (100.0 - w)
     }
+
+    fun moverWinPercent(whiteCp: Int, whiteMate: Int?, mover: Color, scale: Double = 1.0): Double =
+        moverWinPercent(whiteCp, whiteMate?.toDouble(), mover, scale)
 
     /** Exact per-move accuracy used for phase breakdown (0..100). */
     fun moveAccuracy(winBeforePct: Double, winAfterPct: Double): Float {
@@ -260,22 +301,22 @@ object EloholicReviewMath {
         val rawCp = if (score.whiteMate == null) {
             score.whiteCp
         } else {
-            val mSign = if (score.whiteMate > 0) 1 else -1
+            val mSign = if (score.whiteMate > 0.0) 1 else -1
             mSign * 3000
         }
         return worth(sign * rawCp)
     }
 
-    private fun rankScore(score: ScoreValue, sign: Int): Long {
-        val m = score.whiteMate ?: return (sign.toLong() * score.whiteCp.toLong())
-        val mSign = if (m == 0) -1 else if (m > 0) 1 else -1
-        return mSign.toLong() * sign.toLong() * (30_000L - abs(m).toLong())
+    private fun rankScore(score: ScoreValue, sign: Int): Double {
+        val m = score.whiteMate ?: return (sign.toDouble() * score.whiteCp.toDouble())
+        val mSign = if (m == 0.0) -1.0 else if (m > 0.0) 1.0 else -1.0
+        return mSign * sign.toDouble() * (30_000.0 - abs(m))
     }
 
     private fun gameMoveScore(before: ScoreValue, after: ScoreValue, sign: Int): Double {
         if (before.whiteMate != null && after.whiteMate != null) {
-            val bm = if (before.whiteMate > 0) 1 else -1
-            val am = if (after.whiteMate > 0) 1 else -1
+            val bm = if (before.whiteMate > 0.0) 1 else -1
+            val am = if (after.whiteMate > 0.0) 1 else -1
             if (bm == am) return GAME_SCORE_MATE
         }
         val loss = max(0.0, worthOf(before, sign) - worthOf(after, sign))
@@ -285,6 +326,7 @@ object EloholicReviewMath {
     /**
      * Settle position evaluations from last move back to move 1 so horizon fluctuations
      * do not penalize moves where the played continuation justified the score.
+     * Supports terminal checkmate `±0.5` -> `truncate(mate) + sign` (mate in 1).
      */
     fun settle(
         positions: List<LocalTacticalEvaluator.PositionMultiPvResult>,
@@ -296,17 +338,18 @@ object EloholicReviewMath {
         val scores = MutableList(n + 1) { idx ->
             positionOverrides?.getOrNull(idx) ?: positions.getOrNull(idx)?.lines?.firstOrNull()?.let {
                 ScoreValue(it.whiteCp, it.whiteMate)
-            } ?: ScoreValue(0, null)
+            } ?: ScoreValue(0, null as Double?)
         }
         val bestFlags = MutableList(n) { false }
 
         for (i in (n - 1) downTo 0) {
             val sign = if (moverColors[i] == Color.WHITE) 1 else -1
             var played = scores[i + 1]
-            if (played.whiteMate != null && played.whiteMate != 0) {
-                val mSign = if (played.whiteMate!! > 0) 1 else -1
+            val pm = played.whiteMate
+            if (pm != null && pm != 0.0) {
+                val mSign = if (pm > 0.0) 1 else -1
                 if (mSign == sign) {
-                    played = ScoreValue(played.whiteCp, played.whiteMate!! + sign)
+                    played = ScoreValue(played.whiteCp, truncate(pm) + sign.toDouble())
                 }
             }
             val otherLine = positions.getOrNull(i)?.lines?.firstOrNull { line ->
@@ -536,9 +579,10 @@ object EloholicReviewMath {
         if (levelEnding && loss <= Thresholds.LEVEL_ENDING_LOSS) {
             return MoveClassification.BEST
         }
+        // Matches classify.ts:185 `(m.rating ?? Infinity) >= T.lostExcellentRating`
         if (band == MoveClassification.GOOD &&
             m.epAfter < Thresholds.LOST_EXCELLENT_WIN &&
-            (m.rating ?: 0) >= Thresholds.LOST_EXCELLENT_RATING
+            (m.rating ?: Int.MAX_VALUE) >= Thresholds.LOST_EXCELLENT_RATING
         ) {
             return MoveClassification.EXCELLENT
         }
@@ -576,11 +620,6 @@ object EloholicReviewMath {
         return total
     }
 
-    /**
-     * What the side-to-move wins by trading legally on [target] square: takes with its
-     * cheapest legal capturer (respecting pins & king safety), opponent recaptures cheapest,
-     * either may stop when continuing loses material.
-     */
     fun exchangeGain(board: ChessBoard, target: Square): Int {
         val side = board.sideToMove
         val targetPiece = board.pieceAt(target) ?: return 0
@@ -714,11 +753,16 @@ object EloholicReviewMath {
         if (boardAfter.isInCheck(enemy) || sideMaterialPawns(boardAfter, enemy) < sideMaterialPawns(boardBefore, enemy)) {
             return false
         }
-        // Did the retreated piece now create a new threat on an undefended or higher-value enemy piece?
+        // Matches sacrifice.ts:289: only counts as a NEW threat if `fromSq` did not already attack that target
+        val beforeTargetsFromSq = MoveGenerator.generateLegalMoves(withTurn(boardBefore, side))
+            .filter { it.from == fromSq }
+            .map { it.to }
+            .toHashSet()
         val afterSideTurn = withTurn(boardAfter, side)
         val attacksFromNewSq = MoveGenerator.generateLegalMoves(afterSideTurn)
             .filter { it.from == toSq }
         for (attMv in attacksFromNewSq) {
+            if (attMv.to in beforeTargetsFromSq) continue
             val target = boardAfter.pieceAt(attMv.to) ?: continue
             if (target.color != enemy || target.type == PieceType.KING) continue
             val tVal = pieceValuePawns(target.type)
@@ -756,10 +800,6 @@ object EloholicReviewMath {
         return playedSafe && safeCount == 1
     }
 
-    /**
-     * Selects doubtful move indices (0-based ply indices) whose verdict could flip with +4 depth:
-     * sacrifices the shallow search did not rank first, or near-ties ranked 2nd within `RECHECK_LOSS`.
-     */
     fun movesToRecheck(
         boards: List<ChessBoard>,
         evals: List<LocalTacticalEvaluator.PositionMultiPvResult>,

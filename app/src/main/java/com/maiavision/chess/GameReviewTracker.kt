@@ -244,26 +244,26 @@ object RetryMoveGrader {
 
         val isBest = targetMove.bestUci != null && targetMove.bestUci == triedUci
         val isForcedAttempt = legal.size == 1
-        val scale = EloholicReviewMath.ratingScale(moverRating)
-        val epRatedBefore = EloholicReviewMath.moverWinPercent(targetMove.evalBeforeCp, targetMove.evalBeforeMate, mover, scale) / 100.0
-        val epRatedAfter = EloholicReviewMath.moverWinPercent(afterWhiteCp, afterWhiteMate, mover, scale) / 100.0
-        val plainBefore = EloholicReviewMath.moverWinPercent(targetMove.evalBeforeCp, targetMove.evalBeforeMate, mover, 1.0)
-        val plainAfter = EloholicReviewMath.moverWinPercent(afterWhiteCp, afterWhiteMate, mover, 1.0)
+        val scale = MatchReviewMath.ratingScale(moverRating)
+        val epRatedBefore = MatchReviewMath.moverWinPercent(targetMove.evalBeforeCp, targetMove.evalBeforeMate, mover, scale) / 100.0
+        val epRatedAfter = MatchReviewMath.moverWinPercent(afterWhiteCp, afterWhiteMate, mover, scale) / 100.0
+        val plainBefore = MatchReviewMath.moverWinPercent(targetMove.evalBeforeCp, targetMove.evalBeforeMate, mover, 1.0)
+        val plainAfter = MatchReviewMath.moverWinPercent(afterWhiteCp, afterWhiteMate, mover, 1.0)
 
         val ratedLoss = maxOf(0.0, epRatedBefore - epRatedAfter)
-        val checkOffer = isBest || ratedLoss <= EloholicReviewMath.Thresholds.BRILLIANT_MAX_LOSS || ratedLoss >= EloholicReviewMath.Thresholds.HANGING_LOSS
+        val checkOffer = isBest || ratedLoss <= MatchReviewMath.Thresholds.BRILLIANT_MAX_LOSS || ratedLoss >= MatchReviewMath.Thresholds.HANGING_LOSS
         val sacrifice = if (checkOffer && legal.size > 1) {
-            EloholicReviewMath.offeredMaterial(boardBefore, boardAfter, mv.to)
+            MatchReviewMath.offeredMaterial(boardBefore, boardAfter, mv.to)
         } else 0
         val mateBeforeMover = targetMove.evalBeforeMate?.let { if (mover == Color.WHITE) it else -it }
         val mateAfterMover = if (givesMate) 1 else afterWhiteMate?.let { if (mover == Color.WHITE) it else -it }
         val refPv = afterTop?.pvUci ?: emptyList()
-        val lineLoss = if (!isBest && ratedLoss > EloholicReviewMath.Thresholds.INACCURACY && targetMove.bestLineUci.isNotEmpty()) {
-            EloholicReviewMath.lineMaterialLoss(boardBefore, listOf(triedUci) + refPv, targetMove.bestLineUci, EloholicReviewMath.Thresholds.BLUNDER_PLIES)
+        val lineLoss = if (!isBest && ratedLoss > MatchReviewMath.Thresholds.INACCURACY && targetMove.bestLineUci.isNotEmpty()) {
+            MatchReviewMath.lineMaterialLoss(boardBefore, listOf(triedUci) + refPv, targetMove.bestLineUci, MatchReviewMath.Thresholds.BLUNDER_PLIES)
         } else null
 
-        val cls = EloholicReviewMath.classifyMove(
-            EloholicReviewMath.ClassifyInput(
+        val cls = MatchReviewMath.classifyMove(
+            MatchReviewMath.ClassifyInput(
                 epBefore = epRatedBefore,
                 epAfter = epRatedAfter,
                 playedIsBest = isBest,
@@ -273,10 +273,10 @@ object RetryMoveGrader {
                 mateBefore = mateBeforeMover,
                 mateAfter = mateAfterMover,
                 givesMate = givesMate,
-                afterCp = EloholicReviewMath.ScoreValue(afterWhiteCp, afterWhiteMate).moverCp(mover),
+                afterCp = MatchReviewMath.ScoreValue(afterWhiteCp, afterWhiteMate).moverCp(mover),
                 rating = moverRating,
                 moveNumber = targetMove.moveNumber,
-                beforeCp = EloholicReviewMath.ScoreValue(targetMove.evalBeforeCp, targetMove.evalBeforeMate).moverCp(mover),
+                beforeCp = MatchReviewMath.ScoreValue(targetMove.evalBeforeCp, targetMove.evalBeforeMate).moverCp(mover),
                 plainLoss = maxOf(0.0, (plainBefore - plainAfter) / 100.0),
                 lineLoss = lineLoss
             )
@@ -812,7 +812,7 @@ class GameReviewTracker(
      * Chess.com / Eloholic-calibrated N+1 MultiPV Full-Game Review:
      *  - Deduplicates repeated positions via 4-field fenKey (matching firstSeen)
      *  - Applies backward settle() so horizon-shifted engine scores don't over-penalize
-     *  - Classifies moves on rating-scaled Win% curve using EloholicReviewMath
+     *  - Classifies moves on rating-scaled Win% curve using MatchReviewMath
      *  - Computes Chess.com GAME_WORTH/GAME_SCORE accuracy & tanh Game Rating
      *  - Attaches Maia-3 human move popularity percentages on each ReviewedMove
      */
@@ -897,7 +897,7 @@ class GameReviewTracker(
             if (pre != null && (pre.lines.isNotEmpty() || pre.legalMoveCount == 0)) {
                 evals.add(pre)
             } else {
-                val fKey = EloholicReviewMath.fenKey4(boards[idx])
+                val fKey = MatchReviewMath.fenKey4(boards[idx])
                 val cachedIdx = firstSeenByKey[fKey]
                 val resolved = if (cachedIdx != null && cachedIdx < evals.size) {
                     evals[cachedIdx]
@@ -916,52 +916,86 @@ class GameReviewTracker(
             onProgress?.invoke(idx + 1, n + 1)
         }
 
-        // Book continuity matching Eloholic: OpeningBook + optional Chess.com ECOUrl link gap (<= 6 plies)
-        val bookFlags = BooleanArray(n + 1)
-        if (isStandardStart) {
-            val playedPrefix = ArrayList<String>(n)
-            var prefixEnded = false
-            for (idx in 0..n) {
-                if (idx == 0) {
-                    bookFlags[0] = true
-                } else if (!prefixEnded && idx <= 20) {
-                    playedPrefix.add(validUcis[idx - 1])
-                    val inBk = OpeningBook.isPositionInBook(playedPrefix, boards[idx])
-                    if (inBk) {
-                        bookFlags[idx] = true
-                    } else {
-                        prefixEnded = true
-                    }
-                }
-            }
+        // Book continuity: 21,754 master theory positions + 3,865 ECO lines + linkedBookEnd (gap <= 6)
+        val fenStrings = boards.map { it.toFen() }
+        val bookFlags = if (isStandardStart && OpeningTheoryBook.isLoaded) {
+            val baseFlags = OpeningTheoryBook.computeBookPositions(
+                fens = fenStrings,
+                ecoUrl = null,
+                hasCustomStartFen = false
+            )
             val endPly = effEcoEndPlies?.takeIf { it in 1..n }
             if (endPly != null) {
                 var ours = -1
                 for (idx in 0..endPly) {
-                    if (bookFlags[idx]) ours = idx
+                    if (baseFlags[idx]) ours = idx
                 }
-                val carry = ours >= 0 && (endPly - ours) <= 6
-                for (idx in 0..n) {
-                    if (idx > endPly) bookFlags[idx] = false
-                    else if (carry && idx > ours) bookFlags[idx] = true
+                val carry = ours >= 0 && (endPly - ours) <= MatchReviewMath.Thresholds.BOOK_LINK_GAP
+                BooleanArray(n + 1) { idx ->
+                    idx <= endPly && (baseFlags[idx] || (carry && idx > ours))
+                }
+            } else baseFlags
+        } else {
+            BooleanArray(n + 1).also { flags ->
+                if (isStandardStart) {
+                    val playedPrefix = ArrayList<String>(n)
+                    var prefixEnded = false
+                    for (idx in 0..n) {
+                        if (idx == 0) {
+                            flags[0] = true
+                        } else if (!prefixEnded && idx <= 24) {
+                            playedPrefix.add(validUcis[idx - 1])
+                            val inBk = OpeningBook.isPositionInBook(playedPrefix, boards[idx])
+                            if (inBk) flags[idx] = true else prefixEnded = true
+                        }
+                    }
+                    val endPly = effEcoEndPlies?.takeIf { it in 1..n }
+                    if (endPly != null) {
+                        var ours = -1
+                        for (idx in 0..endPly) if (flags[idx]) ours = idx
+                        val carry = ours >= 0 && (endPly - ours) <= MatchReviewMath.Thresholds.BOOK_LINK_GAP
+                        for (idx in 0..n) {
+                            if (idx > endPly) flags[idx] = false
+                            else if (carry && idx > ours) flags[idx] = true
+                        }
+                    }
                 }
             }
         }
 
-        // Blend Stockfish/LocalTactical with Maia only in HYBRID or MAIA_TORCH mode, then settle backward
+        // 3-fold repetition draw detection on final position
+        val lastFenKey = MatchReviewMath.fenKey4(boards[n])
+        val isThreefoldAtEnd = boards.count { MatchReviewMath.fenKey4(it) == lastFenKey } >= 3
+
+        // Pure Stockfish scores for 1:1 accuracy/settle parity (Maia-3 only used in MAIA_TORCH fallback,
+        // while parallel Maia data stays intact for Engine Audit & Human Moves!)
         val blendedOverrides = List(n + 1) { idx ->
-            val topLine = evals[idx].lines.firstOrNull()
-            val maiaPos = maiaEvals?.getOrNull(idx)
-            val (cp, mate) = MaiaReviewFusion.blendEvalForPosition(
-                tacticalWhiteCp = topLine?.whiteCp ?: 0,
-                tacticalWhiteMate = topLine?.whiteMate,
-                maiaEval = maiaPos,
-                engineMode = engineMode
-            )
-            EloholicReviewMath.ScoreValue(whiteCp = cp, whiteMate = mate)
+            val termScore = MatchReviewMath.terminalScoreForBoard(boards[idx])
+            if (termScore != null) {
+                termScore
+            } else if (idx == n && isThreefoldAtEnd) {
+                MatchReviewMath.ScoreValue(whiteCp = 0, whiteMate = null as Double?)
+            } else {
+                val topLine = evals[idx].lines.firstOrNull()
+                if (engineMode == "MAIA_TORCH") {
+                    val maiaPos = maiaEvals?.getOrNull(idx)
+                    val (cp, mate) = MaiaReviewFusion.blendEvalForPosition(
+                        tacticalWhiteCp = topLine?.whiteCp ?: 0,
+                        tacticalWhiteMate = topLine?.whiteMate,
+                        maiaEval = maiaPos,
+                        engineMode = engineMode
+                    )
+                    MatchReviewMath.ScoreValue(whiteCp = cp, whiteMate = mate)
+                } else {
+                    MatchReviewMath.ScoreValue(
+                        whiteCp = topLine?.whiteCp ?: 0,
+                        whiteMate = topLine?.whiteMate?.toDouble()
+                    )
+                }
+            }
         }
         val moverColors = validMoves.indices.map { boards[it].sideToMove }
-        val settled = EloholicReviewMath.settle(
+        val settled = MatchReviewMath.settle(
             positions = evals,
             playedUcis = validUcis,
             moverColors = moverColors,
@@ -980,7 +1014,7 @@ class GameReviewTracker(
             val uci = validUcis[i]
             val mover = boardBefore.sideToMove
             val moverRating = if (mover == Color.WHITE) effWhiteElo else effBlackElo
-            val scale = EloholicReviewMath.ratingScale(moverRating)
+            val scale = MatchReviewMath.ratingScale(moverRating)
             tempTracker.recordMove(uci)
             playedSoFar.add(uci)
 
@@ -1019,16 +1053,16 @@ class GameReviewTracker(
             }
 
             // Plain (unscaled) Win% for display, eval graph, accuracy curve, and plainLoss blunder guard
-            val plainWinBefore = EloholicReviewMath.moverWinPercent(beforeSettled.whiteCp, beforeSettled.whiteMate, mover, 1.0)
-            val plainWinAfter = EloholicReviewMath.moverWinPercent(afterSettled.whiteCp, afterSettled.whiteMate, mover, 1.0)
+            val plainWinBefore = MatchReviewMath.moverWinPercent(beforeSettled.whiteCp, beforeSettled.whiteMate, mover, 1.0)
+            val plainWinAfter = MatchReviewMath.moverWinPercent(afterSettled.whiteCp, afterSettled.whiteMate, mover, 1.0)
             val epPlainBefore = plainWinBefore / 100.0
             val epPlainAfter = plainWinAfter / 100.0
 
             // Rating-scaled Win% for Chess.com label classification
-            val epRatedBefore = EloholicReviewMath.moverWinPercent(beforeSettled.whiteCp, beforeSettled.whiteMate, mover, scale) / 100.0
-            val epRatedAfter = EloholicReviewMath.moverWinPercent(afterSettled.whiteCp, afterSettled.whiteMate, mover, scale) / 100.0
+            val epRatedBefore = MatchReviewMath.moverWinPercent(beforeSettled.whiteCp, beforeSettled.whiteMate, mover, scale) / 100.0
+            val epRatedAfter = MatchReviewMath.moverWinPercent(afterSettled.whiteCp, afterSettled.whiteMate, mover, scale) / 100.0
             val epRatedSecond = secondLine?.let {
-                EloholicReviewMath.moverWinPercent(it.whiteCp, it.whiteMate, mover, scale) / 100.0
+                MatchReviewMath.moverWinPercent(it.whiteCp, it.whiteMate, mover, scale) / 100.0
             }
 
             val isBook = isStandardStart && bookFlags[i] && bookFlags[i + 1]
@@ -1036,7 +1070,7 @@ class GameReviewTracker(
                 OpeningBook.lookupMatch(playedSoFar, boardAfter)
             } else null
             if (openingMatch != null) lastOpeningMatch = openingMatch
-            val unnamedBook = isBook && openingMatch == null
+            val unnamedBook = isBook && (if (OpeningTheoryBook.isLoaded) !OpeningTheoryBook.isNamedLine(boardAfter) else openingMatch == null)
 
             val prevMove = validMoves.getOrNull(i - 1)
             val prevBoardBefore = boards.getOrNull(i - 1)
@@ -1047,10 +1081,10 @@ class GameReviewTracker(
 
             val ratedLoss = maxOf(0.0, epRatedBefore - epRatedAfter)
             val checkOffer = playedIsBest ||
-                ratedLoss <= EloholicReviewMath.Thresholds.BRILLIANT_MAX_LOSS ||
-                ratedLoss >= EloholicReviewMath.Thresholds.HANGING_LOSS
+                ratedLoss <= MatchReviewMath.Thresholds.BRILLIANT_MAX_LOSS ||
+                ratedLoss >= MatchReviewMath.Thresholds.HANGING_LOSS
             val sacrifice = if (checkOffer && (!isBook || unnamedBook) && legalBefore.size > 1) {
-                EloholicReviewMath.offeredMaterial(boardBefore, boardAfter, mv.to)
+                MatchReviewMath.offeredMaterial(boardBefore, boardAfter, mv.to)
             } else 0
 
             val mateBeforeMover = beforeSettled.moverMate(mover)
@@ -1059,28 +1093,28 @@ class GameReviewTracker(
 
             val otherLine = if (playedIsBest) secondLine else bestLine
             val alternativeCp = otherLine?.let {
-                EloholicReviewMath.ScoreValue(it.whiteCp, it.whiteMate).moverCp(mover)
+                MatchReviewMath.ScoreValue(it.whiteCp, it.whiteMate).moverCp(mover)
             }
             val afterCpMover = afterSettled.moverCp(mover)
             val beforeCpMover = beforeSettled.moverCp(mover)
             val fullMoveNumber = boardBefore.fullMoveNumber
 
             val materialWon = if (playedIsBest && currWasCapturePiece != null) {
-                EloholicReviewMath.captureGain(boardAfter, mv.to, currWasCapturePiece)
+                MatchReviewMath.captureGain(boardAfter, mv.to, currWasCapturePiece)
             } else 0
-            val plainRetreat = playedIsBest && EloholicReviewMath.plainRetreat(boardBefore, boardAfter, mv.from, mv.to)
-            val dictated = playedIsBest && EloholicReviewMath.dictatedMove(boardBefore, mv.from, mv.to, mv.promotion)
-            val lineLoss = if (!playedIsBest && ratedLoss > EloholicReviewMath.Thresholds.INACCURACY && bestLineUci.isNotEmpty()) {
-                EloholicReviewMath.lineMaterialLoss(
+            val plainRetreat = playedIsBest && MatchReviewMath.plainRetreat(boardBefore, boardAfter, mv.from, mv.to)
+            val dictated = playedIsBest && MatchReviewMath.dictatedMove(boardBefore, mv.from, mv.to, mv.promotion)
+            val lineLoss = if (!playedIsBest && ratedLoss > MatchReviewMath.Thresholds.INACCURACY && bestLineUci.isNotEmpty()) {
+                MatchReviewMath.lineMaterialLoss(
                     boardBefore = boardBefore,
                     playedLineUci = listOf(uci) + refutationLineUci,
                     bestLineUci = bestLineUci,
-                    plies = EloholicReviewMath.Thresholds.BLUNDER_PLIES
+                    plies = MatchReviewMath.Thresholds.BLUNDER_PLIES
                 )
             } else null
 
-            val cls = EloholicReviewMath.classifyMove(
-                EloholicReviewMath.ClassifyInput(
+            val cls = MatchReviewMath.classifyMove(
+                MatchReviewMath.ClassifyInput(
                     epBefore = epRatedBefore,
                     epAfter = epRatedAfter,
                     epSecond = epRatedSecond,
@@ -1113,7 +1147,7 @@ class GameReviewTracker(
             val moveAccF = if (cls == MoveClassification.BOOK || isForcedMove || playedIsBest) {
                 100f
             } else {
-                EloholicReviewMath.moveAccuracy(plainWinBefore, plainWinAfter)
+                MatchReviewMath.moveAccuracy(plainWinBefore, plainWinAfter)
             }
 
             val cpl = when {
@@ -1192,8 +1226,8 @@ class GameReviewTracker(
                 maiaBestPct = maiaBestPct,
                 maiaTopMovesSanPct = maiaTopMovesSanPct,
                 maiaEloUsed = maiaHuman?.evalElo,
-                evalBeforeMate = beforeSettled.whiteMate,
-                evalAfterMate = afterSettled.whiteMate
+                evalBeforeMate = beforeSettled.whiteMateInt,
+                evalAfterMate = afterSettled.whiteMateInt
             )
             tempTracker.reviewedMoves.add(rm)
             tempTracker.evalHistoryWhiteCp.add(afterSettled.whiteCp.coerceIn(-1200, 1200))
@@ -1211,7 +1245,7 @@ class GameReviewTracker(
                 }
             }
             tempTracker.lastEvalWhiteCp = afterSettled.whiteCp
-            tempTracker.lastEvalWhiteMate = afterSettled.whiteMate
+            tempTracker.lastEvalWhiteMate = afterSettled.whiteMateInt
             tempTracker.lastClassification = cls
             tempTracker.lastDeltaPawns = (afterSettled.moverCp(mover) - beforeSettled.moverCp(mover)) / 100f
 
@@ -1219,7 +1253,7 @@ class GameReviewTracker(
         }
 
         // Exact Eloholic / Chess.com GAME_WORTH + GAME_SCORE accuracy + ratingAccuracy
-        val accRes = EloholicReviewMath.gameAccuracies(settled, movesForAccuracy)
+        val accRes = MatchReviewMath.gameAccuracies(settled, movesForAccuracy)
         tempTracker.settledWhiteAccuracyF = accRes.whiteAccuracyF
         tempTracker.settledBlackAccuracyF = accRes.blackAccuracyF
         tempTracker.settledWhiteRatingAccF = accRes.whiteRatingAccuracyF
@@ -1571,14 +1605,14 @@ class GameReviewTracker(
         val wRatingAcc = settledWhiteRatingAccF ?: wAccF
         val bRatingAcc = settledBlackRatingAccF ?: bAccF
         val (wEstElo, wRatingLbl) = if (fullGameAnalyzedFlag && settledWhiteAccuracyF != null) {
-            val est = EloholicReviewMath.gameRating(wRatingAcc, whiteListedElo)
+            val est = MatchReviewMath.gameRating(wRatingAcc, whiteListedElo)
             est.midpointElo to est.displayLabel
         } else {
             val est = estimateRatingFromAccuracy(wAccF, wc, whiteMovesRev.size.coerceAtLeast(whiteMoveAccuracies.size))
             est to est.toString()
         }
         val (bEstElo, bRatingLbl) = if (fullGameAnalyzedFlag && settledBlackAccuracyF != null) {
-            val est = EloholicReviewMath.gameRating(bRatingAcc, blackListedElo)
+            val est = MatchReviewMath.gameRating(bRatingAcc, blackListedElo)
             est.midpointElo to est.displayLabel
         } else {
             val est = estimateRatingFromAccuracy(bAccF, bc, blackMovesRev.size.coerceAtLeast(blackMoveAccuracies.size))

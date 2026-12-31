@@ -528,25 +528,50 @@ object OpeningBook {
      * Returns top theory book continuation moves for the current position (supporting transpositions!),
      * used to show live next Book Moves on the bar below the chessboard.
      */
+    @Volatile
+    var activeRepertoireConfig: OpeningRepertoireManager.RepertoireConfig =
+        OpeningRepertoireManager.RepertoireConfig()
+
     fun getTheoryNextMoves(
         uciMoves: List<String>,
         board: ChessBoard?,
-        maxCount: Int = 3
+        maxCount: Int = 4
     ): List<TheoryNextMove> {
         if (uciMoves.size >= 24) return emptyList()
+        val out = ArrayList<TheoryNextMove>(maxCount)
+        val seen = HashSet<String>()
         val prefix = uciMoves.joinToString(" ")
         val byPrefix = index.prefixNextMoves[prefix]
         val byTrans = if (board != null) index.transpositionNextMoves[placementAndTurnKey(board)] else null
         val source = if (!byPrefix.isNullOrEmpty()) byPrefix else byTrans
-        if (source.isNullOrEmpty()) return emptyList()
-        return source.take(maxCount).map {
-            TheoryNextMove(
-                uci = it.uci,
-                weight = it.weight,
-                resultingName = it.name,
-                resultingEco = it.eco
-            )
+        if (!source.isNullOrEmpty()) {
+            for (item in source) {
+                if (seen.add(item.uci)) {
+                    out.add(TheoryNextMove(item.uci, item.weight, item.name, item.eco))
+                    if (out.size >= maxCount) return out
+                }
+            }
         }
+        // Supplement from full 21,754 master theory positions + 3,865 ECO lines
+        if (board != null && OpeningTheoryBook.isLoaded) {
+            val masterConts = OpeningTheoryBook.findTheoryContinuations(board, limit = maxCount + 2)
+            for ((mv, _) in masterConts) {
+                val u = mv.toUci()
+                if (seen.add(u)) {
+                    val ecoInfo = OpeningTheoryBook.openingName(board.applyMove(mv).toFen())
+                    out.add(
+                        TheoryNextMove(
+                            uci = u,
+                            weight = 2,
+                            resultingName = ecoInfo?.second ?: "Master Theory",
+                            resultingEco = ecoInfo?.first ?: ""
+                        )
+                    )
+                    if (out.size >= maxCount) break
+                }
+            }
+        }
+        return out
     }
 
     /** Short system label for White's or Black's opening contribution (e.g., "Italian", "Sicilian", "London"). */
@@ -612,6 +637,20 @@ object OpeningBook {
     ): BookChoice? {
         if (uciMoves.size >= maxPlies) return null
         if (!historyMatchesBoard(uciMoves, board)) return null
+        // 1. Repertoire Picker & Anti-Repeat Variety Engine (3,865 ECO + 21,754 master positions)
+        if (humanVariation) {
+            val repCfg = activeRepertoireConfig.copy(maxBookPlies = maxPlies)
+            val repPick = OpeningRepertoireManager.selectRepertoireMove(
+                board = board,
+                historyUcis = uciMoves,
+                config = repCfg,
+                rng = random
+            )
+            if (repPick != null && repPick.move.toUci() !in avoidUcis) {
+                val label = if (repPick.eco.isNotBlank()) "${repPick.eco} • ${repPick.openingName}" else repPick.openingName
+                return BookChoice(repPick.move, label, 5)
+            }
+        }
         val prefix = uciMoves.joinToString(" ")
         val byPrefix = index.prefixNextMoves[prefix]
         val byTrans = index.transpositionNextMoves[placementAndTurnKey(board)]
@@ -641,6 +680,16 @@ object OpeningBook {
     }
 
     fun lookupMatch(uciMoves: List<String>, board: ChessBoard? = null): OpeningBookMatch? {
+        // 1. Prefer full 3,865 ECO theory book exact position match when loaded
+        if (board != null && OpeningTheoryBook.isLoaded) {
+            val hit = OpeningTheoryBook.openingName(board.toFen())
+            if (hit != null) {
+                val parts = hit.second.split(":", limit = 2)
+                val mainName = parts[0].trim()
+                val variation = parts.getOrNull(1)?.trim().orEmpty()
+                return OpeningBookMatch(hit.first, mainName, variation)
+            }
+        }
         val line = if (uciMoves.isNotEmpty()) uciMoves.joinToString(" ") else ""
         val exact = if (line.isNotEmpty()) ENTRIES.firstOrNull { it.uciPrefix == line } else null
         if (exact != null) {
@@ -659,9 +708,14 @@ object OpeningBook {
         return null
     }
 
-    /** True if the move sequence is on or continues within known opening book lines or matches a book transposition. */
+    /** True if the move sequence is inside the 21,754 master theory positions, 3,865 ECO lines, or built-in book. */
     fun isPositionInBook(uciMoves: List<String>, board: ChessBoard? = null): Boolean {
         if (uciMoves.isEmpty()) return true
+        if (board != null && OpeningTheoryBook.isLoaded) {
+            if (OpeningTheoryBook.isBookPosition(board) || OpeningTheoryBook.isNamedLine(board)) {
+                return true
+            }
+        }
         if (uciMoves.size > 24) return false
         val line = uciMoves.joinToString(" ")
         if (ENTRIES.any { it.uciPrefix == line || it.uciPrefix.startsWith("$line ") }) {

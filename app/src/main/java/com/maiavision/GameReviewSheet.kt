@@ -103,7 +103,7 @@ import androidx.compose.ui.unit.sp
 import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
 import com.maiavision.chess.Color as ChessColor
-import com.maiavision.chess.EloholicReviewMath
+import com.maiavision.chess.MatchReviewMath
 import com.maiavision.chess.FenReviewSnapshot
 import com.maiavision.chess.GamePhase
 import com.maiavision.chess.GameReviewSummary
@@ -227,6 +227,7 @@ private fun tallyCountForClass(counts: SideClassificationCounts, cls: MoveClassi
 
 private enum class ReviewHubTab {
     REVIEW,
+    AUDIT,
     GAMES,
     STATS
 }
@@ -244,7 +245,7 @@ private sealed class RetryPanelState {
 }
 
 /**
- * Maia Vision — Eloholic / Chess.com-Calibrated Game Review & Guided Retry Modal.
+ * Maia Vision — Maia Vision Match Lab — Calibrated Game Review & Engine Audit Modal.
  */
 @Composable
 internal fun GameReviewModal(
@@ -413,24 +414,22 @@ internal fun GameReviewModal(
         modifier = Modifier
             .fillMaxSize()
             .background(pal.scrim)
-            .clickable(onClick = onClose)
-            .padding(horizontal = if (isTablet) 20.dp else 10.dp, vertical = if (isTablet) 16.dp else 10.dp),
+            .padding(horizontal = if (isTablet) 8.dp else 0.dp, vertical = if (isTablet) 8.dp else 0.dp),
         contentAlignment = Alignment.Center
     ) {
+        val fullShape = if (isTablet) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp)
         Surface(
             modifier = Modifier
-                .widthIn(max = if (isTablet) 760.dp else 440.dp)
-                .fillMaxWidth(if (isTablet) 0.90f else 0.96f)
-                .fillMaxHeight(if (isTablet) 0.93f else 0.94f)
+                .fillMaxSize()
                 .pointerInput(Unit) { detectTapGestures { } }
                 .isolateOverlayTouches()
-                .border(width = 1.dp, color = pal.subtleBorder, shape = modalShape),
-            shape = modalShape,
+                .border(width = if (isTablet) 1.dp else 0.dp, color = pal.subtleBorder, shape = fullShape),
+            shape = fullShape,
             color = pal.glassBackdropTop,
             shadowElevation = 20.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // ── Top Bar: Clean neutral Eloholic header ──
+                // ── Top Bar: Clean Maia Vision Match Lab header ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -465,7 +464,7 @@ internal fun GameReviewModal(
                                 Text(
                                     text = tr("Summary", "সামারি", uiLanguageBn),
                                     color = pal.textPrimary,
-                                    fontSize = 11.sp,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -515,7 +514,7 @@ internal fun GameReviewModal(
                                 "$titleMeta · $engineTag"
                             },
                             color = pal.textSecondary,
-                            fontSize = 10.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -552,7 +551,7 @@ internal fun GameReviewModal(
                             Text(
                                 text = "PGN",
                                 color = if (showImportDrawer) pal.primary else pal.textPrimary,
-                                fontSize = 9.5.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -597,7 +596,7 @@ internal fun GameReviewModal(
 
                 HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
 
-                // ── v29.0 Eloholic 3-Tab Hub Bar: Review | Games | Stats (No Chessboard) ──
+                // ── Maia Vision Match Lab 4-Tab Hub Bar: Overview | Engine Audit | Games | Stats (No Chessboard) ──
                 if (!showReviewSettings) {
                     Row(
                         modifier = Modifier
@@ -607,7 +606,8 @@ internal fun GameReviewModal(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val tabs = listOf(
-                            Triple(ReviewHubTab.REVIEW, tr("Review", "রিভিউ", uiLanguageBn), null),
+                            Triple(ReviewHubTab.REVIEW, tr("Overview", "ওভারভিউ", uiLanguageBn), null),
+                            Triple(ReviewHubTab.AUDIT, tr("Engine Audit", "ইঞ্জিন অডিট", uiLanguageBn), null),
                             Triple(ReviewHubTab.GAMES, tr("Games", "গেমস", uiLanguageBn), savedGames.size.takeIf { it > 0 }),
                             Triple(ReviewHubTab.STATS, tr("Stats", "স্ট্যাটস", uiLanguageBn), null)
                         )
@@ -634,7 +634,7 @@ internal fun GameReviewModal(
                                 Text(
                                     text = if (badgeCount != null) "$label ($badgeCount)" else label,
                                     color = if (selected) pal.primary else pal.textSecondary,
-                                    fontSize = 12.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                     maxLines = 1
                                 )
@@ -701,13 +701,13 @@ internal fun GameReviewModal(
                             Text(
                                 text = "${reviewSettings.reviewEngine.label} · $strengthName…",
                                 color = pal.primary,
-                                fontSize = 10.5.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "${fullReviewProgressPct.coerceIn(0, 100)}%",
                                 color = pal.textPrimary,
-                                fontSize = 10.5.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -733,6 +733,19 @@ internal fun GameReviewModal(
                             showReviewSettings = false
                         },
                         onCancel = { showReviewSettings = false }
+                    )
+                } else if (hubTab == ReviewHubTab.AUDIT) {
+                    MatchAuditTabContent(
+                        moves = summary.reviewedMoves,
+                        whiteName = summary.whitePlayerName.ifBlank { "White" },
+                        blackName = summary.blackPlayerName.ifBlank { "Black" },
+                        isTablet = isTablet,
+                        bn = uiLanguageBn,
+                        onJumpToPly = { ply ->
+                            selectedGraphIndex = (ply - 1).coerceIn(0, (summary.reviewedMoves.size - 1).coerceAtLeast(0))
+                            viewMode = ReviewSheetViewMode.Coach
+                            hubTab = ReviewHubTab.REVIEW
+                        }
                     )
                 } else if (hubTab == ReviewHubTab.GAMES) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -901,8 +914,8 @@ internal fun GameReviewModal(
                         }
 
                         if (summary.moveCount > 0 || fenSnapshot == null) {
-                            // Interactive Win% Eval Graph (exact Eloholic styling)
-                            EloholicEvalGraph(
+                            // Interactive Win% Eval Graph (Match Lab styling)
+                            MatchEvalGraph(
                                 summary = summary,
                                 selectedPly = selectedGraphIndex,
                                 uiLanguageBn = uiLanguageBn,
@@ -930,7 +943,7 @@ internal fun GameReviewModal(
                                             modifier = Modifier.weight(0.48f),
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            EloholicPlayerTilesRow(
+                                            MatchPlayerTilesRow(
                                                 summary = summary,
                                                 uiLanguageBn = uiLanguageBn
                                             )
@@ -938,7 +951,7 @@ internal fun GameReviewModal(
                                                 Text(
                                                     text = summary.coachSummary,
                                                     color = pal.textSecondary,
-                                                    fontSize = 11.5.sp,
+                                                    fontSize = 14.sp,
                                                     lineHeight = 15.5.sp,
                                                     fontWeight = FontWeight.Medium,
                                                     modifier = Modifier.fillMaxWidth()
@@ -950,12 +963,12 @@ internal fun GameReviewModal(
                                                     Text(
                                                         text = tr("Key moments", "মূল মুহূর্তগুলো", uiLanguageBn),
                                                         color = pal.textPrimary,
-                                                        fontSize = 13.sp,
+                                                        fontSize = 15.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         modifier = Modifier.padding(bottom = 2.dp)
                                                     )
                                                     momentMoves.take(3).forEach { rm ->
-                                                        EloholicKeyMomentRow(
+                                                        MatchKeyMomentRow(
                                                             move = rm,
                                                             onClick = {
                                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -974,7 +987,7 @@ internal fun GameReviewModal(
                                             modifier = Modifier.weight(0.52f),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            EloholicTallySection(
+                                            MatchTallySection(
                                                 summary = summary,
                                                 onlyNotable = true,
                                                 expandedCategory = expandedCategory,
@@ -995,7 +1008,7 @@ internal fun GameReviewModal(
                                         }
                                     }
                                 } else {
-                                    EloholicPlayerTilesRow(
+                                    MatchPlayerTilesRow(
                                         summary = summary,
                                         uiLanguageBn = uiLanguageBn
                                     )
@@ -1003,13 +1016,13 @@ internal fun GameReviewModal(
                                         Text(
                                             text = summary.coachSummary,
                                             color = pal.textSecondary,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 14.sp,
                                             lineHeight = 15.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-                                    EloholicTallySection(
+                                    MatchTallySection(
                                         summary = summary,
                                         onlyNotable = true,
                                         expandedCategory = expandedCategory,
@@ -1033,12 +1046,12 @@ internal fun GameReviewModal(
                                             Text(
                                                 text = tr("Key moments", "মূল মুহূর্তগুলো", uiLanguageBn),
                                                 color = pal.textPrimary,
-                                                fontSize = 13.sp,
+                                                fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.padding(bottom = 2.dp)
                                             )
                                             momentMoves.take(3).forEach { rm ->
-                                                EloholicKeyMomentRow(
+                                                MatchKeyMomentRow(
                                                     move = rm,
                                                     onClick = {
                                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1073,7 +1086,7 @@ internal fun GameReviewModal(
                                                 tr("More detail", "আরও বিস্তারিত", uiLanguageBn)
                                             },
                                             color = pal.textSecondary,
-                                            fontSize = 12.sp,
+                                            fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Spacer(Modifier.width(4.dp))
@@ -1094,11 +1107,11 @@ internal fun GameReviewModal(
                                                 Text(
                                                     text = tr("More moments", "আরও মুহূর্ত", uiLanguageBn),
                                                     color = pal.textPrimary,
-                                                    fontSize = 13.sp,
+                                                    fontSize = 15.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 momentMoves.drop(3).forEach { rm ->
-                                                    EloholicKeyMomentRow(
+                                                    MatchKeyMomentRow(
                                                         move = rm,
                                                         onClick = {
                                                             isGuidedPlaying = false
@@ -1116,10 +1129,10 @@ internal fun GameReviewModal(
                                             Text(
                                                 text = tr("Other moves", "অন্যান্য চাল", uiLanguageBn),
                                                 color = pal.textPrimary,
-                                                fontSize = 13.sp,
+                                                fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
-                                            EloholicTallySection(
+                                            MatchTallySection(
                                                 summary = summary,
                                                 onlyNotable = false,
                                                 expandedCategory = expandedCategory,
@@ -1137,9 +1150,16 @@ internal fun GameReviewModal(
                                         }
 
                                         HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
-                                        EloholicPhaseBreakdownSection(
+                                        MatchPhaseBreakdownSection(
                                             summary = summary,
                                             uiLanguageBn = uiLanguageBn
+                                        )
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        PlaystyleProfileCard(
+                                            moves = summary.reviewedMoves,
+                                            whiteName = summary.whitePlayerName.ifBlank { "White" },
+                                            blackName = summary.blackPlayerName.ifBlank { "Black" },
+                                            bn = uiLanguageBn
                                         )
 
                                         val forcedTotal = summary.reviewedMoves.count { it.isForced }
@@ -1153,14 +1173,14 @@ internal fun GameReviewModal(
                                                 if (forcedTotal > 0) append(" · $forcedTotal forced excluded")
                                             },
                                             color = pal.textMuted,
-                                            fontSize = 10.sp,
+                                            fontSize = 15.sp,
                                             textAlign = TextAlign.Center,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
                                 }
                             } else {
-                                // ── ELOHOLIC GUIDED REVIEW & COACH VIEW ──
+                                // ── MAIA VISION MATCH LAB COACH VIEW ──
                                 val activeIndex = (selectedGraphIndex ?: 0).coerceIn(
                                     0,
                                     (summary.reviewedMoves.size - 1).coerceAtLeast(0)
@@ -1197,7 +1217,7 @@ internal fun GameReviewModal(
                                             Text(
                                                 text = if (isGuidedPlaying) "Pause" else "Play",
                                                 color = if (isGuidedPlaying) Color.White else pal.textPrimary,
-                                                fontSize = 11.sp,
+                                                fontSize = 13.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -1266,7 +1286,7 @@ internal fun GameReviewModal(
                                                 Text(
                                                     text = tr("Jump Site", "বোর্ডে যান", uiLanguageBn),
                                                     color = pal.textPrimary,
-                                                    fontSize = 11.sp,
+                                                    fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                             }
@@ -1275,8 +1295,8 @@ internal fun GameReviewModal(
                                 }
 
                                 if (activeMove != null) {
-                                    // Coach Card (exact Eloholic CoachCard.tsx layout + Retry integration)
-                                    EloholicCoachCard(
+                                    // Coach Card (Match Lab Coach Card layout + Retry integration)
+                                    MatchCoachCard(
                                         move = activeMove,
                                         retryState = retryState,
                                         showWhy = showWhyMove,
@@ -1468,7 +1488,7 @@ internal fun GameReviewModal(
                                                 Text(
                                                     text = detail,
                                                     color = pal.textPrimary,
-                                                    fontSize = 11.5.sp,
+                                                    fontSize = 14.sp,
                                                     lineHeight = 16.sp
                                                 )
                                             }
@@ -1478,7 +1498,7 @@ internal fun GameReviewModal(
                                     // Maia-3 Human Moves Card (matching src/components/HumanMoves.tsx!)
                                     if (activeMove.maiaTopMovesSanPct.isNotEmpty() || activeMove.maiaPlayedPct != null) {
                                         HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
-                                        EloholicHumanMovesCard(
+                                        MatchHumanMovesCard(
                                             move = activeMove,
                                             uiLanguageBn = uiLanguageBn,
                                             onPreviewMove = { uci -> onShowBoardArrows?.invoke(uci, null) }
@@ -1487,7 +1507,7 @@ internal fun GameReviewModal(
 
                                     // Horizontal Move Strip (quick navigation across all plies)
                                     HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
-                                    EloholicMoveStrip(
+                                    MatchMoveStrip(
                                         moves = summary.reviewedMoves,
                                         selectedPly = activeMove.plyIndex,
                                         onSelectPly = { ply ->
@@ -1513,7 +1533,7 @@ internal fun GameReviewModal(
                     ) {
                         val canRunReview = !isAnalyzingFullGame && summary.moveCount > 0
                         if (viewMode == ReviewSheetViewMode.Summary && summary.fullGameAnalyzed && summary.reviewedMoves.isNotEmpty()) {
-                            // Primary Gold CTA starts Guided Review (just like Chess.com & Eloholic)
+                            // Primary Gold CTA starts Guided Review (Maia Vision Guided Review)
                             Surface(
                                 onClick = {
                                     val firstStop = summary.reviewedMoves
@@ -1542,7 +1562,7 @@ internal fun GameReviewModal(
                                     Text(
                                         text = tr("Start Review", "রিভিউ শুরু করুন", uiLanguageBn),
                                         color = goldInk,
-                                        fontSize = 13.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
@@ -1591,7 +1611,7 @@ internal fun GameReviewModal(
                                     Text(
                                         text = primaryLabel,
                                         color = if (canRunReview) goldInk else pal.textMuted,
-                                        fontSize = 13.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
@@ -1618,7 +1638,7 @@ internal fun GameReviewModal(
                                 Text(
                                     text = "PGN",
                                     color = pal.textPrimary,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -1631,7 +1651,7 @@ internal fun GameReviewModal(
 }
 
 @Composable
-private fun EloholicEvalGraph(
+private fun MatchEvalGraph(
     summary: GameReviewSummary,
     selectedPly: Int?,
     uiLanguageBn: Boolean,
@@ -1641,11 +1661,11 @@ private fun EloholicEvalGraph(
     val winHistory = remember(summary.reviewedMoves, summary.evalHistoryWhiteCp) {
         if (summary.reviewedMoves.isNotEmpty()) {
             summary.reviewedMoves.map { rm ->
-                EloholicReviewMath.whiteWinPercent(rm.evalAfterCp, rm.evalAfterMate, 1.0).toFloat()
+                MatchReviewMath.whiteWinPercent(rm.evalAfterCp, rm.evalAfterMate, 1.0).toFloat()
             }
         } else {
             summary.evalHistoryWhiteCp.map { cp ->
-                EloholicReviewMath.whiteWinPercent(cp, null, 1.0).toFloat()
+                MatchReviewMath.whiteWinPercent(cp, null, 1.0).toFloat()
             }
         }
     }
@@ -1676,7 +1696,7 @@ private fun EloholicEvalGraph(
                 Text(
                     text = tr("Run Start Review to plot win probability & key moves", "রিভিউ গ্রাফ দেখতে Start Review চাপুন", uiLanguageBn),
                     color = pal.textMuted,
-                    fontSize = 11.sp
+                    fontSize = 13.5.sp
                 )
             }
         } else {
@@ -1765,7 +1785,7 @@ private fun EloholicEvalGraph(
             Text(
                 text = selectedEvalStr,
                 color = pal.textPrimary,
-                fontSize = 10.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
             )
@@ -1774,7 +1794,7 @@ private fun EloholicEvalGraph(
 }
 
 @Composable
-private fun EloholicPlayerTilesRow(
+private fun MatchPlayerTilesRow(
     summary: GameReviewSummary,
     uiLanguageBn: Boolean
 ) {
@@ -1782,7 +1802,7 @@ private fun EloholicPlayerTilesRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        EloholicSideTile(
+        MatchSideTile(
             name = summary.whitePlayerName ?: "White",
             accuracyF = summary.whiteAccuracyF,
             ratingLabel = summary.whiteRatingLabel,
@@ -1790,7 +1810,7 @@ private fun EloholicPlayerTilesRow(
             uiLanguageBn = uiLanguageBn,
             modifier = Modifier.weight(1f)
         )
-        EloholicSideTile(
+        MatchSideTile(
             name = summary.blackPlayerName ?: "Black",
             accuracyF = summary.blackAccuracyF,
             ratingLabel = summary.blackRatingLabel,
@@ -1802,7 +1822,7 @@ private fun EloholicPlayerTilesRow(
 }
 
 @Composable
-private fun EloholicSideTile(
+private fun MatchSideTile(
     name: String,
     accuracyF: Float,
     ratingLabel: String,
@@ -1838,7 +1858,7 @@ private fun EloholicSideTile(
             Text(
                 text = name,
                 color = pal.textPrimary,
-                fontSize = 11.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1864,7 +1884,7 @@ private fun EloholicSideTile(
                 Text(
                     text = ratingLabel,
                     color = pal.textPrimary,
-                    fontSize = 11.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
@@ -1874,7 +1894,7 @@ private fun EloholicSideTile(
 }
 
 @Composable
-private fun EloholicTallySection(
+private fun MatchTallySection(
     summary: GameReviewSummary,
     onlyNotable: Boolean,
     expandedCategory: MoveClassification?,
@@ -1964,7 +1984,7 @@ private fun EloholicTallySection(
                                 Text(
                                     text = lbl,
                                     color = pal.textPrimary,
-                                    fontSize = 11.sp,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
@@ -1978,7 +1998,7 @@ private fun EloholicTallySection(
 }
 
 @Composable
-private fun EloholicKeyMomentRow(
+private fun MatchKeyMomentRow(
     move: ReviewedMove,
     onClick: () -> Unit
 ) {
@@ -2011,7 +2031,7 @@ private fun EloholicKeyMomentRow(
                 Text(
                     text = "is ${ReviewCoachExplainer.verdictWord(move.classification)}",
                     color = clsColor,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -2019,7 +2039,7 @@ private fun EloholicKeyMomentRow(
                 Text(
                     text = move.shortCommentary,
                     color = pal.textSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 13.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2035,7 +2055,7 @@ private fun EloholicKeyMomentRow(
 }
 
 @Composable
-private fun EloholicPhaseBreakdownSection(
+private fun MatchPhaseBreakdownSection(
     summary: GameReviewSummary,
     uiLanguageBn: Boolean
 ) {
@@ -2044,7 +2064,7 @@ private fun EloholicPhaseBreakdownSection(
         Text(
             text = tr("By phase", "পর্ব অনুযায়ী", uiLanguageBn),
             color = pal.textPrimary,
-            fontSize = 13.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Bold
         )
         val phases = listOf(
@@ -2061,7 +2081,7 @@ private fun EloholicPhaseBreakdownSection(
                 Text(
                     text = label,
                     color = pal.textSecondary,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.width(120.dp),
                     textAlign = TextAlign.Center
@@ -2075,7 +2095,7 @@ private fun EloholicPhaseBreakdownSection(
 @Composable
 private fun PhaseScoreBadge(value: Float?, modifier: Modifier = Modifier) {
     val pal = LocalMvPalette.current
-    val grade = value?.let { EloholicReviewMath.phaseGrade(it) }
+    val grade = value?.let { MatchReviewMath.phaseGrade(it) }
     val color = grade?.let { Color(AndroidColor.parseColor(it.colorHex)) } ?: pal.textMuted
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
@@ -2088,7 +2108,7 @@ private fun PhaseScoreBadge(value: Float?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EloholicCoachCard(
+private fun MatchCoachCard(
     move: ReviewedMove,
     retryState: RetryPanelState,
     showWhy: Boolean,
@@ -2163,14 +2183,14 @@ private fun EloholicCoachCard(
                     Text(
                         text = "$prefix${ReviewCoachExplainer.verdictHeadline(g.triedSan, g.cls)}",
                         color = clsColor,
-                        fontSize = 13.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                     if (g.coachNote.isNotBlank()) {
                         Text(
                             text = g.coachNote,
                             color = pal.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             lineHeight = 16.sp
                         )
                     }
@@ -2178,7 +2198,7 @@ private fun EloholicCoachCard(
                     Text(
                         text = if (g.replySan != null && g.verdict != ReviewRetryVerdict.SOLVED) "Reply: ${g.replySan} · $gShift" else gShift,
                         color = pal.textMuted,
-                        fontSize = 10.5.sp,
+                        fontSize = 15.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -2205,14 +2225,14 @@ private fun EloholicCoachCard(
                     Text(
                         text = ReviewCoachExplainer.verdictHeadline(mvHeader, move.classification, move.isForced),
                         color = clsColor,
-                        fontSize = 13.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                     if (move.shortCommentary.isNotBlank()) {
                         Text(
                             text = move.shortCommentary,
                             color = pal.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = 14.sp,
                             lineHeight = 16.sp
                         )
                     }
@@ -2224,7 +2244,7 @@ private fun EloholicCoachCard(
                     Text(
                         text = replyNote,
                         color = pal.textSecondary,
-                        fontSize = 10.5.sp,
+                        fontSize = 15.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -2234,7 +2254,7 @@ private fun EloholicCoachCard(
 }
 
 @Composable
-private fun EloholicHumanMovesCard(
+private fun MatchHumanMovesCard(
     move: ReviewedMove,
     uiLanguageBn: Boolean,
     onPreviewMove: (String) -> Unit
@@ -2245,7 +2265,7 @@ private fun EloholicHumanMovesCard(
         Text(
             text = tr("Human moves (Maia-3 · $elo Elo)", "মানবিক চাল (Maia-3 · $elo Elo)", uiLanguageBn),
             color = pal.textSecondary,
-            fontSize = 11.5.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold
         )
         if (move.maiaPlayedPct != null) {
@@ -2255,7 +2275,7 @@ private fun EloholicHumanMovesCard(
             Text(
                 text = "${move.maiaPlayedPct}% of $elo-rated players play ${move.san} here$bestPart.",
                 color = pal.textPrimary,
-                fontSize = 11.5.sp,
+                fontSize = 14.sp,
                 lineHeight = 15.sp
             )
         }
@@ -2272,7 +2292,7 @@ private fun EloholicHumanMovesCard(
                 Text(
                     text = san,
                     color = pal.textPrimary,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.width(44.dp)
@@ -2301,7 +2321,7 @@ private fun EloholicHumanMovesCard(
                 Text(
                     text = "$pct%",
                     color = pal.textSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 13.5.sp,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.width(34.dp),
                     textAlign = TextAlign.End
@@ -2323,14 +2343,14 @@ private fun HumanMoveTag(label: String, tint: Color) {
         Text(
             text = label,
             color = tint,
-            fontSize = 9.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold
         )
     }
 }
 
 @Composable
-private fun EloholicMoveStrip(
+private fun MatchMoveStrip(
     moves: List<ReviewedMove>,
     selectedPly: Int,
     onSelectPly: (Int) -> Unit
@@ -2369,7 +2389,7 @@ private fun EloholicMoveStrip(
                 Text(
                     text = lbl,
                     color = pal.textPrimary,
-                    fontSize = 10.5.sp,
+                    fontSize = 15.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     fontFamily = FontFamily.Monospace
                 )
@@ -2538,7 +2558,7 @@ private fun CompactGhostButton(
             Text(
                 text = label,
                 color = if (enabled) pal.textPrimary else pal.textMuted,
-                fontSize = 11.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -2567,7 +2587,7 @@ private fun ReviewEngineSettingsPanel(
             Text(
                 text = "GAME REVIEW",
                 color = pal.textSecondary,
-                fontSize = 11.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.8.sp
             )
@@ -2579,12 +2599,12 @@ private fun ReviewEngineSettingsPanel(
             ) {
                 Text(
                     text = tr(
-                        "Choose Stockfish 19 (Eloholic Chess.com standard), Maia Torch, or Hybrid",
+                        "Choose Stockfish (Pure Depth 16 Precision), Maia Torch, or Hybrid",
                         "গেম রিভিউয়ের জন্য Stockfish 19, Maia Torch বা Hybrid বাছুন",
                         uiLanguageBn
                     ),
                     color = pal.textPrimary,
-                    fontSize = 10.5.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                 )
@@ -2617,7 +2637,7 @@ private fun ReviewEngineSettingsPanel(
             Text(
                 text = "ANALYSIS (FEN)",
                 color = pal.textSecondary,
-                fontSize = 11.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.8.sp
             )
@@ -2672,7 +2692,7 @@ private fun ReviewEngineSettingsPanel(
                 Text(
                     text = tr("Back", "ফিরুন", uiLanguageBn),
                     color = pal.textPrimary,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
@@ -2693,7 +2713,7 @@ private fun ReviewEngineSettingsPanel(
                     Text(
                         text = tr("Save & Analyze", "সেভ ও বিশ্লেষণ", uiLanguageBn),
                         color = goldInk,
-                        fontSize = 13.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -2714,7 +2734,7 @@ private fun <T> ReviewSettingBlock(
         Text(
             text = label,
             color = pal.textPrimary,
-            fontSize = 11.5.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold
         )
         Row(
@@ -2740,7 +2760,7 @@ private fun <T> ReviewSettingBlock(
                     Text(
                         text = title,
                         color = if (isSelected) pal.primary else pal.textSecondary,
-                        fontSize = 10.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2780,7 +2800,7 @@ private fun PgnFenImportCard(
                         "Chess.com / Lichess PGN, চাল অথবা FEN পেস্ট করুন…",
                         uiLanguageBn
                     ),
-                    fontSize = 11.5.sp,
+                    fontSize = 14.sp,
                     color = pal.textMuted
                 )
             },
@@ -2789,7 +2809,7 @@ private fun PgnFenImportCard(
             singleLine = false,
             textStyle = androidx.compose.ui.text.TextStyle(
                 color = pal.textPrimary,
-                fontSize = 11.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
             ),
             colors = OutlinedTextFieldDefaults.colors(
@@ -2805,7 +2825,7 @@ private fun PgnFenImportCard(
             Text(
                 text = errorText,
                 color = Color(0xFFEF4444),
-                fontSize = 10.5.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -2834,7 +2854,7 @@ private fun PgnFenImportCard(
                     Text(
                         text = tr("Paste & Review", "পেস্ট ও রিভিউ", uiLanguageBn),
                         color = pal.textPrimary,
-                        fontSize = 11.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -2854,7 +2874,7 @@ private fun PgnFenImportCard(
                     Text(
                         text = tr("Analyze PGN / FEN", "PGN / FEN বিশ্লেষণ", uiLanguageBn),
                         color = if (text.isNotBlank()) Color.White else pal.textMuted,
-                        fontSize = 11.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -2869,7 +2889,7 @@ private fun PgnFenImportCard(
                     Text(
                         text = tr("Live", "লাইভ", uiLanguageBn),
                         color = pal.textPrimary,
-                        fontSize = 10.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                     )
@@ -2906,7 +2926,7 @@ private fun FenPositionReviewCard(
                 Text(
                     text = tr("FEN Position Review", "FEN পজিশন বিশ্লেষণ", uiLanguageBn),
                     color = pal.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -2916,7 +2936,7 @@ private fun FenPositionReviewCard(
                         tr("Black to move", "কালোর চাল", uiLanguageBn)
                     },
                     color = pal.textSecondary,
-                    fontSize = 10.5.sp
+                    fontSize = 15.sp
                 )
             }
             Box(
@@ -2952,13 +2972,13 @@ private fun FenPositionReviewCard(
         Text(
             text = "W ${snapshot.wdl.whitePct}% · D ${snapshot.wdl.drawPct}% · B ${snapshot.wdl.blackPct}%",
             color = pal.textMuted,
-            fontSize = 10.sp
+            fontSize = 15.sp
         )
 
         Text(
             text = snapshot.coachNote,
             color = pal.textPrimary,
-            fontSize = 11.5.sp,
+            fontSize = 14.sp,
             lineHeight = 15.sp
         )
 
@@ -2977,7 +2997,7 @@ private fun FenPositionReviewCard(
                 Text(
                     text = "#${idx + 1} ${cand.san}",
                     color = if (idx == 0) pal.primary else pal.textPrimary,
-                    fontSize = 12.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
@@ -2987,7 +3007,7 @@ private fun FenPositionReviewCard(
                 Text(
                     text = cand.pvSan,
                     color = pal.textSecondary,
-                    fontSize = 10.5.sp,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -2995,7 +3015,7 @@ private fun FenPositionReviewCard(
                 Text(
                     text = cEval,
                     color = pal.textPrimary,
-                    fontSize = 11.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
@@ -3011,7 +3031,7 @@ private fun FenPositionReviewCard(
             Text(
                 text = tr("Close FEN Card", "FEN কার্ড বন্ধ করুন", uiLanguageBn),
                 color = pal.textSecondary,
-                fontSize = 10.5.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
             )

@@ -371,7 +371,7 @@ object TacticalTrapAnalyzer {
 
     private fun countHighValueAttacked(board: ChessBoard, victimSide: Color): Int {
         val oppSide = if (victimSide == Color.WHITE) Color.BLACK else Color.WHITE
-        val oppMoves = MoveGenerator.generateLegalMoves(EloholicReviewMath.withTurn(board, oppSide))
+        val oppMoves = MoveGenerator.generateLegalMoves(MatchReviewMath.withTurn(board, oppSide))
         val attackedTargets = HashSet<Int>()
         for (m in oppMoves) {
             val target = board.pieceAt(m.to) ?: continue

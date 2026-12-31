@@ -498,7 +498,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
             currentCoroutineContext().ensureActive()
             val pv = multiPv.coerceIn(1, minOf(3, legal.size))
             val d = depth.coerceIn(6, 20)
-            val ms = moveTimeMs.coerceIn(300, 12_000)
+            val ms = moveTimeMs.coerceIn(300, 20_000)
 
             // Fence any in-flight search (stop -> isready/readyok) so delayed bestmove cannot cross-contaminate
             activeSearchSeq++
@@ -517,7 +517,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
 
             sendCommandRaw("setoption name MultiPV value $pv")
             sendCommandRaw("position fen $fen")
-            sendCommandRaw("go depth $d movetime $ms")
+            if (ms >= 4_000) sendCommandRaw("go depth $d") else sendCommandRaw("go depth $d movetime $ms")
 
             val lines = withTimeoutOrNull((ms + 2_500L)) { resultDef.await() }
             searchDeferred = null
@@ -540,7 +540,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
         boards: List<ChessBoard>,
         depth: Int,
         moveTimeMs: Int,
-        multiPv: Int = 3,
+        multiPv: Int = 2,
         onProgress: ((Int, Int) -> Unit)? = null
     ): List<StockfishPositionEval?>? {
         if (boards.isEmpty() || !ensureReady()) return null
@@ -549,7 +549,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
         val out = ArrayList<StockfishPositionEval?>(boards.size)
         for (idx in boards.indices) {
             currentCoroutineContext().ensureActive()
-            val fKey = com.maiavision.chess.EloholicReviewMath.fenKey4(boards[idx])
+            val fKey = com.maiavision.chess.MatchReviewMath.fenKey4(boards[idx])
             val cached = firstSeenByKey[fKey]
             val ev = if (cached != null) {
                 cached
@@ -584,7 +584,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
         indices: List<Int>,
         depth: Int,
         moveTimeMs: Int,
-        multiPv: Int = 3,
+        multiPv: Int = 2,
         onProgress: ((Int, Int) -> Unit)? = null
     ): Map<Int, StockfishPositionEval?> {
         if (indices.isEmpty() || !ensureReady()) return emptyMap()

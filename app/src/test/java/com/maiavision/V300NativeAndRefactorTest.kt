@@ -1,7 +1,7 @@
 package com.maiavision
 
 import com.maiavision.chess.ChessBoard
-import com.maiavision.chess.EloholicReviewMath
+import com.maiavision.chess.MatchReviewMath
 import com.maiavision.chess.NativeRustCoreBridge
 import com.maiavision.engine.StockfishUciParser
 import com.maiavision.studio.StudioStateCoordinator
@@ -16,12 +16,12 @@ class V300NativeAndRefactorTest {
     @Test
     fun accuracyMathRemainsUnchangedInV30() {
         // Equal position (0 cp) must remain exactly 50% win chance
-        assertEquals(50.0, EloholicReviewMath.whiteWinPercent(0, null), 0.01)
+        assertEquals(50.0, MatchReviewMath.whiteWinPercent(0, null), 0.01)
         // Zero win-chance loss must yield 100% move accuracy
-        assertEquals(100.0f, EloholicReviewMath.moveAccuracy(55.0, 55.0), 0.01f)
+        assertEquals(100.0f, MatchReviewMath.moveAccuracy(55.0, 55.0), 0.01f)
         // Small loss keeps high accuracy; huge blunder drops sharply
-        val smallLossAcc = EloholicReviewMath.moveAccuracy(55.0, 53.0)
-        val blunderAcc = EloholicReviewMath.moveAccuracy(55.0, 20.0)
+        val smallLossAcc = MatchReviewMath.moveAccuracy(55.0, 53.0)
+        val blunderAcc = MatchReviewMath.moveAccuracy(55.0, 20.0)
         assertTrue(smallLossAcc > 85.0f)
         assertTrue(blunderAcc < 35.0f)
     }

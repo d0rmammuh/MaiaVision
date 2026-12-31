@@ -80,7 +80,7 @@ object ReviewCoachExplainer {
             }
             MoveClassification.BRILLIANT -> {
                 val offered = if (boardAfter != null) {
-                    val (_, sq) = EloholicReviewMath.exchangeOffer(boardAfter, pawnsToo = false)
+                    val (_, sq) = MatchReviewMath.exchangeOffer(boardAfter, pawnsToo = false)
                     sq?.let { s ->
                         boardAfter.pieceAt(s)?.type?.name?.lowercase()?.let { "gives up the $it on ${s.toAlgebraic()}" }
                     }
@@ -120,7 +120,7 @@ object ReviewCoachExplainer {
                 return "Hangs the $pieceName on $sqName (-${drop.roundToInt()}% win).$bestSentence"
             }
             if (boardBefore != null && playedUci != null && bestUci != null) {
-                val matLoss = EloholicReviewMath.lineMaterialLoss(
+                val matLoss = MatchReviewMath.lineMaterialLoss(
                     boardBefore = boardBefore,
                     playedLineUci = listOf(playedUci),
                     bestLineUci = listOf(bestUci),

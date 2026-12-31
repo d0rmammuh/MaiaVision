@@ -534,7 +534,7 @@ class GameReviewAndTrapV238Test {
     }
 
     @Test
-    fun v283EloholicReviewMathAndGuidedRetryWork() {
+    fun v283MatchReviewMathAndGuidedRetryWork() {
         // 1. PGN extracts WhiteElo, BlackElo, ECO, and Chess.com ECOUrl book boundary
         val pgn = """
             [Event "Rated Blitz"]
@@ -554,25 +554,25 @@ class GameReviewAndTrapV238Test {
         assertEquals(5, imported.ecoUrlBookEndPlies)
 
         // 2. Rating scale & tanh gameRating match Eloholic specification
-        assertEquals(0.8, com.maiavision.chess.EloholicReviewMath.ratingScale(600), 0.001)
-        assertEquals(1.75, com.maiavision.chess.EloholicReviewMath.ratingScale(2500), 0.001)
-        val ratedPerf = com.maiavision.chess.EloholicReviewMath.gameRating(88.5f, listedRating = 1500)
+        assertEquals(0.8, com.maiavision.chess.MatchReviewMath.ratingScale(600), 0.001)
+        assertEquals(1.75, com.maiavision.chess.MatchReviewMath.ratingScale(2500), 0.001)
+        val ratedPerf = com.maiavision.chess.MatchReviewMath.gameRating(88.5f, listedRating = 1500)
         assertTrue("Playing 88.5% at 1500 rated must exceed 1500, got ${ratedPerf.displayLabel}", (ratedPerf.rating ?: 0) > 1500)
-        val unratedRange = com.maiavision.chess.EloholicReviewMath.gameRating(75.5f, listedRating = null)
+        val unratedRange = com.maiavision.chess.MatchReviewMath.gameRating(75.5f, listedRating = null)
         assertEquals("1000–2000", unratedRange.displayLabel)
 
         // 3. Dictated king-out-of-check move is never classified as GREAT (Re8+ leaves g8->h7 as king's only escape)
         val inCheckBoard = ChessBoard.fromFen("4R1k1/5pp1/8/8/8/8/8/6K1 b - - 0 40")
         val kingOnlyDir = Move.fromUci("g8h7")!!
-        val dictatedCls = com.maiavision.chess.EloholicReviewMath.classifyMove(
-            com.maiavision.chess.EloholicReviewMath.ClassifyInput(
+        val dictatedCls = com.maiavision.chess.MatchReviewMath.classifyMove(
+            com.maiavision.chess.MatchReviewMath.ClassifyInput(
                 epBefore = 0.50,
                 epAfter = 0.50,
                 epSecond = 0.20,
                 playedIsBest = true,
                 legalMoves = 4,
                 isBook = false,
-                dictated = com.maiavision.chess.EloholicReviewMath.dictatedMove(
+                dictated = com.maiavision.chess.MatchReviewMath.dictatedMove(
                     inCheckBoard, kingOnlyDir.from, kingOnlyDir.to, kingOnlyDir.promotion
                 )
             )

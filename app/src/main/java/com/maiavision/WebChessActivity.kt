@@ -57,7 +57,7 @@ import com.maiavision.assets.ModelType
 import com.maiavision.chess.BoardInsights
 import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
-import com.maiavision.chess.EloholicReviewMath
+import com.maiavision.chess.MatchReviewMath
 import com.maiavision.chess.GameReviewImporter
 import com.maiavision.chess.GameReviewTracker
 import com.maiavision.chess.HangingPieceInfo
@@ -1120,7 +1120,9 @@ class WebChessActivity : ComponentActivity() {
 
         lifecycleScope.launch(Dispatchers.Default + CoroutineExceptionHandler { _, t ->
             Log.w("WebChessActivity", "OpeningBook prewarm failed", t)
-        }) { OpeningBook.prewarm() }
+        }) { OpeningBook.prewarm()
+            com.maiavision.chess.OpeningTheoryBook.ensureLoaded(applicationContext)
+            com.maiavision.data.OpeningRepertoireStore.init(applicationContext) }
         val startupExceptionHandler = CoroutineExceptionHandler { _, t ->
             Log.e("WebChessActivity", "Startup coroutine error recovered", t)
             runOnUiThread {
@@ -1674,9 +1676,9 @@ class WebChessActivity : ComponentActivity() {
                 else -> 16
             }
             val sfMoveTimeMs = when (searchDepth) {
-                2 -> 220
-                4 -> 800
-                else -> 450
+                2 -> 2000
+                4 -> 6500
+                else -> 4500
             }
 
             val wantStockfish = engineKind == ReviewEngineKind.STOCKFISH_19 || engineKind == ReviewEngineKind.HYBRID
@@ -1689,7 +1691,7 @@ class WebChessActivity : ComponentActivity() {
                         boards = boards,
                         depth = sfDepth,
                         moveTimeMs = sfMoveTimeMs,
-                        multiPv = 3,
+                        multiPv = 2,
                         onProgress = { done, total ->
                             val span = if (wantMaiaPass) 55f else 75f
                             val p = if (total > 0) ((done * span) / total).roundToInt() else 55
@@ -1723,8 +1725,8 @@ class WebChessActivity : ComponentActivity() {
                 }.getOrNull()
             } else null
 
+            // Keep Stockfish 100% pure for 1:1 accuracy/valuation parity; Maia-3 runs in parallel for Engine Audit & Human Moves
             val effectiveMode = when {
-                sfAvailable && wantMaiaForEval && maiaEvals != null -> "HYBRID"
                 sfAvailable -> "STOCKFISH"
                 maiaEvals != null -> "MAIA_TORCH"
                 else -> "STOCKFISH"
@@ -1756,7 +1758,11 @@ class WebChessActivity : ComponentActivity() {
                 engineMode = effectiveMode,
                 reviewEngineLabel = engineLabel,
                 whitePlayerName = resolvedWhiteName,
-                blackPlayerName = resolvedBlackName
+                blackPlayerName = resolvedBlackName,
+                whiteElo = existingMeta.whiteListedElo,
+                blackElo = existingMeta.blackListedElo,
+                eco = existingMeta.ecoCode,
+                ecoUrlBookEndPlies = existingMeta.ecoUrlBookEndPlies
             )
 
             // Selective +4 depth second pass (movesToRecheck) on doubtful sacrifices & near-ties
@@ -1770,7 +1776,7 @@ class WebChessActivity : ComponentActivity() {
                         lines = emptyList()
                     )
                 }
-                val recheckIndices = EloholicReviewMath.movesToRecheck(
+                val recheckIndices = MatchReviewMath.movesToRecheck(
                     boards = boards,
                     evals = nonNullEvals,
                     moves = shallowBuilt.reviewedMoves
@@ -1781,9 +1787,9 @@ class WebChessActivity : ComponentActivity() {
                         engineCoordinator.recheckGameWithStockfish(
                             boards = boards,
                             indices = pliesToRecheck,
-                            depth = (sfDepth + EloholicReviewMath.RECHECK_EXTRA_DEPTH).coerceAtMost(20),
-                            moveTimeMs = (sfMoveTimeMs * 2).coerceAtMost(1400),
-                            multiPv = 3,
+                            depth = (sfDepth + MatchReviewMath.RECHECK_EXTRA_DEPTH).coerceAtMost(20),
+                            moveTimeMs = 6500,
+                            multiPv = 2,
                             onProgress = { done, total ->
                                 val p = 75 + if (total > 0) ((done * 22f) / total).roundToInt() else 22
                                 reportPct(p)
@@ -1807,7 +1813,11 @@ class WebChessActivity : ComponentActivity() {
                             engineMode = effectiveMode,
                             reviewEngineLabel = engineLabel,
                             whitePlayerName = resolvedWhiteName,
-                            blackPlayerName = resolvedBlackName
+                            blackPlayerName = resolvedBlackName,
+                            whiteElo = existingMeta.whiteListedElo,
+                            blackElo = existingMeta.blackListedElo,
+                            eco = existingMeta.ecoCode,
+                            ecoUrlBookEndPlies = existingMeta.ecoUrlBookEndPlies
                         )
                     }
                 }
