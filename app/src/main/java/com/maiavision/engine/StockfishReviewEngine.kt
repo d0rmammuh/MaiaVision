@@ -16,6 +16,12 @@ import com.maiavision.chess.Color
 import com.maiavision.chess.LocalTacticalEvaluator
 import com.maiavision.chess.MoveGenerator
 import com.maiavision.chess.WdlProbs
+import com.maiavision.studio.StudioStateCoordinator
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.File
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -212,6 +218,13 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
     private val initMutex = Mutex()
 
     @Volatile private var webView: WebView? = null
+    @Volatile private var nativeProcess: Process? = null
+    @Volatile private var nativeWriter: BufferedWriter? = null
+    @Volatile private var nativeReaderThread: Thread? = null
+    @Volatile private var usingNativeBackend: Boolean = false
+    private val nativeWriteLock = Any()
+    private val nativeThreadCount: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+
     @Volatile private var isDisposed = false
     @Volatile private var readyDeferred: CompletableDeferred<Boolean>? = null
     @Volatile private var fenceDeferred: CompletableDeferred<Boolean>? = null
@@ -224,10 +237,29 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
     @Volatile var isEngineReady: Boolean = false
         private set
 
+    @Volatile var activeBackendLabel: String = "Stockfish 19 WASM"
+        private set
+
     suspend fun ensureReady(): Boolean = initMutex.withLock {
         if (isDisposed) return false
-        if (isEngineReady && webView != null) return true
+        if (isEngineReady && ((usingNativeBackend && nativeProcess != null) || webView != null)) return true
 
+        // 1) Prefer Native ARM64 C++ Stockfish binary (libstockfish_native.so in nativeLibraryDir)
+        if (tryStartNativeBackend()) {
+            usingNativeBackend = true
+            isEngineReady = true
+            activeBackendLabel = "Stockfish 17 Native ARM64 (${nativeThreadCount}T)"
+            StudioStateCoordinator.reportStockfishBackend(
+                label = activeBackendLabel,
+                isNative = true,
+                threads = nativeThreadCount
+            )
+            Log.i(TAG, "Initialized $activeBackendLabel")
+            return true
+        }
+
+        // 2) Safe fallback to isolated WebView Stockfish 19 Lite WASM worker
+        usingNativeBackend = false
         val deferred = CompletableDeferred<Boolean>()
         readyDeferred = deferred
 
@@ -246,10 +278,107 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
 
         val ok = withTimeoutOrNull(14_000L) { deferred.await() } ?: false
         isEngineReady = ok
-        if (!ok) {
+        if (ok) {
+            activeBackendLabel = "Stockfish 19 WASM"
+            StudioStateCoordinator.reportStockfishBackend(
+                label = activeBackendLabel,
+                isNative = false,
+                threads = 1
+            )
+        } else {
             mainHandler.post { destroyWebViewOnMain() }
         }
         ok
+    }
+
+    private suspend fun tryStartNativeBackend(): Boolean {
+        val nativeDir = context.applicationInfo.nativeLibraryDir ?: return false
+        val binFile = File(nativeDir, NATIVE_BINARY_NAME)
+        if (!binFile.exists() || !binFile.canExecute()) {
+            return false
+        }
+        destroyNativeProcess()
+        val deferred = CompletableDeferred<Boolean>()
+        readyDeferred = deferred
+        return try {
+            val proc = ProcessBuilder(binFile.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val writer = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
+            nativeProcess = proc
+            nativeWriter = writer
+            usingNativeBackend = true
+
+            val reader = Thread({
+                try {
+                    BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { br ->
+                        while (!isDisposed) {
+                            val line = br.readLine() ?: break
+                            handleUciLine(line)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Process terminated cleanly or disposed
+                }
+            }, "MaiaSfNativeReader").apply {
+                isDaemon = true
+                start()
+            }
+            nativeReaderThread = reader
+
+            sendCommandRaw("uci")
+            val ok = withTimeoutOrNull(5_000L) { deferred.await() } ?: false
+            if (!ok) {
+                destroyNativeProcess()
+                usingNativeBackend = false
+            }
+            ok
+        } catch (e: Exception) {
+            Log.w(TAG, "Native Stockfish start failed, falling back to WASM: ${e.message}")
+            destroyNativeProcess()
+            usingNativeBackend = false
+            false
+        }
+    }
+
+    private fun handleUciLine(rawLine: String?) {
+        val clean = rawLine?.trim() ?: return
+        if (clean.startsWith("error ")) {
+            Log.w(TAG, "Stockfish worker error: $clean")
+            readyDeferred?.complete(false)
+            fenceDeferred?.complete(false)
+            return
+        }
+        if (clean == "uciok") {
+            if (usingNativeBackend) {
+                sendCommandRaw("setoption name Threads value $nativeThreadCount")
+                sendCommandRaw("setoption name Hash value 64")
+            } else {
+                sendCommandRaw("setoption name Hash value 32")
+            }
+            sendCommandRaw("setoption name UCI_ShowWDL value true")
+            sendCommandRaw("isready")
+            return
+        }
+        if (clean == "readyok") {
+            readyDeferred?.complete(true)
+            fenceDeferred?.complete(true)
+            return
+        }
+        val curSearch = searchDeferred
+        if (curSearch != null && fenceDeferred == null) {
+            if (clean.startsWith("info ")) {
+                synchronized(bufferLock) {
+                    searchLinesBuffer.add(clean)
+                }
+            } else if (clean.startsWith("bestmove")) {
+                val snapshot = synchronized(bufferLock) {
+                    searchLinesBuffer.add(clean)
+                    searchLinesBuffer.toList().also { searchLinesBuffer.clear() }
+                }
+                curSearch.complete(snapshot)
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
@@ -266,38 +395,7 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
             addJavascriptInterface(object {
                 @JavascriptInterface
                 fun onUciLine(line: String?) {
-                    val clean = line?.trim() ?: return
-                    if (clean.startsWith("error ")) {
-                        Log.w(TAG, "Stockfish worker error: $clean")
-                        readyDeferred?.complete(false)
-                        fenceDeferred?.complete(false)
-                        return
-                    }
-                    if (clean == "uciok") {
-                        sendCommandRaw("setoption name Hash value 32")
-                        sendCommandRaw("setoption name UCI_ShowWDL value true")
-                        sendCommandRaw("isready")
-                        return
-                    }
-                    if (clean == "readyok") {
-                        readyDeferred?.complete(true)
-                        fenceDeferred?.complete(true)
-                        return
-                    }
-                    val curSearch = searchDeferred
-                    if (curSearch != null && fenceDeferred == null) {
-                        if (clean.startsWith("info ")) {
-                            synchronized(bufferLock) {
-                                searchLinesBuffer.add(clean)
-                            }
-                        } else if (clean.startsWith("bestmove")) {
-                            val snapshot = synchronized(bufferLock) {
-                                searchLinesBuffer.add(clean)
-                                searchLinesBuffer.toList().also { searchLinesBuffer.clear() }
-                            }
-                            curSearch.complete(snapshot)
-                        }
-                    }
+                    handleUciLine(line)
                 }
             }, "SfBridge")
 
@@ -339,6 +437,18 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
     }
 
     private fun sendCommandRaw(cmd: String) {
+        if (usingNativeBackend) {
+            synchronized(nativeWriteLock) {
+                runCatching {
+                    nativeWriter?.apply {
+                        write(cmd)
+                        newLine()
+                        flush()
+                    }
+                }
+            }
+            return
+        }
         val escaped = cmd.replace("\\", "\\\\").replace("'", "\\'")
         mainHandler.post {
             webView?.evaluateJavascript("window.__sfSend && window.__sfSend('$escaped');", null)
@@ -505,17 +615,32 @@ class StockfishReviewEngine(private val context: Context) : AutoCloseable {
         }
     }
 
+    private fun destroyNativeProcess() {
+        synchronized(nativeWriteLock) {
+            runCatching { nativeWriter?.close() }
+            nativeWriter = null
+        }
+        val proc = nativeProcess
+        nativeProcess = null
+        if (proc != null) {
+            runCatching { proc.destroy() }
+        }
+        nativeReaderThread = null
+    }
+
     override fun close() {
         isDisposed = true
         isEngineReady = false
         readyDeferred?.cancel()
         searchDeferred?.cancel()
         sendCommandRaw("quit")
+        destroyNativeProcess()
         mainHandler.post { destroyWebViewOnMain() }
     }
 
     companion object {
         private const val TAG = "StockfishReviewEngine"
+        private const val NATIVE_BINARY_NAME = "libstockfish_native.so"
         private val ALLOWED_ASSETS = setOf(
             "sf_worker.html",
             "stockfish-19-lite-single.js",

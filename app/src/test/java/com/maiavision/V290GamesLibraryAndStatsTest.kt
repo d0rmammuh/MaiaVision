@@ -189,4 +189,22 @@ class V290GamesLibraryAndStatsTest {
         assertTrue(report.habits.lossReasons.any { it.first == "Timeout" && it.second == 1 })
         assertTrue(report.workOnItems.isNotEmpty())
     }
+
+    @Test
+    fun pgnCommentsAndVariationsStripSafely() {
+        val raw = """
+            [Event "Rated Blitz game"]
+            [White "Dormammuh"]
+            [Black "Rival"]
+            [Result "1-0"]
+            [ECO "C50"]
+            [Opening "Italian Game"]
+
+            1. e4 {[%clk 0:03:00]} e5 {[%clk 0:02:59]} 2. Nf3 (2. f4 exf4) Nc6 3. Bc4 Bc5 1-0
+        """.trimIndent()
+        val rec = OnlineGameImporters.fromPgn(raw, platform = GamePlatform.PGN)
+        assertEquals("C50", rec.eco)
+        assertEquals("Italian Game", rec.opening)
+        assertEquals(6, rec.plies)
+    }
 }

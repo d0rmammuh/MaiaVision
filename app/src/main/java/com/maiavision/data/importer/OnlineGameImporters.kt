@@ -314,8 +314,13 @@ object OnlineGameImporters {
         }
     }
 
+    private val pgnBraceCommentRegex = Regex("""\{[^\}]*\}""")
+    private val pgnParenCommentRegex = Regex("""\([^\)]*\)""")
+    private val whitespaceRegex = Regex("""\s+""")
+    private val moveNumberRegex = Regex("""\d+\.+""")
+
     private fun extractPgnTag(pgn: String, tag: String): String {
-        val regex = Regex("""\[$tag\s+"([^"]*")\]""")
+        val regex = Regex("""\[$tag\s+"([^"]*)"\]""")
         return regex.find(pgn)?.groupValues?.getOrNull(1)?.trim().orEmpty()
     }
 
@@ -323,11 +328,11 @@ object OnlineGameImporters {
         val body = pgn.lines()
             .filterNot { it.trimStart().startsWith("[") }
             .joinToString(" ")
-            .replace(Regex("""\{[^\}]*\}"""), " ")
-            .replace(Regex("""\([^)]*\)"""), " ")
-        return body.split(Regex("""\s+""")).count { tok ->
+            .replace(pgnBraceCommentRegex, " ")
+            .replace(pgnParenCommentRegex, " ")
+        return body.split(whitespaceRegex).count { tok ->
             tok.isNotBlank() &&
-                !tok.matches(Regex("""\d+\.+""")) &&
+                !tok.matches(moveNumberRegex) &&
                 tok !in setOf("1-0", "0-1", "1/2-1/2", "*") &&
                 !tok.startsWith("$")
         }

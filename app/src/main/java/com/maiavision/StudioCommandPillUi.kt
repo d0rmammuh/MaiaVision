@@ -7,6 +7,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -349,9 +353,13 @@ internal fun MaiaCommandPillV2(
     val cleanEvalText = evalScore.replace("⚠", "").trim().ifEmpty { "0.0" }
     val isMateThreat = evalScore.contains("Mate", ignoreCase = true) && evalScore.contains("-")
 
+    val haptics = LocalHapticFeedback.current
     AnimatedContent(
         targetState = effectiveCollapsed,
-        transitionSpec = { fadeIn(tween(170)).togetherWith(fadeOut(tween(120))) },
+        transitionSpec = {
+            (fadeIn(mvSnappySpring()) + scaleIn(initialScale = 0.94f, animationSpec = mvTactileSpring()))
+                .togetherWith(fadeOut(tween(110)) + scaleOut(targetScale = 0.94f, animationSpec = tween(110)))
+        },
         label = "commandPillCollapse"
     ) { collapsed ->
         val glassAlpha = hudGlassOpacity.coerceIn(0.60f, 1.0f)
@@ -359,10 +367,11 @@ internal fun MaiaCommandPillV2(
             Surface(
                 shape = CircleShape,
                 color = pal.pillSurface.copy(alpha = glassAlpha),
-                border = BorderStroke(1.dp, pal.subtleBorder.copy(alpha = 0.82f)),
                 shadowElevation = 10.dp,
                 modifier = Modifier
+                    .mvFrostedGlassBorder(CircleShape, pal, 1.dp)
                     .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onWakeDock()
                         isCollapsed = false
                         if (forceCompact) manualExpandDuringCompact = true

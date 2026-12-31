@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import com.maiavision.data.importer.OnlineGameImporters
+import com.maiavision.review.EngineBackendBadgeRow
 import com.maiavision.data.local.GameLibraryDatabase
 import com.maiavision.data.local.GamePlatform
 import com.maiavision.data.local.SavedAnalysisDigest
@@ -606,6 +607,12 @@ internal fun GameReviewModal(
                             }
                         }
                     }
+                    EngineBackendBadgeRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(pal.elevatedSurface.copy(alpha = 0.55f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
                     HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
                 }
 
@@ -874,61 +881,76 @@ internal fun GameReviewModal(
                             )
 
                             if (viewMode == ReviewSheetViewMode.Summary) {
-                                // ── ELOHOLIC SUMMARY VIEW ──
-                                EloholicPlayerTilesRow(
-                                    summary = summary,
-                                    uiLanguageBn = uiLanguageBn
-                                )
-
-                                // Headline Coach Summary line
-                                if (summary.coachSummary.isNotBlank()) {
-                                    Text(
-                                        text = summary.coachSummary,
-                                        color = pal.textSecondary,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 15.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-
-                                // Core 7 Notable Classification Rows (non-zero only, like ReviewSummary.tsx)
-                                EloholicTallySection(
-                                    summary = summary,
-                                    onlyNotable = true,
-                                    expandedCategory = expandedCategory,
-                                    selectedPly = selectedGraphIndex,
-                                    onToggleCategory = { cls ->
-                                        expandedCategory = if (expandedCategory == cls) null else cls
-                                    },
-                                    onSelectReviewedMove = { rm ->
-                                        isGuidedPlaying = false
-                                        selectedGraphIndex = rm.plyIndex
-                                        viewMode = ReviewSheetViewMode.Coach
-                                        onJumpToPly(rm.plyIndex)
-                                        onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
-                                    }
-                                )
-
-                                // Key Moments (Top 3 collapsed cleanly, full list under More detail)
+                                // ── ELOHOLIC SUMMARY VIEW (2-Column Master-Detail on Tablet, No Chessboard) ──
                                 val momentMoves = remember(summary.keyMoments, summary.reviewedMoves) {
                                     val byPly = summary.reviewedMoves.associateBy { it.plyIndex }
                                     summary.keyMoments.mapNotNull { byPly[it.plyIndex] }
                                 }
-                                if (momentMoves.isNotEmpty()) {
-                                    HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = tr("Key moments", "মূল মুহূর্তগুলো", uiLanguageBn),
-                                            color = pal.textPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(bottom = 2.dp)
-                                        )
-                                        momentMoves.take(3).forEach { rm ->
-                                            EloholicKeyMomentRow(
-                                                move = rm,
-                                                onClick = {
+                                if (isTablet) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(0.48f),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            EloholicPlayerTilesRow(
+                                                summary = summary,
+                                                uiLanguageBn = uiLanguageBn
+                                            )
+                                            if (summary.coachSummary.isNotBlank()) {
+                                                Text(
+                                                    text = summary.coachSummary,
+                                                    color = pal.textSecondary,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 15.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                            if (momentMoves.isNotEmpty()) {
+                                                HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = tr("Key moments", "মূল মুহূর্তগুলো", uiLanguageBn),
+                                                        color = pal.textPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(bottom = 2.dp)
+                                                    )
+                                                    momentMoves.take(3).forEach { rm ->
+                                                        EloholicKeyMomentRow(
+                                                            move = rm,
+                                                            onClick = {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                isGuidedPlaying = false
+                                                                selectedGraphIndex = rm.plyIndex
+                                                                viewMode = ReviewSheetViewMode.Coach
+                                                                onJumpToPly(rm.plyIndex)
+                                                                onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(0.52f),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            EloholicTallySection(
+                                                summary = summary,
+                                                onlyNotable = true,
+                                                expandedCategory = expandedCategory,
+                                                selectedPly = selectedGraphIndex,
+                                                onToggleCategory = { cls ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    expandedCategory = if (expandedCategory == cls) null else cls
+                                                },
+                                                onSelectReviewedMove = { rm ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     isGuidedPlaying = false
                                                     selectedGraphIndex = rm.plyIndex
                                                     viewMode = ReviewSheetViewMode.Coach
@@ -936,6 +958,64 @@ internal fun GameReviewModal(
                                                     onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
                                                 }
                                             )
+                                        }
+                                    }
+                                } else {
+                                    EloholicPlayerTilesRow(
+                                        summary = summary,
+                                        uiLanguageBn = uiLanguageBn
+                                    )
+                                    if (summary.coachSummary.isNotBlank()) {
+                                        Text(
+                                            text = summary.coachSummary,
+                                            color = pal.textSecondary,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 15.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    EloholicTallySection(
+                                        summary = summary,
+                                        onlyNotable = true,
+                                        expandedCategory = expandedCategory,
+                                        selectedPly = selectedGraphIndex,
+                                        onToggleCategory = { cls ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            expandedCategory = if (expandedCategory == cls) null else cls
+                                        },
+                                        onSelectReviewedMove = { rm ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isGuidedPlaying = false
+                                            selectedGraphIndex = rm.plyIndex
+                                            viewMode = ReviewSheetViewMode.Coach
+                                            onJumpToPly(rm.plyIndex)
+                                            onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
+                                        }
+                                    )
+                                    if (momentMoves.isNotEmpty()) {
+                                        HorizontalDivider(color = pal.divider, thickness = 0.8.dp)
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = tr("Key moments", "মূল মুহূর্তগুলো", uiLanguageBn),
+                                                color = pal.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(bottom = 2.dp)
+                                            )
+                                            momentMoves.take(3).forEach { rm ->
+                                                EloholicKeyMomentRow(
+                                                    move = rm,
+                                                    onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        isGuidedPlaying = false
+                                                        selectedGraphIndex = rm.plyIndex
+                                                        viewMode = ReviewSheetViewMode.Coach
+                                                        onJumpToPly(rm.plyIndex)
+                                                        onShowBoardArrows?.invoke(rm.bestUci, rm.refutationLineUci.firstOrNull())
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }

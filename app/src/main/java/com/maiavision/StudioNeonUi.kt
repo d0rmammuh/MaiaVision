@@ -1,12 +1,25 @@
 package com.maiavision
 
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.border
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 
 /**
  * Clean 2-theme architecture (Dark Mode default, Light Mode, or optional System Default).
@@ -185,4 +198,47 @@ internal data class SettingGuideInfo(
     val bestSetting: String,
     val avoidSetting: String,
     val redNote: String? = null
+)
+
+/** Shared tactile spring specs for v29.2 144Hz motion polish. */
+internal fun <T> mvTactileSpring() = spring<T>(
+    dampingRatio = Spring.DampingRatioMediumBouncy,
+    stiffness = Spring.StiffnessMediumLow
+)
+
+internal fun <T> mvSnappySpring() = spring<T>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMedium
+)
+
+/**
+ * Android 12+ (API 31+) hardware-accelerated frosted glass blur effect for
+ * backdrop layers, falling back cleanly to no-op on older Android versions.
+ */
+internal fun Modifier.mvBackdropBlur(radiusPx: Float = 22f): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && radiusPx > 0.5f) {
+        this.graphicsLayer {
+            renderEffect = RenderEffect
+                .createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+                .asComposeRenderEffect()
+        }
+    } else {
+        this
+    }
+
+/** Specular top-edge frosted glass hairline border. */
+internal fun Modifier.mvFrostedGlassBorder(
+    shape: Shape,
+    pal: MvThemePalette,
+    width: Dp = 1.dp
+): Modifier = this.border(
+    width = width,
+    brush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (pal.isDark) 0.22f else 0.55f),
+            pal.subtleBorder.copy(alpha = 0.65f),
+            pal.primary.copy(alpha = if (pal.isDark) 0.16f else 0.10f)
+        )
+    ),
+    shape = shape
 )

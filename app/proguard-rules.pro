@@ -12,3 +12,6 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Keep v30.0 Rust JNI bridge signatures intact under R8
+-keep class com.maiavision.chess.NativeRustCoreBridge { *; }

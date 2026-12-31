@@ -9,6 +9,8 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.RuntimeShader
+import android.os.Build
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Region
@@ -299,6 +301,36 @@ internal class WebBoardArrowView(context: Context) : View(context) {
     private var cachedDangerGradCritical: RadialGradient? = null
     private var cachedDangerGradHigh: RadialGradient? = null
     private var cachedDangerGradMed: RadialGradient? = null
+
+    // v29.2 Android 13+ (API 33+) AGSL GPU Shader for 144Hz neon square highlights
+    private val agslSquareGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val agslSquareGlowShader: Any? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                RuntimeShader(
+                    """
+                    uniform float4 uRect;
+                    uniform float4 uColor;
+                    uniform float uIntensity;
+                    half4 main(float2 fragCoord) {
+                        float2 center = (uRect.xy + uRect.zw) * 0.5;
+                        float2 halfSize = max((uRect.zw - uRect.xy) * 0.5, float2(1.0));
+                        float2 d = abs(fragCoord - center) / halfSize;
+                        float edge = max(d.x, d.y);
+                        float rim = smoothstep(0.42, 1.0, edge);
+                        float radial = 1.0 - clamp(length(d) * 0.72, 0.0, 1.0);
+                        float glow = clamp(rim * 0.72 + radial * 0.28, 0.0, 1.0) * uIntensity;
+                        return half4(uColor.rgb * glow, uColor.a * glow);
+                    }
+                    """.trimIndent()
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
     private val squareRect = RectF()
     private val markerPath = Path()
     private val telemetryClipPath = Path()
@@ -2420,6 +2452,36 @@ internal class WebBoardArrowView(context: Context) : View(context) {
         }
         safeSqFillPaint.color = Color.argb((fillBase * op).toInt().coerceIn(10, 90), r, g, b)
         canvas.drawRoundRect(safeSqRect, corner, corner, safeSqFillPaint)
+
+        // v29.2 AGSL GPU luminous inner-rim shader on Android 13+ (144Hz zero-GC)
+        if (neonGlow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val shader = agslSquareGlowShader as? RuntimeShader
+            if (shader != null) {
+                shader.setFloatUniform(
+                    "uRect",
+                    safeSqRect.left,
+                    safeSqRect.top,
+                    safeSqRect.right,
+                    safeSqRect.bottom
+                )
+                shader.setFloatUniform(
+                    "uColor",
+                    r / 255f,
+                    g / 255f,
+                    b / 255f,
+                    (0.42f * op).coerceIn(0.10f, 0.55f)
+                )
+                val intensity = when (kind) {
+                    SquareHighlightKind.DANGER_CHECK -> 1.15f
+                    SquareHighlightKind.TACTICAL_TRAP -> 1.05f
+                    SquareHighlightKind.SELECTED_PREVIEW -> 0.92f
+                    SquareHighlightKind.LAST_MOVE_SAFE -> if (isFromSquare) 0.55f else 0.80f
+                }
+                shader.setFloatUniform("uIntensity", intensity)
+                agslSquareGlowPaint.shader = shader
+                canvas.drawRoundRect(safeSqRect, corner, corner, agslSquareGlowPaint)
+            }
+        }
 
         // Soft outer luminous halo
         if (neonGlow) {
