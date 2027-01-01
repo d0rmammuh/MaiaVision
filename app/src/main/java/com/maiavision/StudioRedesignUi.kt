@@ -3704,14 +3704,6 @@ private fun LazyListScope.proBotTabItems(
     when (category) {
         // ── 0: OVERVIEW ────────────────────────────────────────────────────────
         0 -> {
-            item(key = "true_human_accuracy_engine") {
-                TrueHumanAccuracyControlCard(
-                    config = state.trueHumanConfig,
-                    liveStats = state.trueHumanLiveStats,
-                    uiLanguageBn = bn,
-                    onUpdateConfig = onUpdateTrueHumanConfig
-                )
-            }
             item(key = "bot_live_control") {
                 val pal = LocalMvPalette.current
                 val mvType = LocalMvTypography.current
@@ -3885,6 +3877,15 @@ private fun LazyListScope.proBotTabItems(
                 }
             }
 
+            item(key = "true_human_quick_overview") {
+                TrueHumanQuickOverviewCard(
+                    config = state.trueHumanConfig,
+                    liveStats = state.trueHumanLiveStats,
+                    uiLanguageBn = bn,
+                    onUpdateConfig = onUpdateTrueHumanConfig
+                )
+            }
+
             item(key = "bot_overview_screen") {
                 val pal = LocalMvPalette.current
                 ProSectionCard(heading = if (bn) "ডিভাইস ও দ্রুত নিয়ন্ত্রণ" else "Device & Quick Controls") {
@@ -3921,13 +3922,18 @@ private fun LazyListScope.proBotTabItems(
                     onUpdateConfig = onUpdateTrueHumanConfig
                 )
             }
-            item(key = "true_human_safeguards_panel") {
-                TrueHumanSafeguardsCard(uiLanguageBn = bn)
-            }
         }
 
         // ── 2: TIMING STUDIO ───────────────────────────────────────────────────
         2 -> {
+            item(key = "true_human_timing_manual") {
+                TrueHumanTimingManualCard(
+                    config = state.trueHumanConfig,
+                    liveStats = state.trueHumanLiveStats,
+                    uiLanguageBn = bn,
+                    onUpdateConfig = onUpdateTrueHumanConfig
+                )
+            }
             item(key = "bot_timing_studio") {
                 val pal = LocalMvPalette.current
                 var selectedTimingTab by rememberSaveable { mutableStateOf(state.detectedTimeControlBucket) }
@@ -4346,6 +4352,13 @@ private fun LazyListScope.proBotTabItems(
 
         // ── 4: ADVANCED MECHANICS ──────────────────────────────────────────────
         4 -> {
+            item(key = "true_human_safeguards_controls") {
+                TrueHumanSafeguardsControlCard(
+                    config = state.trueHumanConfig,
+                    uiLanguageBn = bn,
+                    onUpdateConfig = onUpdateTrueHumanConfig
+                )
+            }
             item(key = "bot_mechanics_governor") {
                 val pal = LocalMvPalette.current
                 val realism = state.realismSnapshot

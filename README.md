@@ -2,9 +2,14 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered by **Maia-3 ONNX** and **Native ARM64 Stockfish 17 + Rust Bitboard Core** inside a Liquid Glass interface.
 
-> **Latest Release:** `v35.3` • **Author:** `@Dormammuh`
+> **Latest Release:** `v35.4` • **Author:** `@Dormammuh`
 
 ## Key Features
+
+- **v35.4 — Per-Control `i` Guides, Top-First Bot Control & Clean 6-Group Bot Tab Layout**
+  - **Individual `i` Info Buttons on Every Control:** Replaced the single grouped guide dump with a dedicated inline `i` button in the corner of every slider, selector, and toggle (expanding detailed bilingual `EN / বাংলা` guidance and exact game-situation values directly underneath that control).
+  - **Start / Stop Bot Pinned to Top of Overview:** Moved the Bot Live Control card (`Start Bot / Stop Bot`, `Pause`, `Best Move Now`, side selector) to the very top of Group 0 (`Overview`), followed by a compact `TrueHumanQuickOverviewCard` and Device Quick Controls.
+  - **Clean 6-Group Bot Tab Organization (`StudioRedesignUi.kt`):** Organized all controls cleanly with zero duplication across **0: Overview** (Bot Start/Stop + Quick KPIs + Keep Screen On/Bullet Turbo), **1: Human** (Full Accuracy & Engine Manual Controls), **2: Timing** (True-Human Timing Manual Controls + Time-Control Studio), **3: Premove** (Smart/Manual Premove), **4: Mechanics** (3-Fold & Plan Persistence Safeguards + Opening Book/Traps), and **5: Queue** (Auto-Match Queue + Activity).
 
 - **v35.3 — Full Manual True-Human Studio, Top `i` Guide & 7 Engine/Bot Core Fixes**
   - **Full Live Manual Control Panel (`TrueHumanControlCardUi.kt`):** Exposed every internal True-Human engine and timing parameter directly in the UI with live persistence and 1-tap Reset to Recommended Defaults:
