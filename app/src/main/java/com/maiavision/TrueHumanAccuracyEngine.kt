@@ -489,7 +489,13 @@ class TrueHumanGameSession(
             emptyList()
         }
 
-        val candidates = rawRecs.map { (mv, pol) ->
+        // v36.0: Single-call Rust bitboard batch Mate-in-1 screen (zero JVM board copies on ARM64)
+        val rustMate1Mask = com.maiavision.chess.NativeRustCoreBridge.checkCandidatesMateIn1MaskOrNull(
+            board.toFen(),
+            rawRecs.map { it.first.toUci() }
+        )
+
+        val candidates = rawRecs.mapIndexed { idx, (mv, pol) ->
             val hasVal = mv in evaluatedWinProbs
             val wp = evaluatedWinProbs[mv] ?: bestWinProb
             val wLoss = if (hasVal) max(0f, (bestWinProb - wp) * 100f) else 0f
@@ -513,7 +519,7 @@ class TrueHumanGameSession(
             val repAfter = if (recentPositionCounts.isNotEmpty()) {
                 (recentPositionCounts[after.repetitionKey()] ?: 0) + 1
             } else 1
-            val oppMate1 = !isM1 && allowsOpponentMateIn1(after)
+            val oppMate1 = !isM1 && if (rustMate1Mask != null && idx < 30) ((rustMate1Mask and (1 shl idx)) != 0) else allowsOpponentMateIn1(after)
             Candidate(
                 move = mv,
                 policy = pol,

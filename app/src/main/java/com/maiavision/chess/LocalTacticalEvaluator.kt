@@ -31,12 +31,12 @@ object LocalTacticalEvaluator {
             MatchReviewMath.sideMaterialPawns(board, Color.BLACK) * 100
     }
 
-    fun countSquareAttackersFast(board: ChessBoard, square: Square, byWhite: Boolean): Int {
-        val sqIdx = square.rank * 8 + square.file
-        NativeRustCoreBridge.countAttackersOrNull(board.toFen(), sqIdx, byWhite)?.let { return it }
-        val side = if (byWhite) Color.WHITE else Color.BLACK
-        return MoveGenerator.generateLegalMoves(MatchReviewMath.withTurn(board, side))
-            .count { it.to == square }
+    /**
+     * Fast Rust bitboard Alpha-Beta + Quiescence pre-screen (White centipawns), falling back to fast static eval.
+     */
+    fun evaluateSearchFastCp(board: ChessBoard, depth: Int = 3, maxNodes: Int = 20_000): Int {
+        NativeRustCoreBridge.evalPositionSearchOrNull(board.toFen(), depth, maxNodes)?.let { return it.first }
+        return evaluateFastBitboardCp(board)
     }
 
     data class MultiPvLine(

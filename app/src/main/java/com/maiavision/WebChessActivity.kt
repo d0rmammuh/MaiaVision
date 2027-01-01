@@ -6221,8 +6221,7 @@ class WebChessActivity : ComponentActivity() {
         val scanBoard = parsed
         val scanViewer = viewerColor
         tacticalScanJob = lifecycleScope.launch(Dispatchers.Default) {
-            val hanging = TacticalScanner.findHangingOpponentPieces(scanBoard, scanViewer)
-            val danger = TacticalScanner.findDangerFriendlyPieces(scanBoard, scanViewer)
+            val (hanging, danger) = TacticalScanner.scanHangingAndDangerFast(scanBoard, scanViewer)
             val threats = TacticalScanner.findOpponentThreats(scanBoard, scanViewer, maxThreats = 2)
             val motifs = TacticalScanner.findTacticalMotifs(scanBoard, scanViewer)
             val insights = BoardInsightsAnalyzer.analyze(scanBoard)

@@ -2,9 +2,21 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered by **Maia-3 ONNX** and **Native ARM64 Stockfish 17 + Rust Bitboard Core** inside a Liquid Glass interface.
 
-> **Latest Release:** `v35.5` • **Author:** `@Dormammuh`
+> **Latest Release:** `v36.0` • **Author:** `@Dormammuh`
 
 ## Key Features
+
+- **v36.0 — Rust Bitboard Core v2.0 Engine Acceleration & Studio Game Review Dashboard**
+  - **Rust Bitboard Core v2.0 (`rust/maia_core/src/lib.rs` + `NativeRustCoreBridge.kt`):** Upgraded the native ARM64 Rust engine (`maia-rust-bitboard-2.0`) with full legal move generation (castling, en-passant, promotions), single-call batched JNI bridges, and zero per-square FEN parsing churn:
+    - *Batched Mate-in-1 Filter (`TrueHumanAccuracyEngine.kt`):* Replaces per-candidate Kotlin board cloning/attack scans with a single native `checkCandidatesMateIn1MaskOrNull` bitmask check (up to 10 candidates in one JNI call, with automatic Kotlin fallback).
+    - *Batched Tactical & SEE Scanner (`TacticalScanner.kt` + `WebChessActivity.kt`):* Replaces per-square `isSquareAttacked`/`countAttackers` loops with a single native `scanTacticsPackedOrNull` call computing hanging pieces and king danger zones in one pass.
+    - *Native Alpha-Beta + Quiescence Evaluator (`LocalTacticalEvaluator.kt`):* Added native `evalPositionSearchOrNull` fast search evaluator (`evaluateSearchFastCp`) and purged dead per-square `countSquareAttackersFast` code.
+    - *Zero-Boxing Maia-3 Token Encoder (`Maia3Engine.kt`):* Offloaded Maia-3 ONNX tensor token encoding (`encodeMaiaTokensOrNull`) to Rust for zero-GC-pressure float array construction.
+    - *Dead JNI Cleanup:* Removed slow per-square `nativeIsSquareAttacked` and `nativeCountAttackers` JNI entry points and added 5 Rust `#[cfg(test)]` verification tests.
+  - **Studio Game Review Dashboard (`GameReviewTheme.kt`, `GameReviewComponents.kt`, `GameReviewSheet.kt`):**
+    - *Numbers-First Hierarchy & 8dp Grid:* Elevated White/Black accuracy percentages into `CircularAccuracyRing` KPIs (`24sp Bold`), followed by the interactive Evaluation Graph + Decisive Moment callout and a 4-level typography scale (`12sp / 14sp / 16sp / 24sp`) across a strict `8 / 16 / 24 / 32dp` spacing grid.
+    - *Dedicated Dark & Light Modes:* Built independently tuned Dark (`#080A0D` / `#11151A`) and Light (`#F5F7FA` / `#FFFFFF`) palettes with layered glass surfaces, localized semantic ambient glows, smooth `animateColorAsState` transitions, and an instant header theme switcher (`Dark / Light / System`).
+    - *Spacious Tablet Landscape & Responsive Phone Layout:* Wide modal (`max 900dp`, `90%` height) with a `60/40` landscape dashboard split showing all 10 Move Classification categories alongside `Accuracy by Phase` progress bars (`Opening / Middlegame / Endgame`), plus fixed header and fixed footer (`Start Review`, `Re-Analyze`, `PGN`).
 
 - **v35.5 — Root Turbo & Thermal Sensor Fixes, Deep Dead-Code Purge & Bullet/Blitz Performance**
   - **Accurate CPU/SoC Thermal Reading (`RootTurboManager.kt`):** Replaced raw `.maxOrNull()` over unfiltered thermal zones (which picked up Snapdragon `95°C` virtual/trip-point zones on tablets like OnePlus Pad 4) with a `thermal_zone*/type`-filtered **CPU/SoC median reader** plus proper millidegree/decidegree normalization.

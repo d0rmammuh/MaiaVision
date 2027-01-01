@@ -46,6 +46,24 @@ data class KingEscapeInfo(
  */
 object TacticalScanner {
 
+    /**
+     * v36.0: Single-call Rust bitboard SEE scan for both hanging opponent pieces and danger friendly pieces,
+     * with transparent pure-Kotlin fallback when running in JVM tests.
+     */
+    fun scanHangingAndDangerFast(
+        board: ChessBoard,
+        viewerColor: Color = board.sideToMove
+    ): Pair<List<HangingPieceInfo>, List<HangingPieceInfo>> {
+        val packed = NativeRustCoreBridge.scanTacticsPackedOrNull(
+            board.toFen(),
+            viewerColor == Color.WHITE
+        )
+        if (packed != null) {
+            NativeRustCoreBridge.unpackTacticsScan(packed)?.let { return it }
+        }
+        return findHangingOpponentPieces(board, viewerColor) to findDangerFriendlyPieces(board, viewerColor)
+    }
+
     fun findHangingOpponentPieces(
         board: ChessBoard,
         viewerColor: Color = board.sideToMove

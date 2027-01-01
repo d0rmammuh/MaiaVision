@@ -832,9 +832,25 @@ class Maia3Engine : AutoCloseable {
         channels: Int,
         mirrorForBlack: Boolean
     ): FloatArray {
-        val out = FloatArray(64 * channels)
         val numHistoryFrames = (channels / 12).coerceAtLeast(1)
         val activeColor = currentBoard.sideToMove
+
+        // v36.0: Fast-path native Rust bitboard token encoder when ARM64 library is loaded
+        if (com.maiavision.chess.NativeRustCoreBridge.isLoaded) {
+            val fensJoined = if (history.isEmpty()) {
+                currentBoard.toFen()
+            } else {
+                history.takeLast(numHistoryFrames).joinToString("|") { it.toFen() }
+            }
+            com.maiavision.chess.NativeRustCoreBridge.encodeMaiaTokensOrNull(
+                historyFensJoined = fensJoined,
+                channels = channels,
+                activeIsWhite = activeColor == Color.WHITE,
+                mirrorForBlack = mirrorForBlack
+            )?.let { return it }
+        }
+
+        val out = FloatArray(64 * channels)
 
         // Official Maia-3 8-history order: oldest-first (padding leading slots with earliest board)
         val frames = ArrayList<ChessBoard>(numHistoryFrames)
