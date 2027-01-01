@@ -531,13 +531,7 @@ class WebChessActivity : ComponentActivity() {
             reviewWindowOffsetY = studioSp.getFloat("review_window_offset_y", 72f),
             activeDeviceProfileName = com.maiavision.data.MaiaProfileBackupManager.getActiveProfileName(applicationContext),
             lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext),
-            trueHumanConfig = TrueHumanConfig(
-                enabled = studioSp.getBoolean("true_human_enabled", true),
-                targetAccuracyPct = studioSp.getInt("true_human_target_acc", 76).coerceIn(55, 95),
-                archetype = TrueHumanArchetype.fromName(studioSp.getString("true_human_archetype", null)),
-                autoMapMaiaElo = studioSp.getBoolean("true_human_auto_elo", true),
-                zeroBlunderGuard = studioSp.getBoolean("true_human_zero_blunder", true)
-            ),
+            trueHumanConfig = loadTrueHumanConfig(studioSp),
             savedMasterFabX = savedMasterFabX,
             savedMasterFabY = savedMasterFabY,
             reviewDepth = savedReviewDepth,
@@ -1162,20 +1156,16 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onUpdateTrueHumanConfig = { updated ->
                             val cleanCfg = updated.clamped()
-                            getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE).edit()
-                                .putBoolean("true_human_enabled", cleanCfg.enabled)
-                                .putInt("true_human_target_acc", cleanCfg.targetAccuracyPct)
-                                .putString("true_human_archetype", cleanCfg.archetype.name)
-                                .putBoolean("true_human_auto_elo", cleanCfg.autoMapMaiaElo)
-                                .putBoolean("true_human_zero_blunder", cleanCfg.zeroBlunderGuard)
-                                .apply()
+                            saveTrueHumanConfig(getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE), cleanCfg)
                             hudState = hudState.copy(
                                 trueHumanConfig = cleanCfg,
                                 trueHumanLiveStats = trueHumanSession.liveStats(cleanCfg)
                             )
+                            var eloChanged = false
                             if (cleanCfg.enabled && cleanCfg.autoMapMaiaElo) {
                                 val mappedElo = TrueHumanAccuracyEngine.recommendedMaiaEloForAccuracy(cleanCfg.targetAccuracyPct)
                                 if (currentPrefs.maiaElo1 != mappedElo) {
+                                    eloChanged = true
                                     userModifiedPrefsBeforeInitialLoad = true
                                     currentPrefs = currentPrefs.copy(maiaElo1 = mappedElo, maiaElo2 = mappedElo)
                                     hudState = hudState.copy(prefs = currentPrefs)
@@ -1183,6 +1173,13 @@ class WebChessActivity : ComponentActivity() {
                                         prefsRepo.setMaiaElos(mappedElo, mappedElo)
                                     }
                                 }
+                            }
+                            // Fix #7: apply manual True-Human & Auto-Elo changes live on the current turn
+                            cancelBotTimerOnly()
+                            if (eloChanged && lastBoard != null) {
+                                reanalyzeCurrentPosition()
+                            } else if (lastBoard != null && lastAnalysis.fen == lastBoard?.toFen()) {
+                                maybeAutoPlay(lastAnalysis)
                             }
                             triggerProfileAutoSave()
                         }
@@ -1263,7 +1260,18 @@ class WebChessActivity : ComponentActivity() {
             }.getOrNull()
             val loadedPrefs = runCatching { prefsRepo.preferencesFlow.first() }.getOrElse { OverlayPreferences() }
             if (!userModifiedPrefsBeforeInitialLoad) {
-                currentPrefs = loadedPrefs
+                val thStartup = hudState.trueHumanConfig.clamped()
+                if (thStartup.enabled && thStartup.autoMapMaiaElo) {
+                    val mapped = TrueHumanAccuracyEngine.recommendedMaiaEloForAccuracy(thStartup.targetAccuracyPct)
+                    if (loadedPrefs.maiaElo1 != mapped) {
+                        currentPrefs = loadedPrefs.copy(maiaElo1 = mapped, maiaElo2 = mapped)
+                        runCatching { prefsRepo.setMaiaElos(mapped, mapped) }
+                    } else {
+                        currentPrefs = loadedPrefs
+                    }
+                } else {
+                    currentPrefs = loadedPrefs
+                }
             }
             hudState = hudState.copy(
                 prefs = currentPrefs,
@@ -3749,8 +3757,8 @@ class WebChessActivity : ComponentActivity() {
         val hasMaiaCandidates = res.maiaTopMoves.isNotEmpty() || res.maia1 != null
         if (!hasMaiaCandidates) return false
         if (!res.isAnalyzing) return true
-        // Use Stage-1 shortcut strictly under time scramble or explicit Bullet Turbo mode so normal play keeps full calibration.
-        return (currentPrefs.bulletTurboMode || isTimeScrambleMode) && res.stageOneReady
+        // Use Stage-1 shortcut strictly under explicit Bullet Turbo or urgent <10s time scramble so normal play keeps full Value-head Zero-Blunder calibration.
+        return (currentPrefs.bulletTurboMode || (isTimeScrambleMode && myClockMs in 1L..10_000L)) && res.stageOneReady
     }
 
     private fun maybeAutoPlay(res: AnalysisResult) {
@@ -4385,7 +4393,8 @@ class WebChessActivity : ComponentActivity() {
                     liveAccuracyPct = liveAcc,
                     ownReviewedMoves = ownRev,
                     ownClockMs = myClockMs,
-                    trapTendency = trapTendency
+                    trapTendency = trapTendency,
+                    trueHumanConfig = hudState.trueHumanConfig
                 )
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
@@ -6658,17 +6667,56 @@ class WebChessActivity : ComponentActivity() {
                 reviewWindowOffsetY = sp.getFloat("review_window_offset_y", 72f),
                 activeDeviceProfileName = profileName,
                 lastProfileAutoSaveMs = com.maiavision.data.MaiaProfileBackupManager.getLastAutoSavedMs(applicationContext),
-                trueHumanConfig = TrueHumanConfig(
-                    enabled = sp.getBoolean("true_human_enabled", true),
-                    targetAccuracyPct = sp.getInt("true_human_target_acc", 76).coerceIn(55, 95),
-                    archetype = TrueHumanArchetype.fromName(sp.getString("true_human_archetype", null)),
-                    autoMapMaiaElo = sp.getBoolean("true_human_auto_elo", true),
-                    zeroBlunderGuard = sp.getBoolean("true_human_zero_blunder", true)
-                )
+                trueHumanConfig = loadTrueHumanConfig(sp)
             )
             applyKeepScreenOn()
             pushCanvasState()
         }
+    }
+
+    private fun loadTrueHumanConfig(sp: android.content.SharedPreferences): TrueHumanConfig = TrueHumanConfig(
+        enabled = sp.getBoolean("true_human_enabled", true),
+        targetAccuracyPct = sp.getInt("true_human_target_acc", 76),
+        archetype = TrueHumanArchetype.fromName(sp.getString("true_human_archetype", null)),
+        autoMapMaiaElo = sp.getBoolean("true_human_auto_elo", true),
+        zeroBlunderGuard = sp.getBoolean("true_human_zero_blunder", true),
+        candidatePoolDepth = sp.getInt("true_human_pool_depth", 10),
+        minPolicyFloorPct = sp.getFloat("true_human_min_policy_pct", 1.5f),
+        autoTemperature = sp.getBoolean("true_human_auto_temp", true),
+        manualTemperature = sp.getFloat("true_human_manual_temp", 1.25f),
+        blunderCeilingPct = sp.getFloat("true_human_blunder_ceiling", 18.5f),
+        maxMistakeDepthPct = sp.getFloat("true_human_max_mistake", 17.5f),
+        sensitivity = ControllerSensitivity.fromName(sp.getString("true_human_sensitivity", null)),
+        winningThreefoldGuard = sp.getBoolean("true_human_win_3fold", true),
+        losingThreefoldDrawSaver = sp.getBoolean("true_human_lose_3fold", true),
+        planPersistenceEnabled = sp.getBoolean("true_human_plan_persist", true),
+        flowSpeedMultiplier = sp.getFloat("true_human_flow_speed", 1.0f),
+        deepThinkSpikesBudget = sp.getInt("true_human_spikes_budget", 3),
+        reflexCadence = ReflexCadence.fromName(sp.getString("true_human_reflex_cadence", null))
+    ).clamped()
+
+    private fun saveTrueHumanConfig(sp: android.content.SharedPreferences, cfg: TrueHumanConfig) {
+        val c = cfg.clamped()
+        sp.edit()
+            .putBoolean("true_human_enabled", c.enabled)
+            .putInt("true_human_target_acc", c.targetAccuracyPct)
+            .putString("true_human_archetype", c.archetype.name)
+            .putBoolean("true_human_auto_elo", c.autoMapMaiaElo)
+            .putBoolean("true_human_zero_blunder", c.zeroBlunderGuard)
+            .putInt("true_human_pool_depth", c.candidatePoolDepth)
+            .putFloat("true_human_min_policy_pct", c.minPolicyFloorPct)
+            .putBoolean("true_human_auto_temp", c.autoTemperature)
+            .putFloat("true_human_manual_temp", c.manualTemperature)
+            .putFloat("true_human_blunder_ceiling", c.blunderCeilingPct)
+            .putFloat("true_human_max_mistake", c.maxMistakeDepthPct)
+            .putString("true_human_sensitivity", c.sensitivity.name)
+            .putBoolean("true_human_win_3fold", c.winningThreefoldGuard)
+            .putBoolean("true_human_lose_3fold", c.losingThreefoldDrawSaver)
+            .putBoolean("true_human_plan_persist", c.planPersistenceEnabled)
+            .putFloat("true_human_flow_speed", c.flowSpeedMultiplier)
+            .putInt("true_human_spikes_budget", c.deepThinkSpikesBudget)
+            .putString("true_human_reflex_cadence", c.reflexCadence.name)
+            .apply()
     }
 
     companion object {

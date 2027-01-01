@@ -1,5 +1,6 @@
 package com.maiavision
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +20,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,12 +32,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Maia Vision v35.1 — Studio-Grade Target-Accuracy True-Human Control Panel.
- * Sleek glassmorphic card with Hero Target Accuracy %, 1-tap Match Feel Presets,
- * 3 Playstyle Archetypes, Live Telemetry KPIs, and Auto-Maia Elo sync.
+ * Maia Vision v35.3 — Full Manual No-Blunder Target-Accuracy True-Human Studio Panel.
+ * Includes a top-level `i` Guide button with bilingual tuning recipes, full manual control
+ * over all move-selection, blunder-ceiling, safeguard, and timing parameters, and 1-tap Reset.
  */
 @Composable
 internal fun TrueHumanAccuracyControlCard(
@@ -44,12 +50,21 @@ internal fun TrueHumanAccuracyControlCard(
     val pal = LocalMvPalette.current
     val cfg = config.clamped()
     val autoElo = TrueHumanAccuracyEngine.recommendedMaiaEloForAccuracy(cfg.targetAccuracyPct)
+    val activeTemp = if (cfg.autoTemperature) {
+        TrueHumanAccuracyEngine.softmaxTemperatureForAccuracy(cfg.targetAccuracyPct).toFloat()
+    } else {
+        cfg.manualTemperature
+    }
     val stateColor = when (liveStats.controllerState) {
         AccuracyControllerState.FLOW -> Color(0xFF22C55E)
         AccuracyControllerState.RELAX -> Color(0xFFF59E0B)
         AccuracyControllerState.DEEP_RELAX -> Color(0xFFFB923C)
         AccuracyControllerState.LOCK_IN -> Color(0xFF38BDF8)
     }
+
+    var showGuide by remember { mutableStateOf(false) }
+    var showEngineTuning by remember { mutableStateOf(true) }
+    var showTimingTuning by remember { mutableStateOf(false) }
 
     val headerGradient = Brush.horizontalGradient(
         colors = listOf(
@@ -68,7 +83,7 @@ internal fun TrueHumanAccuracyControlCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Gradient Studio Header + Master Toggle
+            // Gradient Studio Header + Top `i` Guide Button + Master Toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -89,7 +104,7 @@ internal fun TrueHumanAccuracyControlCard(
                                 .background(if (cfg.enabled) Color(0xFF22C55E) else pal.textMuted)
                         )
                         Text(
-                            text = if (uiLanguageBn) "True-Human অ্যাকিউরেসি ইঞ্জিন" else "True-Human Accuracy Engine",
+                            text = if (uiLanguageBn) "True-Human ম্যানুয়াল স্টুডিও" else "True-Human Manual Studio",
                             color = pal.textPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -97,17 +112,53 @@ internal fun TrueHumanAccuracyControlCard(
                     }
                     Text(
                         text = if (uiLanguageBn) {
-                            "Pure Maia-3 · 3-Fold গার্ড · অটো Elo $autoElo"
+                            if (cfg.enabled) "Top-${cfg.candidatePoolDepth} · T=${String.format(Locale.US, "%.2f", activeTemp)} · অটো Elo $autoElo"
+                            else "বন্ধ — পিওর Maia-3 Top-1 চালু আছে"
                         } else {
-                            "Pure Maia-3 · 3-Fold Guard · Auto Elo $autoElo"
+                            if (cfg.enabled) "Top-${cfg.candidatePoolDepth} · T=${String.format(Locale.US, "%.2f", activeTemp)} · Auto Elo $autoElo"
+                            else "OFF — Pure Maia-3 Top-1 Policy active"
                         },
                         color = pal.textSecondary,
                         fontSize = 11.sp
                     )
                 }
-                Switch(
-                    checked = cfg.enabled,
-                    onCheckedChange = { onUpdateConfig(cfg.copy(enabled = it)) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Prominent Top `i` Guide Button
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(if (showGuide) pal.primary else pal.elevatedSurface)
+                            .border(
+                                1.dp,
+                                if (showGuide) pal.primary else pal.primary.copy(alpha = 0.55f),
+                                CircleShape
+                            )
+                            .clickable { showGuide = !showGuide },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "i",
+                            color = if (showGuide) Color.White else pal.primary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    Switch(
+                        checked = cfg.enabled,
+                        onCheckedChange = { onUpdateConfig(cfg.copy(enabled = it)) }
+                    )
+                }
+            }
+
+            // Expandable Bilingual `i` Guide Panel right under Header
+            AnimatedVisibility(visible = showGuide) {
+                TrueHumanManualGuideBox(
+                    uiLanguageBn = uiLanguageBn,
+                    onClose = { showGuide = false }
                 )
             }
 
@@ -118,259 +169,528 @@ internal fun TrueHumanAccuracyControlCard(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Compact 3-KPI Live Telemetry Strip
+                    // Live Telemetry KPI Strip
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val liveVal = if (liveStats.evaluatedMoves > 0) {
-                            "${liveStats.runningAccuracyPct.roundToInt()}%"
-                        } else {
-                            "—"
-                        }
-                        TrueHumanKpiTile(
-                            label = if (uiLanguageBn) "লাইভ" else "LIVE",
-                            value = liveVal,
+                        TrueHumanKpiPill(
+                            label = if (uiLanguageBn) "টার্গেট" else "TARGET",
+                            value = "${cfg.targetAccuracyPct}%",
                             accent = pal.primary,
                             modifier = Modifier.weight(1f)
                         )
-                        TrueHumanKpiTile(
+                        TrueHumanKpiPill(
+                            label = if (uiLanguageBn) "রানিং" else "RUNNING",
+                            value = if (liveStats.evaluatedMoves > 0) "${liveStats.runningAccuracyPct.roundToInt()}%" else "--",
+                            accent = pal.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TrueHumanKpiPill(
                             label = if (uiLanguageBn) "স্টেট" else "STATE",
                             value = liveStats.controllerState.shortLabel,
                             accent = stateColor,
                             modifier = Modifier.weight(1f)
                         )
-                        TrueHumanKpiTile(
+                        TrueHumanKpiPill(
                             label = if (uiLanguageBn) "স্পাইক" else "SPIKES",
-                            value = "${liveStats.deepSpikesUsed}/4",
+                            value = "${liveStats.deepSpikesUsed}/${cfg.deepThinkSpikesBudget}",
                             accent = pal.secondary,
                             modifier = Modifier.weight(1f)
                         )
                     }
 
-                    // Hero Target Accuracy % + Precision Slider
+                    // Target Accuracy % Slider + Hero Display
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(pal.elevatedSurface)
                             .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column {
-                                Text(
-                                    text = if (uiLanguageBn) "টার্গেট গেম অ্যাকিউরেসি" else "Target Game Accuracy",
-                                    color = pal.textSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (uiLanguageBn) {
-                                        "স্বাভাবিক রেঞ্জ: ${(cfg.targetAccuracyPct - 4).coerceAtLeast(50)}%–${(cfg.targetAccuracyPct + 4).coerceAtMost(99)}%"
-                                    } else {
-                                        "Natural band: ${(cfg.targetAccuracyPct - 4).coerceAtLeast(50)}%–${(cfg.targetAccuracyPct + 4).coerceAtMost(99)}%"
-                                    },
-                                    color = pal.textMuted,
-                                    fontSize = 10.sp
-                                )
-                            }
                             Text(
-                                text = "${cfg.targetAccuracyPct}%",
+                                text = if (uiLanguageBn) "টার্গেট অ্যাকিউরেসি" else "Target Accuracy",
+                                color = pal.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${cfg.targetAccuracyPct}%  (±2.5%)",
                                 color = pal.primary,
-                                fontSize = 22.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
                         Slider(
                             value = cfg.targetAccuracyPct.toFloat(),
-                            onValueChange = { v ->
-                                onUpdateConfig(cfg.copy(targetAccuracyPct = v.roundToInt().coerceIn(55, 95)))
-                            },
+                            onValueChange = { onUpdateConfig(cfg.copy(targetAccuracyPct = it.roundToInt().coerceIn(55, 95))) },
                             valueRange = 55f..95f,
                             steps = 39,
                             colors = SliderDefaults.colors(
                                 thumbColor = pal.primary,
-                                activeTrackColor = pal.primary
+                                activeTrackColor = pal.primary,
+                                inactiveTrackColor = pal.subtleBorder
                             )
                         )
-                    }
-
-                    // 1-Tap Match Feel Presets (Casual 68% | Club 76% | Pro 86% | Master 92%)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val presets = listOf(
-                            Triple(68, if (uiLanguageBn) "ক্যাজুয়াল" else "Casual", TrueHumanArchetype.INSTINCTIVE_BLITZER),
-                            Triple(76, if (uiLanguageBn) "ক্লাব" else "Club", TrueHumanArchetype.SOLID_CLUB),
-                            Triple(86, if (uiLanguageBn) "প্রো" else "Pro", TrueHumanArchetype.AGGRESSIVE_TACTICIAN),
-                            Triple(92, if (uiLanguageBn) "মাস্টার" else "Master", TrueHumanArchetype.SOLID_CLUB)
-                        )
-                        presets.forEach { (acc, label, arch) ->
-                            val active = cfg.targetAccuracyPct == acc
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) pal.primary else pal.elevatedSurface)
-                                    .border(
-                                        0.85.dp,
-                                        if (active) pal.primary else pal.subtleBorder,
-                                        RoundedCornerShape(10.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(62, 72, 80, 88, 93).forEach { preset ->
+                                val selected = cfg.targetAccuracyPct == preset
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) pal.primary else pal.cardSurface)
+                                        .border(
+                                            0.75.dp,
+                                            if (selected) pal.primary else pal.subtleBorder,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { onUpdateConfig(cfg.copy(targetAccuracyPct = preset)) }
+                                        .padding(vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$preset%",
+                                        color = if (selected) Color.White else pal.textSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                    .clickable {
-                                        onUpdateConfig(cfg.copy(targetAccuracyPct = acc, archetype = arch))
-                                    }
-                                    .padding(vertical = 7.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = "$acc%",
-                                    color = if (active) Color(0xFF081018) else pal.textPrimary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = label,
-                                    color = if (active) Color(0xFF081018).copy(alpha = 0.8f) else pal.textMuted,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
+                                }
                             }
                         }
                     }
 
-                    // 3 Clean Playstyle Archetype Cards
+                    // Archetype Selector (Solid Club / Aggressive / Blitzer)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         TrueHumanArchetype.entries.forEach { arch ->
-                            val active = cfg.archetype == arch
-                            val subTag = when (arch) {
-                                TrueHumanArchetype.SOLID_CLUB -> if (uiLanguageBn) "স্থির ও সেফ" else "Steady"
-                                TrueHumanArchetype.AGGRESSIVE_TACTICIAN -> if (uiLanguageBn) "শার্প ও অ্যাটাক" else "Sharp"
-                                TrueHumanArchetype.INSTINCTIVE_BLITZER -> if (uiLanguageBn) "দ্রুত ও সহজাত" else "Fast"
-                            }
-                            Column(
+                            val selected = cfg.archetype == arch
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (active) pal.primary.copy(alpha = 0.16f) else pal.elevatedSurface)
+                                    .background(if (selected) pal.primary.copy(alpha = 0.20f) else pal.elevatedSurface)
                                     .border(
                                         1.dp,
-                                        if (active) pal.primary else pal.subtleBorder,
+                                        if (selected) pal.primary else pal.subtleBorder,
                                         RoundedCornerShape(10.dp)
                                     )
                                     .clickable { onUpdateConfig(cfg.copy(archetype = arch)) }
                                     .padding(vertical = 7.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = if (uiLanguageBn) arch.labelBn else arch.label,
-                                    color = if (active) pal.primary else pal.textPrimary,
-                                    fontSize = 11.5.sp,
+                                    color = if (selected) pal.primary else pal.textSecondary,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = subTag,
-                                    color = pal.textMuted,
-                                    fontSize = 9.5.sp,
                                     maxLines = 1
                                 )
                             }
                         }
                     }
 
-                    // Zero-Blunder Guard Toggle Row (Inaccuracies & Mistakes OK, ZERO Blunders!)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(pal.elevatedSurface)
-                            .border(
-                                0.75.dp,
-                                if (cfg.zeroBlunderGuard) Color(0xFF22C55E).copy(alpha = 0.45f) else pal.subtleBorder,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable { onUpdateConfig(cfg.copy(zeroBlunderGuard = !cfg.zeroBlunderGuard)) }
-                            .padding(horizontal = 11.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (uiLanguageBn) "জিরো-ব্লান্ডার গার্ড (শুধু ইনএকুরেসি ও মিসটেক)" else "Zero-Blunder Guard (Inacc/Mistake Only)",
-                                color = pal.textPrimary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (uiLanguageBn) "ব্লান্ডার (≥18.5% ড্রপ বা Mate-in-1) সম্পূর্ণ ব্লক রাখবে" else "Blocks blunders (≥18.5% drop or Mate-in-1) strictly",
-                                color = pal.textMuted,
-                                fontSize = 9.5.sp
-                            )
-                        }
-                        Box(
+                    // Auto-Match Maia Elo Toggle
+                    TrueHumanToggleRow(
+                        title = if (uiLanguageBn) "টার্গেট % অনুযায়ী Maia Elo অটো-ম্যাচ" else "Auto-Match Maia Elo to Target %",
+                        subtitle = if (uiLanguageBn) {
+                            if (cfg.autoMapMaiaElo) "চালু: অটো Elo $autoElo (স্লাইডার টানলেই সিঙ্ক হবে)"
+                            else "বন্ধ: Engine ট্যাবের ম্যানুয়াল Maia Elo ব্যবহার হবে"
+                        } else {
+                            if (cfg.autoMapMaiaElo) "ON: Auto Elo $autoElo (re-analyzes live)"
+                            else "OFF: Uses your manual Maia Elo from Engine tab"
+                        },
+                        checked = cfg.autoMapMaiaElo,
+                        accentColor = pal.primary,
+                        onToggle = { onUpdateConfig(cfg.copy(autoMapMaiaElo = !cfg.autoMapMaiaElo)) }
+                    )
+
+                    // Section 1: Manual Engine & Blunder-Guard Controls (Expandable)
+                    TrueHumanSectionHeader(
+                        title = if (uiLanguageBn) "ইঞ্জিন ও অ্যাকিউরেসি ম্যানুয়াল কন্ট্রোল" else "Engine & Accuracy Manual Controls",
+                        expanded = showEngineTuning,
+                        onToggle = { showEngineTuning = !showEngineTuning }
+                    )
+                    AnimatedVisibility(visible = showEngineTuning) {
+                        Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (cfg.zeroBlunderGuard) Color(0xFF22C55E).copy(alpha = 0.18f)
-                                    else pal.cardSurface
-                                )
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(pal.elevatedSurface)
+                                .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(12.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            Text(
-                                text = if (cfg.zeroBlunderGuard) "ON" else "OFF",
-                                color = if (cfg.zeroBlunderGuard) Color(0xFF22C55E) else pal.textMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold
+                            // Candidate Pool Depth (4 / 6 / 8 / 10)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (uiLanguageBn) "ক্যান্ডিডেট পুল ডেপথ (Top-K)" else "Candidate Pool Depth (Top-K)",
+                                        color = pal.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Top-${cfg.candidatePoolDepth}",
+                                        color = pal.primary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(4, 6, 8, 10).forEach { depth ->
+                                        val sel = cfg.candidatePoolDepth == depth
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (sel) pal.primary else pal.cardSurface)
+                                                .border(0.75.dp, if (sel) pal.primary else pal.subtleBorder, RoundedCornerShape(8.dp))
+                                                .clickable { onUpdateConfig(cfg.copy(candidatePoolDepth = depth)) }
+                                                .padding(vertical = 5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Top-$depth",
+                                                color = if (sel) Color.White else pal.textSecondary,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Min Human Policy Floor Slider (1.5% .. 10.0%)
+                            TrueHumanLabeledSlider(
+                                label = if (uiLanguageBn) "সর্বনিম্ন পলিসি ফ্লোর (Min Policy %)" else "Min Human Policy Floor",
+                                valueLabel = "${String.format(Locale.US, "%.1f", cfg.minPolicyFloorPct)}%",
+                                value = cfg.minPolicyFloorPct,
+                                valueRange = 1.5f..10.0f,
+                                steps = 16,
+                                accent = pal.primary,
+                                onValueChange = { raw ->
+                                    val snapped = ((raw * 2f).roundToInt() / 2f).coerceIn(1.5f, 10.0f)
+                                    onUpdateConfig(cfg.copy(minPolicyFloorPct = snapped))
+                                }
+                            )
+
+                            // Softmax Variety / Temperature (Auto toggle + manual slider 0.65..1.85)
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (uiLanguageBn) "Softmax ভ্যারিয়েশন (Temperature)" else "Softmax Variety (Temperature)",
+                                        color = pal.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "T=${String.format(Locale.US, "%.2f", activeTemp)}",
+                                            color = pal.primary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (cfg.autoTemperature) pal.primary.copy(alpha = 0.22f) else pal.cardSurface)
+                                                .border(
+                                                    0.75.dp,
+                                                    if (cfg.autoTemperature) pal.primary else pal.subtleBorder,
+                                                    RoundedCornerShape(6.dp)
+                                                )
+                                                .clickable {
+                                                    onUpdateConfig(
+                                                        cfg.copy(
+                                                            autoTemperature = !cfg.autoTemperature,
+                                                            manualTemperature = activeTemp.coerceIn(0.65f, 1.85f)
+                                                        )
+                                                    )
+                                                }
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = if (cfg.autoTemperature) "AUTO" else "MANUAL",
+                                                color = if (cfg.autoTemperature) pal.primary else pal.textMuted,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!cfg.autoTemperature) {
+                                    Slider(
+                                        value = cfg.manualTemperature,
+                                        onValueChange = { raw ->
+                                            val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.65f, 1.85f)
+                                            onUpdateConfig(cfg.copy(manualTemperature = snapped))
+                                        },
+                                        valueRange = 0.65f..1.85f,
+                                        steps = 23,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = pal.primary,
+                                            activeTrackColor = pal.primary,
+                                            inactiveTrackColor = pal.subtleBorder
+                                        )
+                                    )
+                                }
+                            }
+
+                            // Zero-Blunder Guard Toggle + Blunder Ceiling Slider
+                            TrueHumanToggleRow(
+                                title = if (uiLanguageBn) "জিরো-ব্লান্ডার গার্ড (শুধু ইনএকুরেসি/মিসটেক)" else "Zero-Blunder Guard (Inacc/Mistake Only)",
+                                subtitle = if (uiLanguageBn) "সিলিং (${String.format(Locale.US, "%.1f", cfg.blunderCeilingPct)}%) বা Mate-in-1 সম্পূর্ণ ব্লক" else "Strictly blocks >=${String.format(Locale.US, "%.1f", cfg.blunderCeilingPct)}% drop or Mate-in-1",
+                                checked = cfg.zeroBlunderGuard,
+                                accentColor = Color(0xFF22C55E),
+                                onToggle = { onUpdateConfig(cfg.copy(zeroBlunderGuard = !cfg.zeroBlunderGuard)) }
+                            )
+
+                            if (cfg.zeroBlunderGuard) {
+                                TrueHumanLabeledSlider(
+                                    label = if (uiLanguageBn) "ব্লান্ডার সিলিং (Max Blunder Drop %)" else "Blunder Ceiling (Max Drop %)",
+                                    valueLabel = "${String.format(Locale.US, "%.1f", cfg.blunderCeilingPct)}%",
+                                    value = cfg.blunderCeilingPct,
+                                    valueRange = 12.0f..25.0f,
+                                    steps = 25,
+                                    accent = Color(0xFF22C55E),
+                                    onValueChange = { raw ->
+                                        val snapped = ((raw * 2f).roundToInt() / 2f).coerceIn(12.0f, 25.0f)
+                                        onUpdateConfig(cfg.copy(blunderCeilingPct = snapped))
+                                    }
+                                )
+                            }
+
+                            // Max Mistake Depth Slider (8.0% .. 18.0%)
+                            val mistakeUpper = (cfg.blunderCeilingPct - 0.5f).coerceIn(8.5f, 18.0f)
+                            TrueHumanLabeledSlider(
+                                label = if (uiLanguageBn) "সর্বোচ্চ মিসটেক ডেপথ (RELAX+ Limit)" else "Max Mistake Depth (RELAX+ Limit)",
+                                valueLabel = "${String.format(Locale.US, "%.1f", cfg.maxMistakeDepthPct)}%",
+                                value = cfg.maxMistakeDepthPct.coerceAtMost(mistakeUpper),
+                                valueRange = 8.0f..mistakeUpper,
+                                steps = ((mistakeUpper - 8.0f) * 2f).roundToInt().coerceAtLeast(1) - 1,
+                                accent = Color(0xFFFB923C),
+                                onValueChange = { raw ->
+                                    val snapped = ((raw * 2f).roundToInt() / 2f).coerceIn(8.0f, mistakeUpper)
+                                    onUpdateConfig(cfg.copy(maxMistakeDepthPct = snapped))
+                                }
+                            )
+
+                            // Controller Sensitivity (Gentle / Balanced / Strict)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (uiLanguageBn) "কন্ট্রোলার সেন্সিটিভিটি (RELAX / LOCK-IN গতি)" else "Controller Sensitivity (RELAX / LOCK-IN)",
+                                    color = pal.textPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ControllerSensitivity.entries.forEach { sens ->
+                                        val sel = cfg.sensitivity == sens
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (sel) pal.primary else pal.cardSurface)
+                                                .border(0.75.dp, if (sel) pal.primary else pal.subtleBorder, RoundedCornerShape(8.dp))
+                                                .clickable { onUpdateConfig(cfg.copy(sensitivity = sens)) }
+                                                .padding(vertical = 5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (uiLanguageBn) sens.labelBn else sens.label,
+                                                color = if (sel) Color.White else pal.textSecondary,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Safeguards Toggles (3-Fold Guard, Draw Saver, Plan Persistence)
+                            TrueHumanToggleRow(
+                                title = if (uiLanguageBn) "জেতা ম্যাচে 3-Fold রিপিটিশন গার্ড" else "Winning 3-Fold Repetition Guard",
+                                subtitle = if (uiLanguageBn) "এগিয়ে থাকলে রিপিটিশন ড্র এড়িয়ে যাবে" else "Never throws a winning game into a 3-fold draw",
+                                checked = cfg.winningThreefoldGuard,
+                                accentColor = Color(0xFF22C55E),
+                                onToggle = { onUpdateConfig(cfg.copy(winningThreefoldGuard = !cfg.winningThreefoldGuard)) }
+                            )
+                            TrueHumanToggleRow(
+                                title = if (uiLanguageBn) "হারা ম্যাচে 3-Fold ড্র সেভার" else "Losing 3-Fold Draw Saver",
+                                subtitle = if (uiLanguageBn) "পিছিয়ে থাকলে ৩-ফোল্ড পার্পেচুয়াল ড্র নেবে" else "Proactively claims 3-fold draw when losing",
+                                checked = cfg.losingThreefoldDrawSaver,
+                                accentColor = Color(0xFF38BDF8),
+                                onToggle = { onUpdateConfig(cfg.copy(losingThreefoldDrawSaver = !cfg.losingThreefoldDrawSaver)) }
+                            )
+                            TrueHumanToggleRow(
+                                title = if (uiLanguageBn) "৩-চালের প্ল্যান পার্সিস্টেন্স" else "3-Move Plan Persistence",
+                                subtitle = if (uiLanguageBn) "Maia-র ধারাবাহিক আইডিয়া (SAN/UCI) ফলো করবে" else "Follows Maia's predicted continuation plan",
+                                checked = cfg.planPersistenceEnabled,
+                                accentColor = pal.primary,
+                                onToggle = { onUpdateConfig(cfg.copy(planPersistenceEnabled = !cfg.planPersistenceEnabled)) }
                             )
                         }
                     }
 
-                    // Auto-Match Maia Elo Toggle Row
-                    Row(
+                    // Section 2: Manual Human Timing Controls (Expandable)
+                    TrueHumanSectionHeader(
+                        title = if (uiLanguageBn) "হিউম্যান টাইমিং ম্যানুয়াল কন্ট্রোল" else "Human Timing Manual Controls",
+                        expanded = showTimingTuning,
+                        onToggle = { showTimingTuning = !showTimingTuning }
+                    )
+                    AnimatedVisibility(visible = showTimingTuning) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(pal.elevatedSurface)
+                                .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(12.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            // Flow Speed Multiplier (0.5x .. 1.8x)
+                            TrueHumanLabeledSlider(
+                                label = if (uiLanguageBn) "ভাবার গতির স্কেল (Flow Speed)" else "Human Flow Speed Scale",
+                                valueLabel = "${String.format(Locale.US, "%.2f", cfg.flowSpeedMultiplier)}x",
+                                value = cfg.flowSpeedMultiplier,
+                                valueRange = 0.5f..1.8f,
+                                steps = 25,
+                                accent = pal.secondary,
+                                onValueChange = { raw ->
+                                    val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.5f, 1.8f)
+                                    onUpdateConfig(cfg.copy(flowSpeedMultiplier = snapped))
+                                }
+                            )
+
+                            // Deep Think Spikes / Game (0..5)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (uiLanguageBn) "ডিপ থিংক স্পাইক / ম্যাচ (৭–২০ সে.)" else "Deep Think Spikes / Game (7–20s)",
+                                        color = pal.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${cfg.deepThinkSpikesBudget}",
+                                        color = pal.secondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    (0..5).forEach { count ->
+                                        val sel = cfg.deepThinkSpikesBudget == count
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (sel) pal.secondary else pal.cardSurface)
+                                                .border(0.75.dp, if (sel) pal.secondary else pal.subtleBorder, RoundedCornerShape(8.dp))
+                                                .clickable { onUpdateConfig(cfg.copy(deepThinkSpikesBudget = count)) }
+                                                .padding(vertical = 5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$count",
+                                                color = if (sel) Color.White else pal.textSecondary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Reflex Cadence (Fast / Normal / Careful)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (uiLanguageBn) "রিফ্লেক্স ক্যাডেন্স (বুক ও রিক্যাপচার)" else "Reflex Cadence (Book & Recaptures)",
+                                    color = pal.textPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ReflexCadence.entries.forEach { cad ->
+                                        val sel = cfg.reflexCadence == cad
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (sel) pal.secondary else pal.cardSurface)
+                                                .border(0.75.dp, if (sel) pal.secondary else pal.subtleBorder, RoundedCornerShape(8.dp))
+                                                .clickable { onUpdateConfig(cfg.copy(reflexCadence = cad)) }
+                                                .padding(vertical = 5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (uiLanguageBn) cad.labelBn else cad.label,
+                                                color = if (sel) Color.White else pal.textSecondary,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 1-Tap Reset to Recommended Defaults
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(pal.elevatedSurface)
                             .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(10.dp))
-                            .clickable { onUpdateConfig(cfg.copy(autoMapMaiaElo = !cfg.autoMapMaiaElo)) }
-                            .padding(horizontal = 11.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .clickable { onUpdateConfig(TrueHumanConfig()) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (uiLanguageBn) "টার্গেট % অনুযায়ী Maia Elo অটো-ম্যাচ" else "Auto-match Maia Elo to Target %",
-                            color = pal.textPrimary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = if (uiLanguageBn) "↺ রেকমেন্ডেড ডিফল্টে রিসেট করো" else "↺ Reset All Controls to Recommended Defaults",
+                            color = pal.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (cfg.autoMapMaiaElo) Color(0xFF22C55E).copy(alpha = 0.18f)
-                                    else pal.cardSurface
-                                )
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = if (cfg.autoMapMaiaElo) "ON · $autoElo" else "OFF",
-                                color = if (cfg.autoMapMaiaElo) Color(0xFF22C55E) else pal.textMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
                     }
                 }
             }
@@ -379,7 +699,238 @@ internal fun TrueHumanAccuracyControlCard(
 }
 
 @Composable
-private fun TrueHumanKpiTile(
+private fun TrueHumanManualGuideBox(
+    uiLanguageBn: Boolean,
+    onClose: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(pal.elevatedSurface)
+            .border(1.dp, pal.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (uiLanguageBn) "ম্যানুয়াল কন্ট্রোল গাইড ও সেটআপ রেসিপি" else "Manual Control Guide & Setup Recipes",
+                color = pal.primary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = "✕",
+                color = pal.textMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clickable { onClose() }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+
+        val guideItems = if (uiLanguageBn) {
+            listOf(
+                "• Target Accuracy % + Auto Elo:" to "যত % সেট করবে ইঞ্জিন সেটাই ধরে রাখার চেষ্টা করবে। নিজের মতো Elo দিতে চাইলে Auto-Match OFF করে Engine ট্যাব থেকে Elo সেট করো।",
+                "• Candidate Pool Depth (Top-4..10):" to "বেশি (8–10) দিলে ন্যাচারাল হিউম্যান Inaccuracy/Mistake পাওয়া সহজ হয়; কম (4–6) দিলে খেলা আরও শার্প ও নির্ভুল হয়।",
+                "• Min Policy Floor (1.5%–10%):" to "এর নিচের অদ্ভুত চাল বট খেলবে না। ক্লাব স্টাইল ন্যাচারাল রাখতে 3–5% এবং বেশি ভ্যারিয়েশনের জন্য 1.5–2% রাখো।",
+                "• Softmax Temperature (0.65–1.85):" to "AUTO রাখলে Target % অনুযায়ী অটো চলে। ম্যানুয়ালি বাড়ালে (1.35–1.65) খেলা বেশি হিউম্যান ও বৈচিত্র্যময় হয়; কমালে (0.70–0.95) Top-1 এর কাছাকাছি থাকে।",
+                "• Zero-Blunder Ceiling & Max Mistake:" to "Ceiling (ডিফল্ট 18.5%) এর বেশি ড্রপ বা Mate-in-1 কখনোই খেলবে না। Max Mistake (14–17.5%) বাড়ালে টার্গেট % নামানো সহজ হয় ব্লান্ডার ছাড়াই।",
+                "• Sensitivity (ধীর / ব্যালেন্সড / কঠোর):" to "অ্যাকিউরেসি টার্গেটের চেয়ে বেশি উঠে গেলে Strict (কঠোর) দ্রুত RELAX/RELAX+ এ নামাবে।",
+                "• Timing (Flow Speed / Spikes / Reflex):" to "Bullet-এ Flow 0.65x, Spikes 0, Reflex Fast দাও। Blitz/Rapid-এ Flow 1.0–1.2x, Spikes 2–3, Reflex Normal রাখো।"
+            )
+        } else {
+            listOf(
+                "• Target Accuracy % + Auto Elo:" to "Sets the target game accuracy. Turn Auto-Match OFF if you want to pair a custom Maia Elo from the Engine tab.",
+                "• Candidate Pool Depth (Top-4..10):" to "Higher (8–10) unlocks natural human inaccuracies/mistakes; lower (4–6) keeps play sharper and tighter.",
+                "• Min Policy Floor (1.5%–10%):" to "Blocks rare/weird moves below this Maia probability. Use 3–5% for clean club moves or 1.5–2% for wider variety.",
+                "• Softmax Temperature (0.65–1.85):" to "AUTO scales with Target %. Manually raise (1.35–1.65) for looser human variety or lower (0.70–0.95) to stay near Top-1.",
+                "• Zero-Blunder Ceiling & Max Mistake:" to "Never plays moves losing >= Ceiling (default 18.5%) or allowing Mate-in-1. Raising Max Mistake (14–17.5%) hits lower targets cleanly without blunders.",
+                "• Sensitivity (Gentle / Balanced / Strict):" to "Controls how fast RELAX / RELAX+ / LOCK-IN react when running accuracy drifts from your target.",
+                "• Timing (Flow Speed / Spikes / Reflex):" to "For Bullet use Flow 0.65x, Spikes 0, Reflex Fast. For Blitz/Rapid use Flow 1.0–1.2x, Spikes 2–3, Reflex Normal."
+            )
+        }
+
+        guideItems.forEach { (head, body) ->
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(text = head, color = pal.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                Text(text = body, color = pal.textSecondary, fontSize = 10.sp, lineHeight = 13.5.sp)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(pal.cardSurface)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = if (uiLanguageBn) "রেডি রেসিপি (গেম অনুযায়ী)" else "Quick Game Recipes",
+                color = Color(0xFF22C55E),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = if (uiLanguageBn) {
+                    "• 1000–1300 Natural Blitz: Target 68–74%, Pool Top-10, Floor 2%, T=Auto, Ceiling 18.5%, Strict, Spikes 2\n" +
+                        "• 1500–1800 Solid Club: Target 78–83%, Pool Top-8, Floor 3%, T=Auto, Ceiling 17.5%, Balanced, Spikes 3\n" +
+                        "• Bullet Fast & Safe: Target 74–80%, Pool Top-8, Ceiling 18.5%, Flow 0.65x, Spikes 0, Reflex Fast\n" +
+                        "• অ্যাকিউরেসি বেশি হয়ে গেলে: Sensitivity Strict + Pool Top-10 + Manual T=1.45 দাও।"
+                } else {
+                    "• 1000–1300 Natural Blitz: Target 68–74%, Pool Top-10, Floor 2%, T=Auto, Ceiling 18.5%, Strict, Spikes 2\n" +
+                        "• 1500–1800 Solid Club: Target 78–83%, Pool Top-8, Floor 3%, T=Auto, Ceiling 17.5%, Balanced, Spikes 3\n" +
+                        "• Bullet Fast & Safe: Target 74–80%, Pool Top-8, Ceiling 18.5%, Flow 0.65x, Spikes 0, Reflex Fast\n" +
+                        "• If accuracy still feels too high: set Sensitivity Strict + Pool Top-10 + Manual T=1.45."
+                },
+                color = pal.textSecondary,
+                fontSize = 9.8.sp,
+                lineHeight = 13.5.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrueHumanSectionHeader(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(pal.elevatedSurface.copy(alpha = 0.7f))
+            .border(0.75.dp, pal.subtleBorder, RoundedCornerShape(9.dp))
+            .clickable { onToggle() }
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            color = pal.textPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = if (expanded) "▾" else "▸",
+            color = pal.primary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+    }
+}
+
+@Composable
+private fun TrueHumanLabeledSlider(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    accent: Color,
+    onValueChange: (Float) -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                color = pal.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = valueLabel,
+                color = accent,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps.coerceAtLeast(0),
+            colors = SliderDefaults.colors(
+                thumbColor = accent,
+                activeTrackColor = accent,
+                inactiveTrackColor = pal.subtleBorder
+            )
+        )
+    }
+}
+
+@Composable
+private fun TrueHumanToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    accentColor: Color,
+    onToggle: () -> Unit
+) {
+    val pal = LocalMvPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(pal.cardSurface)
+            .border(
+                0.75.dp,
+                if (checked) accentColor.copy(alpha = 0.45f) else pal.subtleBorder,
+                RoundedCornerShape(10.dp)
+            )
+            .clickable { onToggle() }
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = title,
+                color = pal.textPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                color = pal.textMuted,
+                fontSize = 9.5.sp
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (checked) accentColor.copy(alpha = 0.18f) else pal.elevatedSurface)
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = if (checked) "ON" else "OFF",
+                color = if (checked) accentColor else pal.textMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrueHumanKpiPill(
     label: String,
     value: String,
     accent: Color,
@@ -451,12 +1002,12 @@ internal fun TrueHumanSafeguardsCard(
                 ),
                 Triple(
                     if (uiLanguageBn) "৩–৪ চালের প্ল্যান মেমোরি" else "3–4 Ply Plan Persistence",
-                    if (uiLanguageBn) "Maia-র ধারাবাহিক আইডিয়া ফলো করে" else "Follows Maia's natural continuation plan",
+                    if (uiLanguageBn) "Maia-র ধারাবাহিক আইডিয়া (SAN/UCI) ফলো করে" else "Follows Maia's natural continuation plan",
                     pal.primary
                 ),
                 Triple(
                     if (uiLanguageBn) "হেভি-টেইলড হিউম্যান টাইমিং" else "Heavy-Tailed Timing",
-                    if (uiLanguageBn) "রিফ্লেক্স, লগ-নরমাল ফ্লো ও ২–৪টি ডিপ স্পাইক" else "Reflex, Log-Normal flow & 2–4 critical spikes",
+                    if (uiLanguageBn) "রিফ্লেক্স, লগ-নরমাল ফ্লো ও কাস্টম ডিপ স্পাইক" else "Reflex, Log-Normal flow & custom critical spikes",
                     pal.secondary
                 )
             )
@@ -490,7 +1041,7 @@ internal fun TrueHumanSafeguardsCard(
                         )
                     }
                     Text(
-                        text = "ON",
+                        text = "READY",
                         color = dotColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold

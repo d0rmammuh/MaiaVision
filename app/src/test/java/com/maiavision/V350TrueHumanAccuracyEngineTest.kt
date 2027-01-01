@@ -71,7 +71,7 @@ class V350TrueHumanAccuracyEngineTest {
             )
         )
         val session = TrueHumanGameSession(Random(42))
-        val cfg = TrueHumanConfig(enabled = true, targetAccuracyPct = 76)
+        val cfg = TrueHumanConfig(enabled = true, targetAccuracyPct = 76, deepThinkSpikesBudget = 3)
         var spikes = 0
         repeat(30) { idx ->
             val t = session.computeHeavyTailedDelayMs(
@@ -90,7 +90,7 @@ class V350TrueHumanAccuracyEngineTest {
             assertTrue("Blitz/Rapid floor must be >= 340ms", t.delayMs >= 340L)
             if (t.triggeredThinkSpike) spikes++
         }
-        assertTrue("Deep spikes must be capped <= 4 per game, got $spikes", spikes <= 4)
+        assertTrue("Deep spikes must be capped <= 3 per game, got $spikes", spikes <= 3)
     }
 
     @Test
@@ -151,7 +151,7 @@ class V350TrueHumanAccuracyEngineTest {
         val e4 = Move.fromUci("e2e4")!!
         val d4 = Move.fromUci("d2d4")!!
         val c3 = Move.fromUci("c2c3")!! // natural 12% Mistake (human)
-        val f3 = Move.fromUci("f2f3")!! // 24% Blunder -> MUST be blocked!
+        val f3 = Move.fromUci("f2f3")!! // 26% Blunder -> MUST be blocked!
 
         val topOnly = AnalysisResult(
             maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "55%", probability = 0.55f),
@@ -180,5 +180,110 @@ class V350TrueHumanAccuracyEngineTest {
             if (pick.move == c3) pickedMistake++
         }
         assertTrue("Controller should use natural Mistake moves to reach 68% target, got $pickedMistake", pickedMistake >= 1)
+    }
+
+    @Test
+    fun disabledTrueHumanPlaysPureMaiaTop1() {
+        val board = ChessBoard.startingPosition()
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val e4 = Move.fromUci("e2e4")!!
+        val d4 = Move.fromUci("d2d4")!!
+        val analysis = AnalysisResult(
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "60%", probability = 0.60f),
+            maiaBotPool = listOf(
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "60%", probability = 0.60f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, d4, "35%", probability = 0.35f)
+            ),
+            maiaMoveWinProbs = mapOf(e4 to 0.56f, d4 to 0.50f)
+        )
+        val session = TrueHumanGameSession(Random(12))
+        val cfg = TrueHumanConfig(enabled = false, targetAccuracyPct = 60)
+        repeat(10) { idx ->
+            val pick = session.selectMove(board, analysis, cfg, legal, rng = Random(idx + 1))
+            assertNotNull(pick)
+            assertEquals("Disabled True-Human must play Pure Maia Top-1", e4, pick!!.move)
+            assertEquals("Maia Pure", pick.reasonTag)
+        }
+    }
+
+    @Test
+    fun unevaluatedTailMoveNeverHijacksBestWinProbWhenLosing() {
+        val board = ChessBoard.startingPosition()
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val e4 = Move.fromUci("e2e4")!!
+        val d4 = Move.fromUci("d2d4")!!
+        val h3 = Move.fromUci("h2h3")!! // un-evaluated tail candidate (NOT in maiaMoveWinProbs!)
+
+        val analysis = AnalysisResult(
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "65%", probability = 0.65f),
+            maiaBotPool = listOf(
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "65%", probability = 0.65f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, d4, "25%", probability = 0.25f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, h3, "5%", probability = 0.05f)
+            ),
+            maiaMoveWinProbs = mapOf(
+                e4 to 0.22f, // clearly losing
+                d4 to 0.20f
+                // h3 intentionally missing from Value head (like Bullet top-6 cutoff)
+            )
+        )
+        val session = TrueHumanGameSession(Random(77))
+        val cfg = TrueHumanConfig(enabled = true, targetAccuracyPct = 76, zeroBlunderGuard = true)
+        repeat(15) { idx ->
+            val pick = session.selectMove(board, analysis, cfg, legal, rng = Random(idx + 30))
+            assertNotNull(pick)
+            assertNotEquals("Un-evaluated tail move must not sneak past Zero-Blunder Guard", h3, pick!!.move)
+        }
+    }
+
+    @Test
+    fun planPersistenceMatchesSanContinuationLine() {
+        val board1 = ChessBoard.startingPosition()
+        val e4 = Move.fromUci("e2e4")!!
+        val e5 = Move.fromUci("e7e5")!!
+        val nf3 = Move.fromUci("g1f3")!!
+
+        // Turn 1: pvLine contains SAN ("e4", "e5", "Nf3")
+        val analysis1 = AnalysisResult(
+            fen = board1.toFen(),
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "90%", probability = 0.90f),
+            maiaBotPool = listOf(EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "90%", probability = 0.90f)),
+            maiaMoveWinProbs = mapOf(e4 to 0.55f),
+            pvLine = listOf("e4", "e5", "Nf3")
+        )
+        val session = TrueHumanGameSession(Random(5))
+        val cfg = TrueHumanConfig(enabled = true, targetAccuracyPct = 80, planPersistenceEnabled = true)
+        session.selectMove(board1, analysis1, cfg, rng = Random(1))
+
+        // Turn 2 (after 1.e4 e5): Nf3 should match activePlanPvTokens ("Nf3")!
+        val board2 = board1.applyMove(e4).applyMove(e5)
+        val analysis2 = AnalysisResult(
+            fen = board2.toFen(),
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, nf3, "95%", probability = 0.95f),
+            maiaBotPool = listOf(EngineMoveRecommendation(EngineSource.MAIA_ELO_1, nf3, "95%", probability = 0.95f)),
+            maiaMoveWinProbs = mapOf(nf3 to 0.56f)
+        )
+        val pick2 = session.selectMove(board2, analysis2, cfg, rng = Random(2))
+        assertNotNull(pick2)
+        assertTrue("SAN continuation 'Nf3' must match Plan Persistence", pick2!!.followedPlan)
+        assertEquals("Human Plan", pick2.reasonTag)
+    }
+
+    @Test
+    fun sameFenSelectionDoesNotDoubleCountRunningAccuracy() {
+        val board = ChessBoard.startingPosition()
+        val e4 = Move.fromUci("e2e4")!!
+        val analysis = AnalysisResult(
+            fen = board.toFen(),
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "90%", probability = 0.90f),
+            maiaBotPool = listOf(EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "90%", probability = 0.90f)),
+            maiaMoveWinProbs = mapOf(e4 to 0.55f)
+        )
+        val session = TrueHumanGameSession(Random(9))
+        val cfg = TrueHumanConfig(enabled = true, targetAccuracyPct = 76)
+        repeat(5) {
+            session.selectMove(board, analysis, cfg, rng = Random(it + 1))
+        }
+        assertEquals("Same FEN re-selection must not double-count moveAccuracies", 1, session.liveStats(cfg).evaluatedMoves)
     }
 }

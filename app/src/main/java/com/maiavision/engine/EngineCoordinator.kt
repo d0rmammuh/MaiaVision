@@ -309,6 +309,7 @@ class EngineCoordinator(
                 maia1 = mergedTop.firstOrNull() ?: maiaRes.maia1,
                 maia2 = maiaRes.maia2,
                 maiaTopMoves = mergedTop,
+                maiaBotPool = maiaRes.maia1BotPool,
                 dualEloAgreedOnTop = dualAgreed,
                 maiaWdl = maiaRes.maiaWdl,
                 maiaEvalWhiteCp = maiaRes.maiaEvalWhiteCp,
@@ -605,7 +606,8 @@ class EngineCoordinator(
         liveAccuracyPct: Int = 0,
         ownReviewedMoves: Int = 0,
         ownClockMs: Long = 60_000L,
-        trapTendency: Int = 50
+        trapTendency: Int = 50,
+        trueHumanConfig: TrueHumanConfig = TrueHumanConfig()
     ): List<SmartPremoveOption> = withContext(Dispatchers.Default) {
         val ourColor = if (ourSideIsWhite) Color.WHITE else Color.BLACK
         if (!maiaEngine.isLoaded || board.sideToMove == ourColor) return@withContext emptyList()
@@ -655,7 +657,7 @@ class EngineCoordinator(
             val response = premoveSession.selectMove(
                 board = afterOpp,
                 analysis = childAnalysis,
-                config = TrueHumanConfig(enabled = true, targetAccuracyPct = 78),
+                config = trueHumanConfig,
                 opponentLastTo = oppRec.move.to
             )?.move ?: return@mapNotNull null
             val afterResponse = runCatching { afterOpp.applyMove(response) }.getOrNull() ?: return@mapNotNull null

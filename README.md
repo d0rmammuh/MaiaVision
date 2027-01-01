@@ -2,36 +2,44 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered by **Maia-3 ONNX** and **Native ARM64 Stockfish 17 + Rust Bitboard Core** inside a Liquid Glass interface.
 
-> **Latest Release:** `v35.2` • **Author:** `@Dormammuh`
+> **Latest Release:** `v35.3` • **Author:** `@Dormammuh`
 
 ## Key Features
 
+- **v35.3 — Full Manual True-Human Studio, Top `i` Guide & 7 Engine/Bot Core Fixes**
+  - **Full Live Manual Control Panel (`TrueHumanControlCardUi.kt`):** Exposed every internal True-Human engine and timing parameter directly in the UI with live persistence and 1-tap Reset to Recommended Defaults:
+    - *Engine & Accuracy:* **Candidate Pool Depth** (`Top-4/6/8/10`), **Min Human Policy Floor** (`1.5%–10%`), **Softmax Temperature** (`AUTO` or manual `0.65–1.85`), **Zero-Blunder Guard** + **Blunder Ceiling** (`12%–25%`), **Max Mistake Depth** (`8%–18%`), **Controller Sensitivity** (`Gentle / Balanced / Strict`), plus individual toggles for **Winning 3-Fold Guard**, **Losing 3-Fold Draw Saver**, and **3-Move Plan Persistence**.
+    - *Human Timing:* **Flow Speed Multiplier** (`0.5x–1.8x`), **Deep Think Spikes / Game** (`0–5`), and **Reflex Cadence** (`Fast / Normal / Careful`).
+  - **Top-Level `i` Guide Button:** Added a bilingual (`EN / বাংলা`) interactive guide right in the control card header explaining every slider/toggle plus ready-to-use game recipes (*1000–1300 Natural Blitz*, *1500–1800 Solid Club*, *Bullet Fast & Safe*, and live accuracy troubleshooting).
+  - **7 Critical & Medium Engine/Bot Fixes:**
+    1. Fixed un-evaluated tail candidate `0.50f` fallback so `bestWinProb` is computed strictly from Value-evaluated moves (preventing losing-position hijack).
+    2. Fixed `True-Human OFF` switch so disabling it plays Pure Maia-3 Top-1 Policy.
+    3. Fixed Plan Persistence SAN vs UCI mismatch (`BoardInsightsAnalyzer.moveToSan` + UCI dual-matching).
+    4. Fixed Bullet Turbo / Time-Scramble Stage-1 shortcut by forwarding `maiaBotPool`, skipping fake `100%` accuracy recording when Value-head is absent, and restricting Stage-1 to Turbo or `<10s` scramble.
+    5. Synced Smart Premove (`EngineCoordinator.prepareSmartPremoveOptions`) with the user's live `TrueHumanConfig` instead of hardcoded `78%`.
+    6. Eliminated mid-turn double-counting of `moveAccuracies` and `deepThinkSpikesUsed` via FEN-key deduplication.
+    7. Triggered instant `reanalyzeCurrentPosition()` on Auto-Match Maia Elo changes and added startup Auto-Elo synchronization.
+
 - **v35.2 — No-Blunder Target-Accuracy True-Human Engine**
-  - **Top-10 Maia-3 Candidate Pool (Zero Extra Policy Latency):** Raised `Maia3Engine` `elo1` policy extraction from Top-4 to Top-10 (`maia1BotPool`) inside the same ONNX forward pass while keeping board arrows clean at Top-4 (`maiaTopMoves`). `EngineCoordinator` scores up to 10 bot-pool candidates in a single batched ONNX Value-head call so the engine sees natural human Inaccuracies and Mistakes.
-  - **Hard Zero-Blunder Ceiling (`Zero-Blunder Guard`, ON by default):** Strictly forbids moves with `>= 18.5%` Win%-drop or any move that allows an immediate opponent Mate-in-1 (`allowsOpponentMateIn1`), while freely permitting genuine human Inaccuracies (`3.6–8.5%`) and Mistakes (`8.5–17.8%`) from Maia's policy distribution to hit the configured Target Accuracy %.
-  - **Complexity-Aware 4-State Closed-Loop Controller (`FLOW / RELAX / DEEP_RELAX / LOCK_IN`):** Tracks running game accuracy via `MatchReviewMath.moveAccuracy()` and relaxes naturally in complex positions (`RELAX` for Inaccuracies, `DEEP_RELAX` / `RELAX+` for Mistakes when running accuracy exceeds Target % by `> 6.5%`), or focuses (`LOCK_IN`) when below target—without ever touching `< 1.5%` computer-nonsense moves.
-  - **Pure Softmax Temperature Sampling & Calibrated Auto-Elo:** Replaced artificial Top-1 policy boosting with pure Maia-3 Softmax temperature scaling (`1.60` at 55% down to `0.68` at 95%) and calibrated Auto-Elo mapping (`55%→700`, `65%→900`, `75%→1150`, `82%→1450`, `90%→1850`, `95%→2150`).
-  - **Studio UI & Persistence:** Added the `Zero-Blunder Guard` toggle inside `TrueHumanControlCardUi`, `RELAX+` live badge color, `true_human_zero_blunder` SharedPreferences persistence (auto-included in `MaiaProfileBackupManager`), and unit test coverage in `V350TrueHumanAccuracyEngineTest`.
+  - **Top-10 Maia-3 Candidate Pool (Zero Extra Policy Latency):** Raised `Maia3Engine` `elo1` policy extraction from Top-4 to Top-10 (`maia1BotPool`) inside the same ONNX forward pass while keeping board arrows clean at Top-4 (`maiaTopMoves`). `EngineCoordinator` scores up to 10 bot-pool candidates in a single batched ONNX Value-head call.
+  - **Hard Zero-Blunder Ceiling & 4-State Closed-Loop Controller (`FLOW / RELAX / DEEP_RELAX / LOCK_IN`):** Strictly blocks moves exceeding the Blunder Ceiling or allowing immediate opponent Mate-in-1 while permitting genuine human Inaccuracies (`3.6–8.5%`) and Mistakes (`8.5–17.8%`) from Maia's policy distribution to hit the configured Target Accuracy %.
+  - **Pure Softmax Temperature Sampling & Calibrated Auto-Elo:** Pure Maia-3 Softmax temperature scaling (`1.60` at 55% down to `0.68` at 95%) and calibrated Auto-Elo mapping (`55%→700`, `65%→900`, `75%→1150`, `82%→1450`, `90%→1850`, `95%→2150`).
 
 - **v35.1 — Studio UI Upgrade, 3-Fold Repetition Safeguards, Visual-Only Blunder Alert & Dead-Code Purge**
-  - **Winning 3-Fold Repetition Guard & Losing Draw Saver:** Automatically avoids 3-fold repetition when winning (`>= 56%` win prob) and proactively claims a 3-fold perpetual draw when clearly losing (`<= 35%` win prob).
-  - **Visual-Only Blunder Alert (Shield Removed):** Removed auto-blocking Blunder Shield logic while preserving the anime-inspired visual board blunder warning alert (`computeVisualBlunderAlerts`) so blunders remain clearly highlighted on the board.
-  - **Upgraded Studio UI & DOM Self-Heal:** Refined `TrueHumanControlCardUi`, `TrueHumanSafeguardsCard`, and Engine tab (`Pure Maia-3 & Visual Alerts`), plus a 4-second DOM self-heal watchdog in `ChessSiteDomBridge.kt`.
-  - **Clean Codebase Purge:** Removed all remaining legacy realism dead code (`refineWithHumanLookahead*`, `LiveMaiaVerificationCard`, unused state fields/callbacks).
+  - Winning 3-Fold Repetition Guard & Losing Draw Saver, Visual-Only Blunder Alert (`computeVisualBlunderAlerts` with Shield removed), 4-second DOM self-heal watchdog in `ChessSiteDomBridge.kt`, and complete legacy dead-code purge.
 
 - **v35.0 — True-Human Accuracy Engine & Legacy Architecture Cleanup**
-  - Replaced multi-layer synthetic realism heuristics (~3,821 lines of legacy `HumanRealismEngine`, `BotMoveSelector`, `BotHumanTiming`, and `OpeningVarietyMemory`) with a unified `TrueHumanAccuracyEngine` featuring Target Accuracy % (`55–95%`), 3 archetypes (`Solid Club`, `Aggressive`, `Blitzer`), Plan/Intent persistence, and Heavy-Tailed 3-State Human Timing (`REFLEX / FLOW / DEEP_SPIKE`).
+  - Replaced multi-layer synthetic realism heuristics (~3,821 lines of legacy `HumanRealismEngine`, `BotMoveSelector`, `BotHumanTiming`, and `OpeningVarietyMemory`) with a unified `TrueHumanAccuracyEngine`.
 
 - **v34.0 — Floating S/M/L Match Lab, Back FAB & Profile Auto-Backup**
-  - Added resizable Floating `S/M/L` Match Review Lab, floating Back FAB navigation, and automatic SharedPreferences profile backup/restore (`MaiaProfileBackupManager`).
+  - Resizable Floating `S/M/L` Match Review Lab, floating Back FAB navigation, and automatic SharedPreferences profile backup/restore (`MaiaProfileBackupManager`).
 
 - **v33.1 — Verified Theory Opening Book**
   - Bundled compressed ECO Theory Opening Book (`app/src/main/assets/openings/theory_book.json.gz`) for transposition-aware opening play.
 
 - **v33.0 — Native ARM64 SF17 + Rust Core, Dynamic Trap Engine & 144Hz GPU AGSL Display FX**
-  - **10 Next-Gen Display FX & GPU AGSL Shaders (Android 13+ 144Hz):** Sharp non-circular AGSL shaders (`Laser Frame`, `Diamond`, `Radar Sweep`), Royal Gold-Violet **Unique Checkmate FX** (`Crown Burst`, `Gold Shatter`, `Royal Halo` + `♔ CHECKMATE #`), **Forced Mate in 1–6 Spotlight**, **AGSL Flowing Energy Arrows**, **Pin/Fork/Skewer Laser Rays**, **King Danger Thermal Aura**, **Brilliant/Blunder & Capture Sparks**, **Cinema Focus Dimming**, **Liquid Mercury Eval Bar**, **Passed Pawn Runway Chevrons**, **1-Tap Ambient Board Theme Sync**, and an **Interactive 2×2 Live FX Preview Box**.
-  - **Full-Game Dynamic Chess Trap Engine (`TacticalTrapAnalyzer`):** Detects Poisoned-Piece / Bait Traps across Opening, Middlegame & Endgame plus Maia-powered **"Place a Trap"** opportunities.
-  - **Native ARM64 Stockfish 17 + Rust `u64` Bitboard Core (`libmaia_core.so`) + Local Games Library:** Local SQLite games library (`maia_games_library.db`), Chess.com/Lichess importers, 3-tab Stats Hub, and CAPS-style Win%-loss Match Review accuracy.
+  - **10 Next-Gen Display FX & GPU AGSL Shaders (Android 13+ 144Hz):** Sharp non-circular AGSL shaders (`Laser Frame`, `Diamond`, `Radar Sweep`), Royal Gold-Violet **Unique Checkmate FX**, **Forced Mate in 1–6 Spotlight**, **AGSL Flowing Energy Arrows**, **Pin/Fork/Skewer Laser Rays**, **King Danger Thermal Aura**, **Brilliant/Blunder & Capture Sparks**, **Cinema Focus Dimming**, **Liquid Mercury Eval Bar**, **Passed Pawn Runway Chevrons**, **1-Tap Ambient Board Theme Sync**, and an **Interactive 2×2 Live FX Preview Box**.
+  - **Full-Game Dynamic Chess Trap Engine (`TacticalTrapAnalyzer`)** + **Native ARM64 Stockfish 17 + Rust `u64` Bitboard Core (`libmaia_core.so`)** + **Local Games Library (`maia_games_library.db`)**.
 
 - **Core Studio Capabilities (`v23.5 – v24.5`)**
   - **Collapsible Candidates Pill & Live বাংলা/EN Switching:** Instant bilingual UI (`IBM Plex Sans` + `Manrope` + `Hind Siliguri`), single-tap preview, double-tap move play, and compact low-clock pill mode.

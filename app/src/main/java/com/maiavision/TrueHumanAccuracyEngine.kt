@@ -1,5 +1,6 @@
 package com.maiavision
 
+import com.maiavision.chess.BoardInsightsAnalyzer
 import com.maiavision.chess.ChessBoard
 import com.maiavision.chess.Color
 import com.maiavision.chess.MatchReviewMath
@@ -18,15 +19,18 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
- * Maia Vision v35.0 — Target-Accuracy True-Human Engine.
+ * Maia Vision v35.3 — Full Manual No-Blunder Target-Accuracy True-Human Engine.
  *
- * Replaces multi-layer engine re-scoring with 4 psychologically grounded mechanisms:
- * 1. Pure Maia-3 Top-P (Nucleus) Sampling (no 2-ply lookahead or synthetic bonuses).
- * 2. Closed-Loop Target Accuracy Controller (FLOW / RELAX / LOCK_IN) driven by
- *    MatchReviewMath.moveAccuracy() over Maia's Value head — strictly choosing ONLY
- *    genuine human candidates (policy >= 8-10%) and never missing trivial recaptures or M1.
- * 3. Plan / Intent Persistence (remembers Maia's 3-4 ply continuation idea).
- * 4. Heavy-Tailed 3-State Human Timing (Reflex / Normal Flow / 2-4 Critical Think Spikes).
+ * Exposes all core human-play mechanisms for live manual tuning:
+ * 1. Top-K Maia-3 Candidate Pool (4..10) + Pure Softmax Temperature (Auto or Manual 0.65..1.85)
+ *    + Min Human Policy Floor (1.5%..10.0%).
+ * 2. Complexity-Aware 4-State Accuracy Controller (FLOW / RELAX / DEEP_RELAX / LOCK_IN) with
+ *    selectable Sensitivity (Gentle / Balanced / Strict), Max Mistake Depth, and Hard Zero-Blunder
+ *    Ceiling (blocks >= ceiling Win%-drop or immediate opponent Mate-in-1).
+ * 3. Toggleable Safeguards: Winning 3-Fold Repetition Guard, Losing 3-Fold Draw Saver, and
+ *    SAN/UCI-matched Plan Persistence.
+ * 4. Heavy-Tailed 3-State Human Timing with manual Flow Speed Multiplier, Deep Think Spike Budget,
+ *    and Reflex Cadence.
  */
 enum class TrueHumanArchetype(
     val label: String,
@@ -44,6 +48,38 @@ enum class TrueHumanArchetype(
     }
 }
 
+enum class ControllerSensitivity(
+    val label: String,
+    val labelBn: String,
+    val relaxDelta: Float,
+    val deepRelaxDelta: Float,
+    val lockInDelta: Float
+) {
+    GENTLE("Gentle", "ধীর", relaxDelta = 3.5f, deepRelaxDelta = 9.0f, lockInDelta = -5.0f),
+    BALANCED("Balanced", "ব্যালেন্সড", relaxDelta = 2.0f, deepRelaxDelta = 6.5f, lockInDelta = -3.5f),
+    STRICT("Strict", "কঠোর", relaxDelta = 1.0f, deepRelaxDelta = 4.0f, lockInDelta = -2.0f);
+
+    companion object {
+        fun fromName(raw: String?): ControllerSensitivity =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: BALANCED
+    }
+}
+
+enum class ReflexCadence(
+    val label: String,
+    val labelBn: String,
+    val speedFactor: Double
+) {
+    FAST("Fast", "দ্রুত", speedFactor = 0.72),
+    NORMAL("Normal", "স্বাভাবিক", speedFactor = 1.00),
+    CAREFUL("Careful", "সতর্ক", speedFactor = 1.38);
+
+    companion object {
+        fun fromName(raw: String?): ReflexCadence =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NORMAL
+    }
+}
+
 enum class AccuracyControllerState(val shortLabel: String) {
     FLOW("FLOW"),
     RELAX("RELAX"),
@@ -56,11 +92,36 @@ data class TrueHumanConfig(
     val targetAccuracyPct: Int = 76,
     val archetype: TrueHumanArchetype = TrueHumanArchetype.SOLID_CLUB,
     val autoMapMaiaElo: Boolean = true,
-    val zeroBlunderGuard: Boolean = true
+    val zeroBlunderGuard: Boolean = true,
+    // v35.3 Full Manual Engine & Timing Controls
+    val candidatePoolDepth: Int = 10,
+    val minPolicyFloorPct: Float = 1.5f,
+    val autoTemperature: Boolean = true,
+    val manualTemperature: Float = 1.25f,
+    val blunderCeilingPct: Float = 18.5f,
+    val maxMistakeDepthPct: Float = 17.5f,
+    val sensitivity: ControllerSensitivity = ControllerSensitivity.BALANCED,
+    val winningThreefoldGuard: Boolean = true,
+    val losingThreefoldDrawSaver: Boolean = true,
+    val planPersistenceEnabled: Boolean = true,
+    val flowSpeedMultiplier: Float = 1.0f,
+    val deepThinkSpikesBudget: Int = 3,
+    val reflexCadence: ReflexCadence = ReflexCadence.NORMAL
 ) {
-    fun clamped(): TrueHumanConfig = copy(
-        targetAccuracyPct = targetAccuracyPct.coerceIn(55, 95)
-    )
+    fun clamped(): TrueHumanConfig {
+        val safeBlunder = blunderCeilingPct.coerceIn(12.0f, 25.0f)
+        val safeMistake = maxMistakeDepthPct.coerceIn(8.0f, (safeBlunder - 0.5f).coerceAtLeast(8.0f))
+        return copy(
+            targetAccuracyPct = targetAccuracyPct.coerceIn(55, 95),
+            candidatePoolDepth = candidatePoolDepth.coerceIn(4, 10),
+            minPolicyFloorPct = minPolicyFloorPct.coerceIn(1.5f, 10.0f),
+            manualTemperature = manualTemperature.coerceIn(0.65f, 1.85f),
+            blunderCeilingPct = safeBlunder,
+            maxMistakeDepthPct = safeMistake,
+            flowSpeedMultiplier = flowSpeedMultiplier.coerceIn(0.5f, 1.8f),
+            deepThinkSpikesBudget = deepThinkSpikesBudget.coerceIn(0, 5)
+        )
+    }
 }
 
 data class TrueHumanLiveStats(
@@ -196,6 +257,11 @@ object TrueHumanAccuracyEngine {
         } else {
             "${cfg.archetype.label} · Target ${cfg.targetAccuracyPct}%"
         }
+        val activeTemp = if (cfg.autoTemperature) {
+            softmaxTemperatureForAccuracy(cfg.targetAccuracyPct).toFloat()
+        } else {
+            cfg.manualTemperature
+        }
         return HumanRealismSnapshot(
             targetElo = targetElo,
             accuracyBiasPct = 0,
@@ -214,8 +280,8 @@ object TrueHumanAccuracyEngine {
             accuracyStatus = liveStats.controllerState.shortLabel,
             cadenceStatus = if (recentDelaysMs.size >= 3) "Heavy-Tail" else "Collecting",
             bookMaxPlies = bookMaxPlies,
-            temperatureScale = cfg.archetype.topP,
-            softInaccuracyDropAllowance = 0f,
+            temperatureScale = activeTemp,
+            softInaccuracyDropAllowance = cfg.maxMistakeDepthPct,
             lastBrainReason = lastBrainReason,
             predictedAccuracyPct = cfg.targetAccuracyPct,
             predictedBandLabel = band,
@@ -249,8 +315,12 @@ object TrueHumanAccuracyEngine {
             SystemHealthItem(
                 key = "true_human",
                 name = "True-Human Accuracy",
-                status = if (cfg.enabled) "${cfg.targetAccuracyPct}% · ${liveStats.controllerState.shortLabel}" else "OFF",
-                detail = "${cfg.archetype.label} · Pure Top-P + Plan Persistence",
+                status = if (cfg.enabled) "${cfg.targetAccuracyPct}% · ${liveStats.controllerState.shortLabel}" else "PURE MAIA",
+                detail = if (cfg.enabled) {
+                    "${cfg.archetype.label} · Top-${cfg.candidatePoolDepth} · Ceiling ${cfg.blunderCeilingPct.roundToInt()}%"
+                } else {
+                    "Pure Maia-3 Top-1 Policy"
+                },
                 state = if (cfg.enabled && botEnabled) SystemModuleState.ACTIVE else SystemModuleState.READY,
                 isEnabled = cfg.enabled
             ),
@@ -301,7 +371,7 @@ object TrueHumanAccuracyEngine {
 
 /**
  * Per-game stateful True-Human session tracking live running accuracy,
- * 3-4 move plan persistence, and heavy-tailed think spike budget.
+ * 3-4 move plan persistence (SAN + UCI), and heavy-tailed think spike budget.
  */
 class TrueHumanGameSession(
     private val random: Random = Random.Default
@@ -309,6 +379,7 @@ class TrueHumanGameSession(
     private data class Candidate(
         val move: Move,
         val policy: Float,
+        val hasValueScore: Boolean,
         val winProb: Float,
         val winLossPct: Float,
         val moveAcc: Float,
@@ -320,11 +391,13 @@ class TrueHumanGameSession(
         val repCountAfter: Int,
         val allowsOppMate1: Boolean
     )
+
     private val moveAccuracies = ArrayList<Float>(64)
+    private var lastRecordedFenKey: String? = null
+    private var lastTimingFenKey: String? = null
     private var gameTargetOffsetPct: Float = drawGameOffset(random)
-    private var activePlanPvUcis: List<String> = emptyList()
+    private var activePlanPvTokens: List<String> = emptyList()
     private var deepThinkSpikesUsed: Int = 0
-    private var maxSpikesThisGame: Int = 3
     private var movesSinceLastSpike: Int = 99
     private var lastState: AccuracyControllerState = AccuracyControllerState.FLOW
 
@@ -333,12 +406,18 @@ class TrueHumanGameSession(
         return ((rng.nextFloat() * 5.0f) - 2.5f)
     }
 
+    private fun normalizeFenKey(fen: String): String {
+        if (fen.isBlank()) return ""
+        return fen.split(' ').take(4).joinToString(" ")
+    }
+
     fun resetForNewGame(rng: Random = random) {
         moveAccuracies.clear()
+        lastRecordedFenKey = null
+        lastTimingFenKey = null
         gameTargetOffsetPct = drawGameOffset(rng)
-        activePlanPvUcis = emptyList()
+        activePlanPvTokens = emptyList()
         deepThinkSpikesUsed = 0
-        maxSpikesThisGame = rng.nextInt(2, 5) // 2..4 deep think spikes per game
         movesSinceLastSpike = 99
         lastState = AccuracyControllerState.FLOW
     }
@@ -367,6 +446,7 @@ class TrueHumanGameSession(
         if (legalMoves.isEmpty()) return null
         val cfg = config.clamped()
         val effTarget = (cfg.targetAccuracyPct + gameTargetOffsetPct).coerceIn(53f, 96f)
+        val boardFenKey = normalizeFenKey(analysis.fen.ifBlank { board.toFen() })
 
         // Single forced legal move -> immediate 100%
         if (legalMoves.size == 1) {
@@ -378,14 +458,14 @@ class TrueHumanGameSession(
                 followedPlan = false,
                 analysis = analysis,
                 reasonTag = "Forced",
+                fenKey = boardFenKey,
                 recordInAccuracy = false
             )
         }
 
-        // Map Maia candidates onto verified legal moves
-
+        // Map Maia candidates onto verified legal moves (honoring manual Candidate Pool Depth 4..10)
         val legalByUci = legalMoves.associateBy { it.toUci() }
-        val sourcePool = analysis.maiaBotPool.ifEmpty { analysis.maiaTopMoves }
+        val sourcePool = analysis.maiaBotPool.ifEmpty { analysis.maiaTopMoves }.take(cfg.candidatePoolDepth)
         val rawRecs = sourcePool.mapNotNull { rec ->
             val lm = legalByUci[rec.move.toUci()] ?: return@mapNotNull null
             lm to (rec.probability ?: 0.05f).coerceIn(0.001f, 1.0f)
@@ -395,23 +475,41 @@ class TrueHumanGameSession(
             else listOf(legalMoves.first() to 1.0f)
         }
 
-        val winProbs = rawRecs.map { (mv, _) ->
-            mv to (analysis.maiaMoveWinProbs[mv] ?: 0.50f).coerceIn(0.01f, 0.99f)
+        // Fix #1: Compute bestWinProb ONLY from actually Value-evaluated moves!
+        // Never inject a fake 0.50f fallback into bestWinProb (which would hijack losing positions).
+        val evaluatedWinProbs = rawRecs.mapNotNull { (mv, _) ->
+            analysis.maiaMoveWinProbs[mv]?.coerceIn(0.01f, 0.99f)?.let { mv to it }
         }.toMap()
-        val bestWinProb = winProbs.values.maxOrNull() ?: 0.50f
+        val hasValueScores = evaluatedWinProbs.isNotEmpty()
+        val bestWinProb = evaluatedWinProbs.values.maxOrNull() ?: 0.50f
+
+        val normalizedPlanTokens = if (cfg.planPersistenceEnabled && activePlanPvTokens.isNotEmpty()) {
+            activePlanPvTokens.map { it.trim().trimEnd('+', '#') }.filter { it.isNotEmpty() }
+        } else {
+            emptyList()
+        }
 
         val candidates = rawRecs.map { (mv, pol) ->
-            val wp = winProbs[mv] ?: bestWinProb
-            val wLoss = max(0f, (bestWinProb - wp) * 100f)
-            val mAcc = MatchReviewMath.moveAccuracy(bestWinProb * 100.0, wp * 100.0)
+            val hasVal = mv in evaluatedWinProbs
+            val wp = evaluatedWinProbs[mv] ?: bestWinProb
+            val wLoss = if (hasVal) max(0f, (bestWinProb - wp) * 100f) else 0f
+            val mAcc = if (hasVal) MatchReviewMath.moveAccuracy(bestWinProb * 100.0, wp * 100.0) else 100f
             val after = board.applyMove(mv)
             val isChk = after.isInCheck(after.sideToMove)
             val isM1 = isChk && MoveGenerator.generateLegalMoves(after).isEmpty()
             val captured = board.pieceAt(mv.to)?.type
             val isCap = captured != null
             val isObvRecap = opponentLastTo != null && mv.to == opponentLastTo && TrueHumanAccuracyEngine.pieceValue(captured) >= 3
-            val uci = mv.toUci()
-            val contPlan = activePlanPvUcis.any { it.equals(uci, ignoreCase = true) }
+            // Fix #3: Match Plan Persistence against BOTH UCI (e.g. "f1b5") and SAN (e.g. "Bb5")
+            val contPlan = if (normalizedPlanTokens.isNotEmpty()) {
+                val uci = mv.toUci()
+                val san = runCatching { BoardInsightsAnalyzer.moveToSan(board, mv).trimEnd('+', '#') }.getOrDefault("")
+                normalizedPlanTokens.any { tok ->
+                    tok.equals(uci, ignoreCase = true) || (san.isNotEmpty() && tok.equals(san, ignoreCase = true))
+                }
+            } else {
+                false
+            }
             val repAfter = if (recentPositionCounts.isNotEmpty()) {
                 (recentPositionCounts[after.repetitionKey()] ?: 0) + 1
             } else 1
@@ -419,6 +517,7 @@ class TrueHumanGameSession(
             Candidate(
                 move = mv,
                 policy = pol,
+                hasValueScore = hasVal,
                 winProb = wp,
                 winLossPct = wLoss,
                 moveAcc = mAcc,
@@ -434,32 +533,31 @@ class TrueHumanGameSession(
 
         // 1. Trivial / Obvious Human Guard: never miss Mate-in-1
         candidates.firstOrNull { it.isMateInOne }?.let { m1 ->
-            return finalizeChoice(m1.move, 100f, AccuracyControllerState.FLOW, m1.continuesPlan, analysis, "Mate #1")
+            return finalizeChoice(m1.move, 100f, AccuracyControllerState.FLOW, m1.continuesPlan, analysis, "Mate #1", boardFenKey, recordInAccuracy = hasValueScores)
         }
 
         // 1b. Losing Perpetual / 3-Fold Draw Saver: when clearly losing (<= 35% win prob), take a 3-fold draw!
-        if (recentPositionCounts.isNotEmpty() && bestWinProb <= 0.35f) {
+        if (cfg.losingThreefoldDrawSaver && hasValueScores && recentPositionCounts.isNotEmpty() && bestWinProb <= 0.35f) {
             val drawMove = candidates.firstOrNull { it.repCountAfter >= 3 }?.move
                 ?: legalMoves.firstOrNull { lm ->
                     (recentPositionCounts[board.applyMove(lm).repetitionKey()] ?: 0) >= 2
                 }
             if (drawMove != null) {
-                return finalizeChoice(drawMove, 100f, AccuracyControllerState.FLOW, false, analysis, "Draw Save")
+                return finalizeChoice(drawMove, 100f, AccuracyControllerState.FLOW, false, analysis, "Draw Save", boardFenKey, recordInAccuracy = false)
             }
         }
 
         // 1c. Winning 3-Fold Repetition Guard: when ahead (>= 56% win prob), NEVER throw away a win to 3-fold draw!
-        val activeCandidates = if (recentPositionCounts.isNotEmpty() && bestWinProb >= 0.56f) {
+        val activeCandidates = if (cfg.winningThreefoldGuard && hasValueScores && recentPositionCounts.isNotEmpty() && bestWinProb >= 0.56f) {
             val nonThreefold = candidates.filter { it.repCountAfter < 3 }
             if (nonThreefold.isNotEmpty()) {
                 nonThreefold
             } else {
-                // Every Maia candidate repeats -> pick safest non-repeating legal move
                 val nonRepLegal = legalMoves.firstOrNull { lm ->
                     (recentPositionCounts[board.applyMove(lm).repetitionKey()] ?: 0) < 2
                 }
                 if (nonRepLegal != null) {
-                    return finalizeChoice(nonRepLegal, 92f, AccuracyControllerState.FLOW, false, analysis, "Anti-Repeat")
+                    return finalizeChoice(nonRepLegal, 92f, AccuracyControllerState.FLOW, false, analysis, "Anti-Repeat", boardFenKey, recordInAccuracy = false)
                 }
                 candidates
             }
@@ -468,45 +566,73 @@ class TrueHumanGameSession(
         }
 
         val topPol = activeCandidates.maxByOrNull { it.policy }!!
+
+        // Fix #2: Honor True-Human OFF switch -> Pure Maia-3 Top-1 Policy (no target-accuracy shaping)
+        if (!cfg.enabled) {
+            return finalizeChoice(
+                chosen = topPol.move,
+                moveAcc = topPol.moveAcc,
+                state = AccuracyControllerState.FLOW,
+                followedPlan = topPol.continuesPlan,
+                analysis = analysis,
+                reasonTag = "Maia Pure",
+                fenKey = boardFenKey,
+                recordInAccuracy = false
+            )
+        }
+
         if (topPol.isObviousRecapture && topPol.policy >= 0.55f) {
-            return finalizeChoice(topPol.move, topPol.moveAcc, AccuracyControllerState.FLOW, topPol.continuesPlan, analysis, "Recapture")
+            return finalizeChoice(topPol.move, topPol.moveAcc, AccuracyControllerState.FLOW, topPol.continuesPlan, analysis, "Recapture", boardFenKey, recordInAccuracy = hasValueScores)
         }
 
         // 2. Determine Closed-Loop 4-State Accuracy Controller (FLOW / RELAX / DEEP_RELAX / LOCK_IN)
         val runningAcc = if (moveAccuracies.isEmpty()) effTarget else moveAccuracies.average().toFloat()
         val delta = runningAcc - effTarget
-        val inDecisiveEndgame = bestWinProb >= 0.93f || bestWinProb <= 0.07f
+        val inDecisiveEndgame = hasValueScores && (bestWinProb >= 0.93f || bestWinProb <= 0.07f)
         val complexity = TrueHumanAccuracyEngine.computePositionComplexity(board)
         val isComplexPosition = complexity >= 34
 
+        val sens = cfg.sensitivity
         val state = when {
-            moveAccuracies.size < 2 || inDecisiveEndgame -> AccuracyControllerState.FLOW
-            delta > 6.5f -> AccuracyControllerState.DEEP_RELAX
-            delta > 2.0f -> AccuracyControllerState.RELAX
-            delta < -3.5f -> AccuracyControllerState.LOCK_IN
+            !hasValueScores || moveAccuracies.size < 2 || inDecisiveEndgame -> AccuracyControllerState.FLOW
+            delta > sens.deepRelaxDelta -> AccuracyControllerState.DEEP_RELAX
+            delta > sens.relaxDelta -> AccuracyControllerState.RELAX
+            delta < sens.lockInDelta -> AccuracyControllerState.LOCK_IN
             else -> AccuracyControllerState.FLOW
         }
         lastState = state
 
-        // 3. Hard Zero-Blunder Ceiling (strictly blocks winLoss >= 18.5% or opponent Mate-in-1!)
-        //    Allows natural Inaccuracies (3.6..8.5%) and Mistakes (8.5..18.0%) freely while preventing Blunders.
-        val blunderCeiling = if (cfg.zeroBlunderGuard) 18.5f else 28.0f
-        val plausibleBase = activeCandidates.filter { it.policy >= 0.015f }.ifEmpty { listOf(topPol) }
-        val safePool = plausibleBase.filter { cand ->
-            val isBlunder = cand.winLossPct >= blunderCeiling || cand.allowsOppMate1
+        // 3. Hard Zero-Blunder Ceiling + Manual Min Policy Floor
+        val policyFloor = (cfg.minPolicyFloorPct / 100f).coerceIn(0.01f, 0.12f)
+        val blunderCeiling = if (cfg.zeroBlunderGuard) cfg.blunderCeilingPct else 28.0f
+        val maxMistake = cfg.maxMistakeDepthPct.coerceAtMost((blunderCeiling - 0.5f).coerceAtLeast(8.0f))
+
+        val plausibleBase = activeCandidates.filter { it.policy >= policyFloor }.ifEmpty { listOf(topPol) }
+        // When Value scores exist and Zero-Blunder Guard is ON, only allow Value-verified moves in safePool
+        // so an un-evaluated tail candidate can never sneak past the blunder ceiling!
+        val valueVerifiedBase = if (hasValueScores && cfg.zeroBlunderGuard) {
+            plausibleBase.filter { it.hasValueScore }.ifEmpty { plausibleBase }
+        } else {
+            plausibleBase
+        }
+        val safePool = valueVerifiedBase.filter { cand ->
+            val isBlunder = (cand.hasValueScore && cand.winLossPct >= blunderCeiling) || cand.allowsOppMate1
             !isBlunder
         }.ifEmpty {
-            // If every single candidate is bad, pick the safest non-mate-allowing move
-            listOf(plausibleBase.sortedWith(compareBy<Candidate> { it.allowsOppMate1 }.thenBy { it.winLossPct }).first())
+            listOf(valueVerifiedBase.sortedWith(compareBy<Candidate> { it.allowsOppMate1 }.thenBy { it.winLossPct }).first())
         }
 
-        // 4. Select candidate based on Controller State (Inaccuracy/Mistake powered, ZERO Blunders!)
-        val temp = TrueHumanAccuracyEngine.softmaxTemperatureForAccuracy(cfg.targetAccuracyPct)
+        // 4. Select candidate based on Controller State & Manual/Auto Softmax Temperature
+        val temp = if (cfg.autoTemperature) {
+            TrueHumanAccuracyEngine.softmaxTemperatureForAccuracy(cfg.targetAccuracyPct)
+        } else {
+            cfg.manualTemperature.toDouble()
+        }
+
         val chosen: Candidate = when (state) {
             AccuracyControllerState.DEEP_RELAX -> {
-                // Strongly prefer genuine human Mistakes (8.5..17.8%) — NEVER Blunders (< 18.5%)!
-                val mistakePool = safePool.filter { it.winLossPct in 8.5f..17.8f && it.policy >= 0.015f }
-                val inaccPool = safePool.filter { it.winLossPct in 3.6f..8.5f && it.policy >= 0.015f }
+                val mistakePool = safePool.filter { it.hasValueScore && it.winLossPct in 8.5f..maxMistake && it.policy >= policyFloor }
+                val inaccPool = safePool.filter { it.hasValueScore && it.winLossPct in 3.6f..8.5f && it.policy >= policyFloor }
                 when {
                     mistakePool.isNotEmpty() -> weightedSample(mistakePool, rng) { c ->
                         (c.policy.toDouble() + 0.02) * (if (c.continuesPlan) 1.15 else 1.0)
@@ -514,25 +640,24 @@ class TrueHumanGameSession(
                     inaccPool.isNotEmpty() -> weightedSample(inaccPool, rng) { c ->
                         (c.policy.toDouble() + 0.02) * (if (c.continuesPlan) 1.15 else 1.0)
                     }
-                    else -> samplePureSoftmax(safePool, cfg.archetype, temp * 1.15, rng)
+                    else -> samplePureSoftmax(safePool, cfg.archetype, temp * 1.15, cfg.winningThreefoldGuard, rng)
                 }
             }
 
             AccuracyControllerState.RELAX -> {
-                // In complex positions (or when delta > 4%), pick natural Inaccuracies (3.6..8.5%) & light Mistakes (8.5..13.5%)
-                val upperDrop = if (isComplexPosition || delta > 4.0f) 13.5f else 8.5f
-                val relaxPool = safePool.filter { it.winLossPct in 3.6f..upperDrop && it.policy >= 0.018f }
-                if (relaxPool.isNotEmpty() && (isComplexPosition || delta > 4.0f || rng.nextFloat() < 0.65f)) {
+                val upperDrop = (if (isComplexPosition || delta > sens.relaxDelta + 2.0f) minOf(13.5f, maxMistake) else 8.5f)
+                    .coerceAtLeast(4.5f)
+                val relaxPool = safePool.filter { it.hasValueScore && it.winLossPct in 3.6f..upperDrop && it.policy >= policyFloor }
+                if (relaxPool.isNotEmpty() && (isComplexPosition || delta > sens.relaxDelta + 2.0f || rng.nextFloat() < 0.65f)) {
                     weightedSample(relaxPool, rng) { c ->
                         (c.policy.toDouble() + 0.02) * (if (c.continuesPlan) 1.15 else 1.0)
                     }
                 } else {
-                    samplePureSoftmax(safePool, cfg.archetype, temp * 1.08, rng)
+                    samplePureSoftmax(safePool, cfg.archetype, temp * 1.08, cfg.winningThreefoldGuard, rng)
                 }
             }
 
             AccuracyControllerState.LOCK_IN -> {
-                // Focus like a human who noticed a slip: pick among top-2 safest Maia moves
                 val tightPool = safePool.sortedBy { it.winLossPct }.take(2)
                 weightedSample(tightPool, rng) { c ->
                     var w = (c.policy * 1.4).toDouble() * exp(-c.winLossPct * 0.25)
@@ -542,7 +667,7 @@ class TrueHumanGameSession(
             }
 
             AccuracyControllerState.FLOW -> {
-                samplePureSoftmax(safePool, cfg.archetype, temp, rng)
+                samplePureSoftmax(safePool, cfg.archetype, temp, cfg.winningThreefoldGuard, rng)
             }
         }
 
@@ -558,7 +683,9 @@ class TrueHumanGameSession(
             state = state,
             followedPlan = chosen.continuesPlan,
             analysis = analysis,
-            reasonTag = tag
+            reasonTag = tag,
+            fenKey = boardFenKey,
+            recordInAccuracy = hasValueScores
         )
     }
 
@@ -587,20 +714,21 @@ class TrueHumanGameSession(
     }
 
     /**
-     * Pure Maia-3 Softmax Temperature Sampling over the safe Top-10 human pool.
+     * Pure Maia-3 Softmax Temperature Sampling over the safe human pool.
      * No artificial Top-1 boost — temperature naturally widens/tightens variety to match Target %.
      */
     private fun samplePureSoftmax(
         pool: List<Candidate>,
         archetype: TrueHumanArchetype,
         temperature: Double,
+        avoidWinningRepeat: Boolean,
         rng: Random
     ): Candidate {
         val safeT = temperature.coerceIn(0.65, 1.85)
         return weightedSample(pool, rng) { c ->
             val p = c.policy.toDouble().coerceIn(0.005, 1.0)
             var w = exp(ln(p) / safeT)
-            if (c.repCountAfter >= 2 && c.winProb >= 0.56f) w *= 0.25
+            if (avoidWinningRepeat && c.repCountAfter >= 2 && c.winProb >= 0.56f) w *= 0.25
             if (c.continuesPlan) w *= 1.14
             when (archetype) {
                 TrueHumanArchetype.SOLID_CLUB -> { /* pure balanced distribution */ }
@@ -616,10 +744,7 @@ class TrueHumanGameSession(
     }
 
     /**
-     * Heavy-tailed 3-state human timing:
-     * - REFLEX (0.35-1.2s, or 0.12-0.45s bullet): book, obvious recapture, forced move, or pre-thought plan
-     * - DEEP_SPIKE (7.5-20s, max 2-4 per game): critical complex middlegame decision
-     * - NORMAL_FLOW (1.4-4.6s Log-Normal): natural human cadence
+     * Heavy-tailed 3-state human timing with manual Flow Speed, Deep Spike Budget, and Reflex Cadence.
      */
     fun computeHeavyTailedDelayMs(
         board: ChessBoard,
@@ -634,9 +759,15 @@ class TrueHumanGameSession(
         isBullet: Boolean,
         rng: Random = random
     ): TrueHumanTimingDecision {
-        movesSinceLastSpike++
         val cfg = config.clamped()
-        val speedScale = cfg.archetype.flowSpeedFactor.toDouble()
+        val boardFenKey = normalizeFenKey(board.toFen())
+        val isNewTurnForTiming = boardFenKey.isEmpty() || boardFenKey != lastTimingFenKey
+        if (isNewTurnForTiming) {
+            movesSinceLastSpike++
+            lastTimingFenKey = boardFenKey
+        }
+
+        val speedScale = cfg.archetype.flowSpeedFactor.toDouble() * cfg.flowSpeedMultiplier.toDouble()
         val clockSec = if (ownClockMs > 0L) ownClockMs / 1000.0 else 180.0
 
         // Time-scramble override (< 12s on clock)
@@ -652,8 +783,8 @@ class TrueHumanGameSession(
         if (isReflex) {
             val minMs = if (isBullet) 120.0 else 360.0
             val maxMs = if (isBullet) 460.0 else 1250.0
-            val raw = (minMs + rng.nextDouble() * (maxMs - minMs)) * speedScale
-            val d = raw.toLong().coerceIn(if (isBullet) 95L else 340L, 1800L)
+            val raw = (minMs + rng.nextDouble() * (maxMs - minMs)) * speedScale * cfg.reflexCadence.speedFactor
+            val d = raw.toLong().coerceIn(if (isBullet) 95L else 340L, 2200L)
             val tag = when {
                 isBookMove -> "Book Reflex"
                 isRecapture -> "Recapture"
@@ -663,12 +794,14 @@ class TrueHumanGameSession(
             return TrueHumanTimingDecision(d, tag, "${d}ms · $tag", false)
         }
 
-        // Check for Critical Deep Think Spike (2..4 per game, >= 5 moves apart, non-bullet, >= 28s clock)
+        // Check for Critical Deep Think Spike (honoring manual deepThinkSpikesBudget 0..5)
         val top1P = analysis.maiaTopMoves.getOrNull(0)?.probability ?: 0.5f
         val top2P = analysis.maiaTopMoves.getOrNull(1)?.probability ?: 0.1f
         val closeDecision = (top1P - top2P) < 0.18f && legalMoveCount >= 18
         val canSpike = !isBullet &&
-            deepThinkSpikesUsed < maxSpikesThisGame &&
+            isNewTurnForTiming &&
+            cfg.deepThinkSpikesBudget > 0 &&
+            deepThinkSpikesUsed < cfg.deepThinkSpikesBudget &&
             movesSinceLastSpike >= 5 &&
             (ownClockMs <= 0L || ownClockMs >= 28_000L) &&
             closeDecision
@@ -697,7 +830,7 @@ class TrueHumanGameSession(
         }
         val raw = medianMs * exp(sigma * z) * speedScale * clockScale
         val floor = if (isBullet) 150L else 550L
-        val ceil = if (isBullet) 2200L else 7200L
+        val ceil = if (isBullet) 2400L else 9000L
         val d = raw.toLong().coerceIn(floor, ceil)
         return TrueHumanTimingDecision(d, "Human Flow", "${d}ms · LogNorm", false)
     }
@@ -709,14 +842,22 @@ class TrueHumanGameSession(
         followedPlan: Boolean,
         analysis: AnalysisResult,
         reasonTag: String,
+        fenKey: String,
         recordInAccuracy: Boolean = true
     ): TrueHumanMoveDecision {
         if (recordInAccuracy) {
-            moveAccuracies.add(moveAcc.coerceIn(0f, 100f))
+            val clampedAcc = moveAcc.coerceIn(0f, 100f)
+            // Fix #6: Deduplicate same-FEN re-selections (e.g. slider change or pause/resume mid-turn)
+            if (fenKey.isNotEmpty() && fenKey == lastRecordedFenKey && moveAccuracies.isNotEmpty()) {
+                moveAccuracies[moveAccuracies.lastIndex] = clampedAcc
+            } else {
+                moveAccuracies.add(clampedAcc)
+                if (fenKey.isNotEmpty()) lastRecordedFenKey = fenKey
+            }
         }
         // Store Maia's predicted continuation (skipping our immediate move + opponent's reply) as next-turn plan
         val pv = analysis.pvLine
-        activePlanPvUcis = if (pv.size >= 3) pv.drop(2).take(3) else emptyList()
+        activePlanPvTokens = if (pv.size >= 3) pv.drop(2).take(3) else emptyList()
         val running = if (moveAccuracies.isEmpty()) 100f else moveAccuracies.average().toFloat()
         return TrueHumanMoveDecision(
             move = chosen,
