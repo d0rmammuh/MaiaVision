@@ -9,9 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 internal data class PrewarmStats(
     val fileName: String,
@@ -23,6 +23,8 @@ internal data class PrewarmStats(
 internal data class RootTelemetrySnapshot(
     val isRootAvailable: Boolean = false,
     val deviceTempC: Float = -1f,
+    val batteryTempC: Float = -1f,
+    val thermalSource: String = "SoC",
     val thermalThrottled: Boolean = false,
     val ramTotalMb: Int = 0,
     val ramAvailableMb: Int = 0,
@@ -35,19 +37,33 @@ internal data class RootTelemetrySnapshot(
 )
 
 /**
- * Maia Vision v24.0 — Safe Root & Hardware Performance Manager (Su + Non-Root Fallbacks).
+ * Maia Vision v35.5 — Safe Root & Hardware Performance Manager (Su + Non-Root Fallbacks).
  *
- * Provides safe, reversible performance optimizations with strict Thermal Guard (auto-step-down >= 75°C):
- * 1) Anti-Kill RAM Lock (`oom_score_adj = -500`) to keep large 79M ONNX models alive in RAM.
+ * Provides safe, reversible performance optimizations with Dual Thermal Guard
+ * (auto-step-down at SoC >= 82°C or Battery >= 45°C):
+ * 1) Anti-Kill RAM Lock (`oom_score_adj = -500` with readback verification & resume re-lock).
  * 2) TID-level CPU/I/O Boost (each thread under proc task dir: `renice -n -12`, `taskset` perf cores, `ionice`).
- * 3) Engine-Active Performance Profile (boosts during ONNX inference, reverts on idle).
- * 4) Adaptive Max Refresh Rate (`Display.supportedModes` + root `settings` lock with guaranteed restore).
+ * 3) Engine-Active Performance Profile with 15s idle-hold debounce (zero per-move su fork jitter in Bullet/Blitz).
+ * 4) Adaptive Max Refresh Rate (`preferredDisplayModeId` + `preferredRefreshRate` + integer Hz root lock).
  *
  * Safely no-ops on non-rooted devices without disabling device thermal protection or unsafe overclocking.
  */
 object RootTurboManager {
     private const val TAG = "RootTurboManager"
-    const val THERMAL_THROTTLE_THRESHOLD_C = 75.0f
+    const val THERMAL_THROTTLE_THRESHOLD_C = 82.0f
+    const val BATTERY_THROTTLE_THRESHOLD_C = 45.0f
+    internal const val ENGINE_BOOST_IDLE_HOLD_MS = 15_000L
+
+    private val CPU_ZONE_INCLUDE_TOKENS = listOf(
+        "cpu", "tsens", "soc", "ap_", "ap-", "big", "prime", "silver", "gold",
+        "cluster", "core", "kryo", "oryon", "sdm", "sm8", "mtktscpu", "exynos"
+    )
+    private val CPU_ZONE_EXCLUDE_TOKENS = listOf(
+        "virtual", "trip", "max", "limit", "skin", "quiet", "batt", "chg",
+        "usb", "pa_", "modem", "xo", "ddr", "pmic", "wcn", "camera", "flash",
+        "display", "backlight", "ambient", "board", "shell", "sys-therm", "step",
+        "gpu", "npu", "video", "mdss", "wlan", "bt_"
+    )
 
     @Volatile
     var isRootAvailable: Boolean? = null
@@ -60,6 +76,12 @@ object RootTurboManager {
     @Volatile
     var isCpuBoostCurrentlyApplied: Boolean = false
         private set
+
+    @Volatile
+    private var lastMeasuredSocTempC: Float = -1f
+
+    @Volatile
+    private var lastEngineActiveAtMs: Long = 0L
 
     @Volatile
     private var savedMinRefreshRate: String? = null
@@ -79,8 +101,59 @@ object RootTurboManager {
 
     private val lastPrewarmAtMs = ConcurrentHashMap<String, Long>()
 
-    fun thermalGuardShouldThrottle(tempC: Float): Boolean {
-        return tempC >= THERMAL_THROTTLE_THRESHOLD_C
+    fun thermalGuardShouldThrottle(
+        socTempC: Float,
+        batteryTempC: Float = -1f
+    ): Boolean {
+        val socHot = socTempC > 0f && socTempC >= THERMAL_THROTTLE_THRESHOLD_C
+        val batHot = batteryTempC > 0f && batteryTempC >= BATTERY_THROTTLE_THRESHOLD_C
+        return socHot || batHot
+    }
+
+    internal fun isCpuThermalZoneType(rawType: String): Boolean {
+        val t = rawType.trim().lowercase()
+        if (t.isEmpty()) return false
+        if (CPU_ZONE_EXCLUDE_TOKENS.any { t.contains(it) }) return false
+        return CPU_ZONE_INCLUDE_TOKENS.any { t.contains(it) }
+    }
+
+    internal fun normalizeThermalRaw(raw: Float?): Float? {
+        if (raw == null || raw <= 0f) return null
+        val c = when {
+            raw >= 1000f -> raw / 1000f
+            raw > 125f -> raw / 10f
+            else -> raw
+        }
+        return if (c in 15f..105f) c else null
+    }
+
+    /**
+     * Parses `type|temp` lines from thermal_zone sysfs entries, filters strictly to CPU/SoC zones,
+     * and returns the median temperature to eliminate Snapdragon virtual/trip-point sentinel spikes (e.g. 95°C).
+     */
+    internal fun selectCpuThermalTempC(zoneTypeAndRawTemps: List<Pair<String, Float?>>): Float {
+        val cpuReadings = zoneTypeAndRawTemps
+            .asSequence()
+            .filter { (type, _) -> isCpuThermalZoneType(type) }
+            .mapNotNull { (_, raw) -> normalizeThermalRaw(raw) }
+            .sorted()
+            .toList()
+        if (cpuReadings.isEmpty()) return -1f
+        val mid = cpuReadings.size / 2
+        return if (cpuReadings.size % 2 == 1) {
+            cpuReadings[mid]
+        } else {
+            (cpuReadings[mid - 1] + cpuReadings[mid]) * 0.5f
+        }
+    }
+
+    internal fun shouldRevertIdleEngineBoost(
+        nowMs: Long,
+        lastActiveMs: Long,
+        holdMs: Long = ENGINE_BOOST_IDLE_HOLD_MS
+    ): Boolean {
+        if (lastActiveMs <= 0L) return true
+        return (nowMs - lastActiveMs) >= holdMs
     }
 
     fun resolveMaxRefreshRateHz(display: Display?): Float {
@@ -93,7 +166,8 @@ object RootTurboManager {
     }
 
     /**
-     * Non-root Window refresh rate hint via Display.supportedModes. Works on standard Android 6.0+ devices.
+     * Non-root Window refresh rate hint via Display.supportedModes + preferredRefreshRate.
+     * Setting both preferredDisplayModeId and preferredRefreshRate improves 144Hz lock on ColorOS/OxygenOS panels.
      */
     fun applyWindowPreferredRefreshRate(window: Window?, display: Display?, enableMax: Boolean): Float {
         if (window == null || display == null) return 60f
@@ -104,12 +178,14 @@ object RootTurboManager {
                 val bestMode = display.supportedModes.maxByOrNull { it.refreshRate }
                 if (bestMode != null) {
                     attrs.preferredDisplayModeId = bestMode.modeId
+                    attrs.preferredRefreshRate = bestMode.refreshRate
                     window.attributes = attrs
                     appliedRefreshHz = bestMode.refreshRate
                     return bestMode.refreshRate
                 }
             } else {
                 attrs.preferredDisplayModeId = 0
+                attrs.preferredRefreshRate = 0f
                 window.attributes = attrs
                 appliedRefreshHz = display.refreshRate
             }
@@ -117,6 +193,14 @@ object RootTurboManager {
         } catch (e: Throwable) {
             Log.d(TAG, "preferredDisplayModeId skipped: ${e.message}")
             display.refreshRate
+        }
+    }
+
+    fun readSelfOomScoreAdj(): Int {
+        return try {
+            File("/proc/self/oom_score_adj").readText().trim().toIntOrNull() ?: 0
+        } catch (_: Exception) {
+            0
         }
     }
 
@@ -155,11 +239,7 @@ object RootTurboManager {
         } catch (_: Exception) {
         }
 
-        val oomAdj = try {
-            File("/proc/self/oom_score_adj").readText().trim().toIntOrNull() ?: 0
-        } catch (_: Exception) {
-            0
-        }
+        val oomAdj = readSelfOomScoreAdj()
 
         var maxCpuMhz = 0
         try {
@@ -176,24 +256,42 @@ object RootTurboManager {
         } catch (_: Exception) {
         }
 
-        var tempC = readThermalTempDirect()
-        if (tempC < 0f && rootOk) {
-            val suTemp = runSuCommand(
-                "cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | head -n 12",
-                timeoutMs = 1000L
+        var socTempC = readThermalTempDirect()
+        if (socTempC < 0f && rootOk) {
+            val suOut = runSuCommand(
+                "for z in /sys/class/thermal/thermal_zone*; do " +
+                    "t=\$(cat \"\$z/type\" 2>/dev/null); " +
+                    "v=\$(cat \"\$z/temp\" 2>/dev/null); " +
+                    "[ -n \"\$t\" ] && [ -n \"\$v\" ] && echo \"\$t|\$v\"; " +
+                    "done",
+                timeoutMs = 1200L
             )
-            if (suTemp != null) {
-                tempC = suTemp.lineSequence()
-                    .mapNotNull { normalizeThermalRaw(it.trim().toFloatOrNull()) }
-                    .maxOrNull() ?: -1f
+            if (suOut != null) {
+                val pairs = suOut.lineSequence().mapNotNull { line ->
+                    val sep = line.indexOf('|')
+                    if (sep <= 0) null
+                    else line.substring(0, sep).trim() to line.substring(sep + 1).trim().toFloatOrNull()
+                }.toList()
+                socTempC = selectCpuThermalTempC(pairs)
             }
         }
-        val effectiveTemp = if (tempC > 0f) tempC else batteryTempC
-        val throttled = effectiveTemp > 0f && thermalGuardShouldThrottle(effectiveTemp)
+        if (socTempC > 0f) {
+            lastMeasuredSocTempC = socTempC
+        }
+        val effectiveTemp = if (socTempC > 0f) socTempC else batteryTempC
+        val thermalSource = if (socTempC > 0f) "SoC" else "Battery"
+        val throttled = thermalGuardShouldThrottle(socTempC, batteryTempC)
         thermalGuardTripped = throttled
 
         val boostLabel = when {
-            throttled -> "Thermal Guard (${effectiveTemp.toInt()}°C)"
+            throttled -> {
+                val hotStr = if (socTempC >= THERMAL_THROTTLE_THRESHOLD_C) {
+                    "SoC ${socTempC.toInt()}°C"
+                } else {
+                    "Bat ${batteryTempC.toInt()}°C"
+                }
+                "Thermal Guard ($hotStr)"
+            }
             isCpuBoostCurrentlyApplied -> "Prime TID Boost"
             else -> "Balanced"
         }
@@ -201,6 +299,8 @@ object RootTurboManager {
         RootTelemetrySnapshot(
             isRootAvailable = rootOk,
             deviceTempC = effectiveTemp,
+            batteryTempC = batteryTempC,
+            thermalSource = thermalSource,
             thermalThrottled = throttled,
             ramTotalMb = memTotalMb,
             ramAvailableMb = memAvailMb,
@@ -218,19 +318,21 @@ object RootTurboManager {
             val dir = File("/sys/class/thermal")
             if (!dir.exists() || !dir.isDirectory) return -1f
             val zones = dir.listFiles { f -> f.name.startsWith("thermal_zone") } ?: return -1f
-            zones.take(12).mapNotNull { zone ->
-                val f = File(zone, "temp")
-                if (f.canRead()) normalizeThermalRaw(f.readText().trim().toFloatOrNull()) else null
-            }.maxOrNull() ?: -1f
+            val pairs = zones.mapNotNull { zone ->
+                val typeFile = File(zone, "type")
+                val tempFile = File(zone, "temp")
+                if (typeFile.canRead() && tempFile.canRead()) {
+                    val t = runCatching { typeFile.readText().trim() }.getOrNull() ?: return@mapNotNull null
+                    val v = runCatching { tempFile.readText().trim().toFloatOrNull() }.getOrNull()
+                    t to v
+                } else {
+                    null
+                }
+            }
+            selectCpuThermalTempC(pairs)
         } catch (_: Exception) {
             -1f
         }
-    }
-
-    private fun normalizeThermalRaw(raw: Float?): Float? {
-        if (raw == null || raw <= 0f) return null
-        val c = if (raw > 200f) raw / 1000f else raw
-        return if (c in 10f..115f) c else null
     }
 
     private fun extractKbToMb(line: String): Int {
@@ -243,25 +345,30 @@ object RootTurboManager {
         val pid = Process.myPid()
         val score = if (enabled) -500 else 0
         val res = runSuCommand("echo $score > /proc/$pid/oom_score_adj && cat /proc/$pid/oom_score_adj")
-        val ok = res != null
+        val verifiedScore = res?.trim()?.toIntOrNull() ?: readSelfOomScoreAdj()
+        val ok = if (enabled) verifiedScore <= -400 else verifiedScore >= -100
         applyWebViewRendererLock(enabled)
-        Log.i(TAG, "Anti-Kill RAM lock ($enabled, score=$score): ok=$ok")
+        Log.i(TAG, "Anti-Kill RAM lock ($enabled, target=$score, actual=$verifiedScore): ok=$ok")
         ok
     }
 
     /**
      * TID-level boost over all task threads (`renice -n -12` + `taskset` perf cores + `ionice`),
-     * gated by a 75°C Thermal Guard so devices never overheat or disable vendor thermal throttling.
+     * gated by Dual Thermal Guard (SoC >= 82°C or Battery >= 45°C).
      */
     suspend fun applyCpuPerformanceBoost(
         enabled: Boolean,
         batteryTempC: Float = -1f
     ): Boolean = withContext(Dispatchers.IO) {
         if (!checkRootAvailable()) return@withContext false
-        if (enabled && batteryTempC > 0f && thermalGuardShouldThrottle(batteryTempC)) {
+        if (enabled && thermalGuardShouldThrottle(lastMeasuredSocTempC, batteryTempC)) {
             thermalGuardTripped = true
             if (isCpuBoostCurrentlyApplied) revertCpuBoostInternal()
-            Log.w(TAG, "Thermal Guard active (${batteryTempC}°C >= $THERMAL_THROTTLE_THRESHOLD_C°C): skipping CPU boost")
+            Log.w(
+                TAG,
+                "Thermal Guard active (SoC=${lastMeasuredSocTempC}°C/${THERMAL_THROTTLE_THRESHOLD_C}°C, " +
+                    "Bat=${batteryTempC}°C/${BATTERY_THROTTLE_THRESHOLD_C}°C): skipping CPU boost"
+            )
             return@withContext false
         }
         val pid = Process.myPid()
@@ -289,6 +396,9 @@ object RootTurboManager {
         val res = runSuCommand(cmd, timeoutMs = 2500L)
         val ok = res != null && res.contains("ok")
         isCpuBoostCurrentlyApplied = enabled && ok
+        if (isCpuBoostCurrentlyApplied) {
+            lastEngineActiveAtMs = System.currentTimeMillis()
+        }
         Log.i(TAG, "TID CPU Boost ($enabled, mask=0x$targetMask, nice=$niceVal): ok=$ok")
         ok
     }
@@ -312,8 +422,8 @@ object RootTurboManager {
     }
 
     /**
-     * Engine-Active Profile: applies TID boost only while engine is actively inferring if `engineOnlyMode == true`,
-     * and auto-reverts immediately on idle or Thermal Guard trip.
+     * Engine-Active Profile: applies TID boost while engine is actively inferring if `engineOnlyMode == true`,
+     * and holds the boost for 15s of idle before reverting so Bullet/Blitz moves never pay per-move su fork latency.
      */
     suspend fun applyEngineActiveProfile(
         isAnalyzing: Boolean,
@@ -325,7 +435,15 @@ object RootTurboManager {
             if (isCpuBoostCurrentlyApplied) applyCpuPerformanceBoost(false)
             return
         }
-        val shouldBoostNow = if (engineOnlyMode) isAnalyzing else true
+        val nowMs = System.currentTimeMillis()
+        if (isAnalyzing) {
+            lastEngineActiveAtMs = nowMs
+        }
+        val shouldBoostNow = if (engineOnlyMode) {
+            isAnalyzing || (isCpuBoostCurrentlyApplied && !shouldRevertIdleEngineBoost(nowMs, lastEngineActiveAtMs))
+        } else {
+            true
+        }
         if (shouldBoostNow && !isCpuBoostCurrentlyApplied) {
             applyCpuPerformanceBoost(true, batteryTempC)
         } else if (!shouldBoostNow && isCpuBoostCurrentlyApplied) {
@@ -342,7 +460,8 @@ object RootTurboManager {
         val sp = context?.applicationContext?.getSharedPreferences("maia_turbo_state", android.content.Context.MODE_PRIVATE)
         if (enabled) {
             val safeHz = targetHz.coerceIn(60f, 240f)
-            val hzStr = String.format(Locale.US, "%.1f", safeHz)
+            // Integer Hz string (e.g. "144") is honored reliably by ColorOS/OxygenOS/OnePlus Pad panels.
+            val hzIntStr = safeHz.roundToInt().toString()
             if (!refreshRateLockedByUs) {
                 val prevPersistedLocked = sp?.getBoolean("refresh_locked_by_us", false) == true
                 if (!prevPersistedLocked) {
@@ -358,7 +477,7 @@ object RootTurboManager {
                 }
             }
             val res = runSuCommand(
-                "settings put system peak_refresh_rate $hzStr && settings put system min_refresh_rate $hzStr && echo ok"
+                "settings put system peak_refresh_rate $hzIntStr && settings put system min_refresh_rate $hzIntStr && echo ok"
             )
             val ok = res != null && res.contains("ok")
             if (ok) {
@@ -366,7 +485,7 @@ object RootTurboManager {
                 appliedRefreshHz = safeHz
                 sp?.edit()?.putBoolean("refresh_locked_by_us", true)?.apply()
             }
-            Log.i(TAG, "Adaptive Refresh Lock ON ($hzStr Hz): ok=$ok (saved min=$savedMinRefreshRate, peak=$savedPeakRefreshRate)")
+            Log.i(TAG, "Adaptive Refresh Lock ON ($hzIntStr Hz): ok=$ok (saved min=$savedMinRefreshRate, peak=$savedPeakRefreshRate)")
             ok
         } else {
             restoreRefreshRateIfLocked(context)

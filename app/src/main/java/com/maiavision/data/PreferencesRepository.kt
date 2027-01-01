@@ -1,7 +1,6 @@
 package com.maiavision.data
 
 import android.content.Context
-import android.graphics.Rect
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
@@ -178,12 +177,6 @@ enum class SpeedPreset(
 }
 
 data class OverlayPreferences(
-    val boardLeft: Int = 60,
-    val boardTop: Int = 360,
-    val boardRight: Int = 1020,
-    val boardBottom: Int = 1320,
-    val isCalibrated: Boolean = false,
-    val isBoardFlipped: Boolean = false,
     val maiaElo1: Int = 1500,
     val maiaElo2: Int = 2100,
     val speedPreset: SpeedPreset = SpeedPreset.AUTO,
@@ -204,16 +197,10 @@ data class OverlayPreferences(
     val stealthDotMode: Boolean = false,
     val blunderVibrationEnabled: Boolean = true,
     val blunderShieldEnabled: Boolean = true,
-    val maiaHumanLookahead: Boolean = true,
-    val maiaLookaheadCandidates: Int = 5,
-    val maiaLookaheadPolicyPct: Int = 72,
     val maiaValueScoring: Boolean = true,
-    val maiaModelDownloadUrl: String = "",
-    val classifierModelDownloadUrl: String = "",
     val botPlayMode: BotPlayMode = BotPlayMode.MY_SIDE,
     val botEngineStyle: BotEngineStyle = BotEngineStyle.MAIA_BALANCED,
     val botMoveDelayMs: Int = 1200,
-    val botBlunderGuard: Boolean = true,
     val botHumanVariation: Boolean = true,
     val botAutoStartNewGame: Boolean = true,
     val autoNextMatchMode: AutoNextMatchMode = AutoNextMatchMode.OFF,
@@ -223,7 +210,6 @@ data class OverlayPreferences(
     val blitzTiming: TimeControlTimingProfile = TimeControlTimingProfile.defaultFor(TimeControlBucket.BLITZ),
     val rapidTiming: TimeControlTimingProfile = TimeControlTimingProfile.defaultFor(TimeControlBucket.RAPID),
     val bulletTurboMode: Boolean = false,
-    val botHumanEnhance: Boolean = true,
     val botInstantMoveAnim: Boolean = false,
     val botOpeningBookEnabled: Boolean = true,
     val botOpeningVariety: Boolean = true,
@@ -287,7 +273,6 @@ data class OverlayPreferences(
     val botActiveForEngine: Boolean = false,
     val bulletBotFastPath: Boolean = false
 ) {
-    fun boardRect(): Rect = Rect(boardLeft, boardTop, boardRight, boardBottom)
 
     fun timingProfileFor(bucket: TimeControlBucket): TimeControlTimingProfile = when (bucket) {
         TimeControlBucket.BULLET -> bulletTiming
@@ -299,12 +284,6 @@ data class OverlayPreferences(
 class PreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val BOARD_LEFT = intPreferencesKey("board_left")
-        val BOARD_TOP = intPreferencesKey("board_top")
-        val BOARD_RIGHT = intPreferencesKey("board_right")
-        val BOARD_BOTTOM = intPreferencesKey("board_bottom")
-        val IS_CALIBRATED = booleanPreferencesKey("is_calibrated")
-        val IS_BOARD_FLIPPED = booleanPreferencesKey("is_board_flipped")
         val MAIA_ELO_1 = intPreferencesKey("maia_elo_1")
         val MAIA_ELO_2 = intPreferencesKey("maia_elo_2")
         val SPEED_PRESET = stringPreferencesKey("speed_preset")
@@ -323,20 +302,13 @@ class PreferencesRepository(private val context: Context) {
         val STEALTH_DOT_MODE = booleanPreferencesKey("stealth_dot_mode")
         val BLUNDER_VIBRATION = booleanPreferencesKey("blunder_vibration")
         val BLUNDER_SHIELD = booleanPreferencesKey("blunder_shield")
-        val MAIA_HUMAN_LOOKAHEAD = booleanPreferencesKey("maia_human_lookahead")
-        val MAIA_LOOKAHEAD_CANDIDATES = intPreferencesKey("maia_lookahead_candidates")
-        val MAIA_LOOKAHEAD_POLICY_PCT = intPreferencesKey("maia_lookahead_policy_pct")
         val MAIA_VALUE_SCORING = booleanPreferencesKey("maia_value_scoring")
-        val MAIA_DOWNLOAD_URL = stringPreferencesKey("maia_download_url")
-        val CLASSIFIER_DOWNLOAD_URL = stringPreferencesKey("classifier_download_url")
         val BOT_PLAY_MODE = stringPreferencesKey("bot_play_mode")
         val BOT_ENGINE_STYLE = stringPreferencesKey("bot_engine_style")
         val BOT_MOVE_DELAY_MS = intPreferencesKey("bot_move_delay_ms")
-        val BOT_BLUNDER_GUARD = booleanPreferencesKey("bot_blunder_guard")
         val BOT_HUMAN_VARIATION = booleanPreferencesKey("bot_human_variation")
         val BOT_AUTO_START_NEW_GAME = booleanPreferencesKey("bot_auto_start_new_game")
         val BULLET_TURBO_MODE = booleanPreferencesKey("bullet_turbo_mode")
-        val BOT_HUMAN_ENHANCE = booleanPreferencesKey("bot_human_enhance")
         val BOT_INSTANT_MOVE_ANIM = booleanPreferencesKey("bot_instant_move_anim")
         val BOT_OPENING_BOOK = booleanPreferencesKey("bot_opening_book")
         val BOT_OPENING_VARIETY = booleanPreferencesKey("bot_opening_variety")
@@ -408,12 +380,6 @@ class PreferencesRepository(private val context: Context) {
         .catch { emit(emptyPreferences()) }
         .map { prefs ->
         OverlayPreferences(
-            boardLeft = prefs[Keys.BOARD_LEFT] ?: 60,
-            boardTop = prefs[Keys.BOARD_TOP] ?: 360,
-            boardRight = prefs[Keys.BOARD_RIGHT] ?: 1020,
-            boardBottom = prefs[Keys.BOARD_BOTTOM] ?: 1320,
-            isCalibrated = prefs[Keys.IS_CALIBRATED] ?: false,
-            isBoardFlipped = prefs[Keys.IS_BOARD_FLIPPED] ?: false,
             maiaElo1 = (prefs[Keys.MAIA_ELO_1] ?: 1500).coerceIn(600, 2600),
             maiaElo2 = (prefs[Keys.MAIA_ELO_2] ?: 2100).coerceIn(600, 2600),
             speedPreset = SpeedPreset.fromString(prefs[Keys.SPEED_PRESET]),
@@ -434,16 +400,10 @@ class PreferencesRepository(private val context: Context) {
             stealthDotMode = prefs[Keys.STEALTH_DOT_MODE] ?: false,
             blunderVibrationEnabled = prefs[Keys.BLUNDER_VIBRATION] ?: true,
             blunderShieldEnabled = prefs[Keys.BLUNDER_SHIELD] ?: true,
-            maiaHumanLookahead = prefs[Keys.MAIA_HUMAN_LOOKAHEAD] ?: true,
-            maiaLookaheadCandidates = (prefs[Keys.MAIA_LOOKAHEAD_CANDIDATES] ?: 5).coerceIn(2, 5),
-            maiaLookaheadPolicyPct = (prefs[Keys.MAIA_LOOKAHEAD_POLICY_PCT] ?: 72).coerceIn(40, 90),
             maiaValueScoring = prefs[Keys.MAIA_VALUE_SCORING] ?: true,
-            maiaModelDownloadUrl = prefs[Keys.MAIA_DOWNLOAD_URL] ?: "",
-            classifierModelDownloadUrl = prefs[Keys.CLASSIFIER_DOWNLOAD_URL] ?: "",
             botPlayMode = BotPlayMode.fromString(prefs[Keys.BOT_PLAY_MODE]),
             botEngineStyle = BotEngineStyle.fromString(prefs[Keys.BOT_ENGINE_STYLE]),
             botMoveDelayMs = (prefs[Keys.BOT_MOVE_DELAY_MS] ?: 1200).coerceIn(50, 5000),
-            botBlunderGuard = prefs[Keys.BOT_BLUNDER_GUARD] ?: true,
             botHumanVariation = prefs[Keys.BOT_HUMAN_VARIATION] ?: true,
             botAutoStartNewGame = prefs[Keys.BOT_AUTO_START_NEW_GAME] ?: true,
             autoNextMatchMode = AutoNextMatchMode.fromString(prefs[Keys.AUTO_NEXT_MATCH_MODE]),
@@ -453,7 +413,6 @@ class PreferencesRepository(private val context: Context) {
             blitzTiming = decodeTimingProfile(prefs[Keys.BLITZ_TIMING_JSON], TimeControlBucket.BLITZ),
             rapidTiming = decodeTimingProfile(prefs[Keys.RAPID_TIMING_JSON], TimeControlBucket.RAPID),
             bulletTurboMode = prefs[Keys.BULLET_TURBO_MODE] ?: false,
-            botHumanEnhance = prefs[Keys.BOT_HUMAN_ENHANCE] ?: true,
             botInstantMoveAnim = prefs[Keys.BOT_INSTANT_MOVE_ANIM] ?: false,
             botOpeningBookEnabled = prefs[Keys.BOT_OPENING_BOOK] ?: true,
             botOpeningVariety = prefs[Keys.BOT_OPENING_VARIETY] ?: true,
@@ -516,21 +475,6 @@ class PreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun saveBoardCalibration(rect: Rect, isFlipped: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.BOARD_LEFT] = rect.left
-            prefs[Keys.BOARD_TOP] = rect.top
-            prefs[Keys.BOARD_RIGHT] = rect.right
-            prefs[Keys.BOARD_BOTTOM] = rect.bottom
-            prefs[Keys.IS_CALIBRATED] = true
-            prefs[Keys.IS_BOARD_FLIPPED] = isFlipped
-        }
-    }
-
-    suspend fun setBoardFlipped(flipped: Boolean) {
-        context.dataStore.edit { it[Keys.IS_BOARD_FLIPPED] = flipped }
-    }
-
     suspend fun setMaiaElos(elo1: Int, elo2: Int) {
         context.dataStore.edit { prefs ->
             prefs[Keys.MAIA_ELO_1] = elo1.coerceIn(600, 2600)
@@ -571,9 +515,6 @@ class PreferencesRepository(private val context: Context) {
         stealthDotMode: Boolean? = null,
         blunderVibrationEnabled: Boolean? = null,
         blunderShieldEnabled: Boolean? = null,
-        maiaHumanLookahead: Boolean? = null,
-        maiaLookaheadCandidates: Int? = null,
-        maiaLookaheadPolicyPct: Int? = null,
         maiaValueScoring: Boolean? = null,
         batterySaverAnimations: Boolean? = null,
         showMoveTrailRipple: Boolean? = null,
@@ -630,9 +571,6 @@ class PreferencesRepository(private val context: Context) {
             stealthDotMode?.let { prefs[Keys.STEALTH_DOT_MODE] = it }
             blunderVibrationEnabled?.let { prefs[Keys.BLUNDER_VIBRATION] = it }
             blunderShieldEnabled?.let { prefs[Keys.BLUNDER_SHIELD] = it }
-            maiaHumanLookahead?.let { prefs[Keys.MAIA_HUMAN_LOOKAHEAD] = it }
-            maiaLookaheadCandidates?.let { prefs[Keys.MAIA_LOOKAHEAD_CANDIDATES] = it.coerceIn(2, 5) }
-            maiaLookaheadPolicyPct?.let { prefs[Keys.MAIA_LOOKAHEAD_POLICY_PCT] = it.coerceIn(40, 90) }
             maiaValueScoring?.let { prefs[Keys.MAIA_VALUE_SCORING] = it }
             batterySaverAnimations?.let { prefs[Keys.BATTERY_SAVER_ANIMATIONS] = it }
             showMoveTrailRipple?.let { prefs[Keys.SHOW_MOVE_TRAIL_RIPPLE] = it }
@@ -686,7 +624,6 @@ class PreferencesRepository(private val context: Context) {
         botPlayMode: BotPlayMode? = null,
         botEngineStyle: BotEngineStyle? = null,
         botMoveDelayMs: Int? = null,
-        botBlunderGuard: Boolean? = null,
         botHumanVariation: Boolean? = null,
         botAutoStartNewGame: Boolean? = null,
         autoNextMatchMode: AutoNextMatchMode? = null,
@@ -696,7 +633,6 @@ class PreferencesRepository(private val context: Context) {
         blitzTiming: TimeControlTimingProfile? = null,
         rapidTiming: TimeControlTimingProfile? = null,
         bulletTurboMode: Boolean? = null,
-        botHumanEnhance: Boolean? = null,
         botInstantMoveAnim: Boolean? = null,
         botOpeningBookEnabled: Boolean? = null,
         botOpeningVariety: Boolean? = null,
@@ -716,7 +652,6 @@ class PreferencesRepository(private val context: Context) {
             botPlayMode?.let { prefs[Keys.BOT_PLAY_MODE] = it.name }
             botEngineStyle?.let { prefs[Keys.BOT_ENGINE_STYLE] = it.name }
             botMoveDelayMs?.let { prefs[Keys.BOT_MOVE_DELAY_MS] = it.coerceIn(50, 5000) }
-            botBlunderGuard?.let { prefs[Keys.BOT_BLUNDER_GUARD] = it }
             botHumanVariation?.let { prefs[Keys.BOT_HUMAN_VARIATION] = it }
             botAutoStartNewGame?.let { prefs[Keys.BOT_AUTO_START_NEW_GAME] = it }
             autoNextMatchMode?.let { prefs[Keys.AUTO_NEXT_MATCH_MODE] = it.name }
@@ -726,7 +661,6 @@ class PreferencesRepository(private val context: Context) {
             blitzTiming?.let { prefs[Keys.BLITZ_TIMING_JSON] = encodeTimingProfile(it.sanitized()) }
             rapidTiming?.let { prefs[Keys.RAPID_TIMING_JSON] = encodeTimingProfile(it.sanitized()) }
             bulletTurboMode?.let { prefs[Keys.BULLET_TURBO_MODE] = it }
-            botHumanEnhance?.let { prefs[Keys.BOT_HUMAN_ENHANCE] = it }
             botInstantMoveAnim?.let { prefs[Keys.BOT_INSTANT_MOVE_ANIM] = it }
             botOpeningBookEnabled?.let { prefs[Keys.BOT_OPENING_BOOK] = it }
             botOpeningVariety?.let { prefs[Keys.BOT_OPENING_VARIETY] = it }
@@ -749,7 +683,6 @@ class PreferencesRepository(private val context: Context) {
             botPlayMode = config.botPlayMode,
             botEngineStyle = config.botEngineStyle,
             botMoveDelayMs = config.botMoveDelayMs,
-            botBlunderGuard = config.botBlunderGuard,
             botHumanVariation = config.botHumanVariation,
             botAutoStartNewGame = config.botAutoStartNewGame,
             autoNextMatchMode = config.autoNextMatchMode,
@@ -759,7 +692,6 @@ class PreferencesRepository(private val context: Context) {
             blitzTiming = config.blitzTiming,
             rapidTiming = config.rapidTiming,
             bulletTurboMode = config.bulletTurboMode,
-            botHumanEnhance = config.botHumanEnhance,
             botInstantMoveAnim = config.botInstantMoveAnim,
             botOpeningBookEnabled = config.botOpeningBookEnabled,
             botOpeningVariety = config.botOpeningVariety,
@@ -825,22 +757,6 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setKeepScreenOnMode(mode: KeepScreenOnMode) {
         context.dataStore.edit { it[Keys.KEEP_SCREEN_ON_MODE] = mode.name }
-    }
-
-    suspend fun setDownloadUrls(maiaUrl: String, classifierUrl: String) {
-        fun cleanHttps(value: String): String {
-            val trimmed = value.trim()
-            require(trimmed.isEmpty() || trimmed.startsWith("https://", ignoreCase = true)) {
-                "Model download URLs must use HTTPS"
-            }
-            return trimmed
-        }
-        val cleanMaia = cleanHttps(maiaUrl)
-        val cleanClassifier = cleanHttps(classifierUrl)
-        context.dataStore.edit { prefs ->
-            prefs[Keys.MAIA_DOWNLOAD_URL] = cleanMaia
-            prefs[Keys.CLASSIFIER_DOWNLOAD_URL] = cleanClassifier
-        }
     }
 
     /**

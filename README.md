@@ -2,9 +2,17 @@
 
 **Maia Vision** (`com.maiavision`) is a native Android (Kotlin + Jetpack Compose) Chess AI Studio for **Chess.com** and **Lichess.org** powered by **Maia-3 ONNX** and **Native ARM64 Stockfish 17 + Rust Bitboard Core** inside a Liquid Glass interface.
 
-> **Latest Release:** `v35.4` • **Author:** `@Dormammuh`
+> **Latest Release:** `v35.5` • **Author:** `@Dormammuh`
 
 ## Key Features
+
+- **v35.5 — Root Turbo & Thermal Sensor Fixes, Deep Dead-Code Purge & Bullet/Blitz Performance**
+  - **Accurate CPU/SoC Thermal Reading (`RootTurboManager.kt`):** Replaced raw `.maxOrNull()` over unfiltered thermal zones (which picked up Snapdragon `95°C` virtual/trip-point zones on tablets like OnePlus Pad 4) with a `thermal_zone*/type`-filtered **CPU/SoC median reader** plus proper millidegree/decidegree normalization.
+  - **Dual Thermal Guard (`82°C SoC / 45°C Battery`):** Replaced the single mismatched `75°C` check with calibrated dual thresholds (`SoC >= 82°C` or `Battery >= 45°C`), non-clipping `Thermal Guard` status badge, and live `SoC + Battery` temperature telemetry.
+  - **Reliable Anti-Kill OOM Lock & 144Hz Refresh Lock:** Added `oom_score_adj` readback verification and automatic `onResume` / telemetry-refresh re-lock (countering Android 12–15 AMS resets to `0`), plus integer Hz (`144`) root settings + `preferredRefreshRate` & `preferredDisplayModeId` with `applicationContext` persistence on resume.
+  - **Zero Per-Move `su` Fork Jitter:** Added a `15s` idle-hold debounce to `Engine-Active Profile` so Bullet/Blitz games boost once instead of forking `su -c` twice per move, and visually linked the toggle description to `Prime-Core CPU Boost`.
+  - **Deep Dead-Code & Unused-File Purge:** Deleted unused `BotProfiles.kt` (155 lines) and removed 13 dead `OverlayPreferences` fields, dead calibration/download methods, dead `onApplyBotPreset` / `onToggleBotBlunderGuard` / `onToggleBotHumanEnhance` plumbing, and the obsolete `·2p` HUD pill tag.
+  - **Bullet & Blitz Main-Thread Offload:** Moved `TacticalScanner` and `BoardInsightsAnalyzer` scans off the main UI thread onto `Dispatchers.Default` with FEN staleness checks, and slimmed `EngineCoordinator.buildCacheKey` for higher ponder cache hit rates.
 
 - **v35.4 — Per-Control `i` Guides, Top-First Bot Control & Clean 6-Group Bot Tab Layout**
   - **Individual `i` Info Buttons on Every Control:** Replaced the single grouped guide dump with a dedicated inline `i` button in the corner of every slider, selector, and toggle (expanding detailed bilingual `EN / বাংলা` guidance and exact game-situation values directly underneath that control).

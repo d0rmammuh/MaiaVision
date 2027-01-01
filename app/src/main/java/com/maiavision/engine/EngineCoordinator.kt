@@ -195,12 +195,9 @@ class EngineCoordinator(
             return "$boardPart|$slotKey|${prefs.maiaElo1}|$effectiveElo2|" +
                 "$oppBucket|$isTimeScramble|$historyKey|" +
                 "${prefs.bulletBotFastPath}|${prefs.bulletTurboMode}|${prefs.speedPreset.name}|" +
-                "${prefs.blunderShieldEnabled}|${prefs.botBlunderGuard}|${prefs.botActiveForEngine}|" +
-                "${prefs.maiaHumanLookahead}|${prefs.maiaLookaheadCandidates}|" +
-                "${prefs.maiaLookaheadPolicyPct}|${prefs.maiaValueScoring}|${prefs.botHumanEnhance}|" +
-                "${prefs.humanAccuracyGovernor}|${prefs.botEngineStyle.name}|" +
-                "${prefs.humanAccuracyBiasPct}|${prefs.humanRealismIntensityPct}|" +
-                "${prefs.dualEloConsensusEnabled}|${prefs.openingBookMode}|${prefs.eloScaledBookDepth}"
+                "${prefs.blunderShieldEnabled}|${prefs.botActiveForEngine}|" +
+                "${prefs.maiaValueScoring}|${prefs.humanAccuracyGovernor}|${prefs.botEngineStyle.name}|" +
+                "${prefs.dualEloConsensusEnabled}"
         }
     }
 
@@ -632,12 +629,7 @@ class EngineCoordinator(
         val premovePrefs = prefs.copy(
             botActiveForEngine = true,
             bulletBotFastPath = false,
-            maiaValueScoring = prefs.maiaValueScoring,
-            maiaLookaheadCandidates = if (bulletLike) {
-                prefs.maiaLookaheadCandidates.coerceIn(2, 3)
-            } else {
-                prefs.maiaLookaheadCandidates.coerceIn(2, 5)
-            }
+            maiaValueScoring = prefs.maiaValueScoring
         )
         selectedTriggers.mapNotNull { oppRec ->
             val afterOpp = runCatching { board.applyMove(oppRec.move) }.getOrNull() ?: return@mapNotNull null

@@ -313,19 +313,14 @@ internal fun ProSettingsDrawer(
     onSelectBotEngineStyle: (BotEngineStyle) -> Unit,
     onBotDelayChange: (Int) -> Unit,
     onBotDelayCommit: () -> Unit,
-    onToggleBotBlunderGuard: () -> Unit,
     onToggleBotHumanVariation: () -> Unit,
     onToggleBotAutoStartNewGame: () -> Unit,
     onPlayBestMoveNow: () -> Unit,
     onToggleBulletTurbo: () -> Unit,
-    onToggleBotHumanEnhance: () -> Unit,
     onToggleBotInstantAnim: () -> Unit,
     onToggleBotOpeningBook: () -> Unit,
     onToggleBotOpeningVariety: () -> Unit,
     onToggleBotHumanTimeManagement: () -> Unit,
-    onApplyBotPreset: (String) -> Unit,
-    onSaveCustomBotPreset: (String) -> Unit,
-    onDeleteCustomBotPreset: (String) -> Unit,
     onResetBotSettings: () -> Unit,
     onSetTrapTendency: (Int) -> Unit,
     onToggleCandidatesPill: () -> Unit,
@@ -736,13 +731,11 @@ internal fun ProSettingsDrawer(
                                 onSelectBotEngineStyle = onSelectBotEngineStyle,
                                 onBotDelayChange = onBotDelayChange,
                                 onBotDelayCommit = onBotDelayCommit,
-                                onToggleBotBlunderGuard = onToggleBotBlunderGuard,
-                                onToggleBotHumanVariation = onToggleBotHumanVariation,
+                                                onToggleBotHumanVariation = onToggleBotHumanVariation,
                                 onToggleBotAutoStartNewGame = onToggleBotAutoStartNewGame,
                                 onPlayBestMoveNow = onPlayBestMoveNow,
                                 onToggleBulletTurbo = onToggleBulletTurbo,
-                                onToggleBotHumanEnhance = onToggleBotHumanEnhance,
-                                onToggleBotInstantAnim = onToggleBotInstantAnim,
+                                                onToggleBotInstantAnim = onToggleBotInstantAnim,
                                 onToggleBotOpeningVariety = onToggleBotOpeningVariety,
                                 onToggleBotHumanTimeManagement = onToggleBotHumanTimeManagement,
                                 onResetBotSettings = onResetBotSettings,
@@ -1984,7 +1977,7 @@ private fun LazyListScope.proEngineTabItems(
                 checked = state.prefs.blunderShieldEnabled,
                 onToggle = {
                     onTogglePref { p ->
-                        p.copy(blunderShieldEnabled = !p.blunderShieldEnabled, botBlunderGuard = false)
+                        p.copy(blunderShieldEnabled = !p.blunderShieldEnabled)
                     }
                 }
             )
@@ -2309,7 +2302,7 @@ private fun LazyListScope.proRootTurboItems(
                 )
                 if (telemetry.thermalThrottled) {
                     MvBadge(
-                        text = if (bn) "থার্মাল গার্ড সক্রিয়" else "Thermal Guard Active",
+                        text = if (bn) "থার্মাল গার্ড" else "Thermal Guard",
                         color = pal.danger
                     )
                 }
@@ -2345,13 +2338,14 @@ private fun LazyListScope.proRootTurboItems(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val batSuffix = if (telemetry.batteryTempC > 0f) " · Bat ${telemetry.batteryTempC.toInt()}°C" else ""
             RootMetricTile(
                 label = AppStrings.t(bn, "Thermal Sensor"),
                 value = if (telemetry.deviceTempC > 0f) "${telemetry.deviceTempC.toInt()}°C" else "--°C",
                 sub = if (telemetry.thermalThrottled) {
-                    if (bn) "সুরক্ষা সীমা >=75°C" else "Throttled >=75°C"
+                    if (bn) "থ্রটল্ড >=82°C$batSuffix" else "Throttled >=82°C$batSuffix"
                 } else {
-                    if (bn) "নিরাপদ (<75°C)" else "Safe (<75°C)"
+                    "${telemetry.thermalSource}$batSuffix · ${if (bn) "নিরাপদ" else "Safe"}"
                 },
                 accent = if (telemetry.thermalThrottled) pal.danger else pal.success,
                 modifier = Modifier.weight(1f)
@@ -2427,7 +2421,7 @@ private fun LazyListScope.proRootTurboItems(
             iconTint = if (rootAvailable == false) pal.textMuted else pal.primary,
             checked = cpuBoost,
             guide = SettingGuideInfo(
-                howItWorks = "প্রতিটি থ্রেডের TID-এ taskset + renice -n -12 + ionice দিয়ে ONNX ইনফারেন্স দ্রুত করে। ৭৫°C ছাড়ালে Thermal Guard অটো-বন্ধ করে।",
+                howItWorks = "প্রতিটি থ্রেডের TID-এ taskset + renice -n -12 + ionice দিয়ে ONNX ইনফারেন্স দ্রুত করে। SoC ৮২°C বা ব্যাটারি ৪৫°C ছাড়ালে Thermal Guard অটো-বন্ধ করে।",
                 bestSetting = "বুলেট গেমে দ্রুত ইনফারেন্সের জন্য ON রাখুন।",
                 avoidSetting = "ব্যাটারি সেভ করতে চাইলে Engine-Active মোড চালু রাখুন।"
             ),
@@ -2436,12 +2430,16 @@ private fun LazyListScope.proRootTurboItems(
         ProRowDivider()
         ProSettingRow(
             title = "Engine-Active Profile",
-            description = "Boost CPU only while analyzing; stock priority when idle",
+            description = if (cpuBoost) {
+                "Boost CPU while analyzing (15s idle-hold for Bullet/Blitz)"
+            } else {
+                "Requires Prime-Core CPU Boost ON to take effect"
+            },
             icon = Icons.Rounded.Eco,
-            iconTint = pal.secondary,
+            iconTint = if (cpuBoost) pal.secondary else pal.textMuted,
             checked = engineProfileOnly,
             guide = SettingGuideInfo(
-                howItWorks = "শুধুমাত্র ONNX মডেল বিশ্লেষণ চলাকালে CPU Boost চালায় এবং ইঞ্জিন অলস হলে সাথে সাথে স্বাভাবিক প্রোফাইলে ফেরত নেয়।",
+                howItWorks = "Prime-Core CPU Boost চালু থাকলে শুধুমাত্র ONNX বিশ্লেষণের সময় বুস্ট রাখে এবং ১৫ সেকেন্ড অলস থাকলে স্বাভাবিক মোডে ফেরত নেয় (প্রতি চালে su ফর্ক জ্যাম হয় না)।",
                 bestSetting = "তাপ ও ব্যাটারি বাঁচাতে ON রাখুন।",
                 avoidSetting = "সবসময় ফুল স্পিড চাইলে OFF রাখুন।"
             ),
@@ -2481,9 +2479,9 @@ private fun LazyListScope.proRootTurboItems(
                     modifier = Modifier.size(17.dp).padding(top = 1.dp)
                 )
                 val policyTxt = if (bn) {
-                    "নিরাপত্তা নীতি: Thermal Protection কখনো বন্ধ করা হয় না (৭৫°C+ হলে অটো ডাউন-স্কেল), কোনো Overclock/Voltage পরিবর্তন করা হয় না, এবং অ্যাপ Pause/Exit হলে সব Boost স্বয়ংক্রিয়ভাবে Rollback হয়।"
+                    "নিরাপত্তা নীতি: Thermal Protection কখনো বন্ধ করা হয় না (SoC ৮২°C+ বা ব্যাটারি ৪৫°C+ হলে অটো ডাউন-স্কেল), কোনো Overclock/Voltage পরিবর্তন করা হয় না, এবং অ্যাপ Pause/Exit হলে সব Boost স্বয়ংক্রিয়ভাবে Rollback হয়।"
                 } else {
-                    "Safety Policy: Vendor thermal protection is never disabled (auto-steps down at >=75°C). No unsafe overclocking is used, and pausing or exiting automatically rolls back TID priority and display refresh."
+                    "Safety Policy: Vendor thermal protection is never disabled (auto-steps down at SoC >=82°C or Battery >=45°C). No unsafe overclocking is used, and pausing or exiting automatically rolls back TID priority and display refresh."
                 }
                 Text(
                     text = policyTxt,
@@ -3677,12 +3675,10 @@ private fun LazyListScope.proBotTabItems(
     onSelectBotEngineStyle: (BotEngineStyle) -> Unit,
     onBotDelayChange: (Int) -> Unit,
     onBotDelayCommit: () -> Unit,
-    onToggleBotBlunderGuard: () -> Unit,
     onToggleBotHumanVariation: () -> Unit,
     onToggleBotAutoStartNewGame: () -> Unit,
     onPlayBestMoveNow: () -> Unit,
     onToggleBulletTurbo: () -> Unit,
-    onToggleBotHumanEnhance: () -> Unit,
     onToggleBotInstantAnim: () -> Unit,
     onToggleBotOpeningVariety: () -> Unit,
     onToggleBotHumanTimeManagement: () -> Unit,

@@ -320,7 +320,6 @@ internal fun MaiaCommandPillV2(
     panelMode: FloatingPanelMode = FloatingPanelMode.EXPANDED,
     hudGlassOpacity: Float = 0.94f,
     whiteWinPct: Int = 50,
-    lookaheadActive: Boolean = false,
     onExpandFromMini: () -> Unit = {}
 ) {
     val pal = LocalMvPalette.current
@@ -344,10 +343,7 @@ internal fun MaiaCommandPillV2(
     val engineSub = when {
         isSwitchingModel -> AppStrings.t(isBn, "Loading")
         !maiaDiagnostics.isLoaded -> AppStrings.t(isBn, "No Model")
-        maiaDiagnostics.lastInferenceMs > 0L -> {
-            val plyTag = if (lookaheadActive) "·2p" else ""
-            "${maiaDiagnostics.lastInferenceMs}ms$plyTag"
-        }
+        maiaDiagnostics.lastInferenceMs > 0L -> "${maiaDiagnostics.lastInferenceMs}ms"
         else -> AppStrings.t(isBn, "Ready")
     }
     val cleanEvalText = evalScore.replace("⚠", "").trim().ifEmpty { "0.0" }

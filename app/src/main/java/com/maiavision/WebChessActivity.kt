@@ -165,6 +165,7 @@ class WebChessActivity : ComponentActivity() {
     private var gameInitialClockSec: Int = 0
     private var lastMateAlertFen: String = ""
     private var lastDangerAlertFen: String = ""
+    private var tacticalScanJob: Job? = null
     @Volatile private var soundAlertsEnabled: Boolean = true
     @Volatile private var showPassedPawns: Boolean = true
     @Volatile private var dockedPanelMode: Boolean = false
@@ -465,7 +466,6 @@ class WebChessActivity : ComponentActivity() {
         trapTendency = studioSp.getInt("trap_tendency", 50).coerceIn(0, 100)
         val initialCandidatesPill = studioSp.getBoolean("candidates_pill", true)
         val initialUiLanguageBn = studioSp.getBoolean("ui_language_bn", false)
-        val initialCustomProfiles = BotProfiles.loadCustom(studioSp)
         val savedDockX = studioSp.getFloat("dock_offset_x", 0f)
         val savedDockY = studioSp.getFloat("dock_offset_y", 0f)
         val savedPanelX = studioSp.getFloat("panel_offset_x", 0f)
@@ -548,7 +548,6 @@ class WebChessActivity : ComponentActivity() {
             rootRefresh144 = rootRefresh144,
             rootEngineProfileOnly = rootEngineProfileOnly,
             uiLanguageBn = initialUiLanguageBn,
-            customBotProfiles = initialCustomProfiles,
             trapTendency = trapTendency,
             candidatesPill = initialCandidatesPill,
             savedDisplayProfileIds = savedDisplaySlots
@@ -696,7 +695,7 @@ class WebChessActivity : ComponentActivity() {
                         onElo1Change = { elo ->
                             userModifiedPrefsBeforeInitialLoad = true
                             currentPrefs = currentPrefs.copy(maiaElo1 = elo)
-                            hudState = hudState.copy(prefs = currentPrefs, activeBotPresetId = "")
+                            hudState = hudState.copy(prefs = currentPrefs)
                             updateHudFromAnalysis(lastAnalysis)
                             markLiveAdapted(botUiText("Master ELO $elo", "মাস্টার ELO $elo"))
                             scheduleLiveTuningAdaptation(
@@ -797,31 +796,17 @@ class WebChessActivity : ComponentActivity() {
                                     )
                                 }
                             }
-                            val engineChanged = before.maiaHumanLookahead != updated.maiaHumanLookahead ||
-                                before.maiaLookaheadCandidates != updated.maiaLookaheadCandidates ||
-                                before.maiaLookaheadPolicyPct != updated.maiaLookaheadPolicyPct ||
-                                before.maiaValueScoring != updated.maiaValueScoring ||
+                            val engineChanged = before.maiaValueScoring != updated.maiaValueScoring ||
                                 before.blunderShieldEnabled != updated.blunderShieldEnabled ||
-                                before.botBlunderGuard != updated.botBlunderGuard ||
                                 before.dualEloConsensusEnabled != updated.dualEloConsensusEnabled
-                            if (before.botBlunderGuard != updated.botBlunderGuard) {
-                                lifecycleScope.launch {
-                                    prefsRepo.setBotConfig(botBlunderGuard = updated.botBlunderGuard)
-                                }
-                            }
                             if (engineChanged) {
-                                val sliderChanged = before.maiaLookaheadCandidates != updated.maiaLookaheadCandidates ||
-                                    before.maiaLookaheadPolicyPct != updated.maiaLookaheadPolicyPct
                                 markLiveAdapted(
-                                    botUiText(
-                                        "Engine tuning (${updated.maiaLookaheadCandidates}c · ${updated.maiaLookaheadPolicyPct}% Pol)",
-                                        "ইঞ্জিন টিউন (${updated.maiaLookaheadCandidates}c · ${updated.maiaLookaheadPolicyPct}% Pol)"
-                                    )
+                                    botUiText("Engine tuning updated", "ইঞ্জিন টিউন আপডেট হয়েছে")
                                 )
                                 scheduleLiveTuningAdaptation(
                                     reanalyze = true,
                                     forceRefreshEngine = true,
-                                    debounceMs = if (sliderChanged) 150L else 0L
+                                    debounceMs = 0L
                                 )
                             }
                         },
@@ -918,12 +903,6 @@ class WebChessActivity : ComponentActivity() {
                         onBotDelayCommit = {
                             scheduleLiveTuningAdaptation(reanalyze = false, persistBot = true, debounceMs = 0L)
                         },
-                        onToggleBotBlunderGuard = {
-                            val next = !currentPrefs.botBlunderGuard
-                            updateBotPrefs { it.copy(botBlunderGuard = next) }
-                            markLiveAdapted(botUiText("Blunder Guard ${if (next) "ON" else "OFF"}", "ব্লান্ডার গার্ড ${if (next) "চালু" else "বন্ধ"}"))
-                            scheduleLiveTuningAdaptation(reanalyze = true, forceRefreshEngine = true, debounceMs = 0L)
-                        },
                         onToggleBotHumanVariation = {
                             val next = !currentPrefs.botHumanVariation
                             updateBotPrefs { it.copy(botHumanVariation = next) }
@@ -935,12 +914,6 @@ class WebChessActivity : ComponentActivity() {
                         },
                         onPlayBestMoveNow = { playBestMoveNow() },
                         onToggleBulletTurbo = { toggleBulletTurbo() },
-                        onToggleBotHumanEnhance = {
-                            val next = !currentPrefs.botHumanEnhance
-                            updateBotPrefs { it.copy(botHumanEnhance = next) }
-                            markLiveAdapted(botUiText("Lookahead Blend ${if (next) "ON" else "OFF"}", "লুকঅ্যাহেড ব্লেন্ড ${if (next) "চালু" else "বন্ধ"}"))
-                            scheduleLiveTuningAdaptation(reanalyze = true, forceRefreshEngine = true, debounceMs = 0L)
-                        },
                         onToggleBotInstantAnim = {
                             val next = !currentPrefs.botInstantMoveAnim
                             updateBotPrefs { it.copy(botInstantMoveAnim = next) }
@@ -968,9 +941,6 @@ class WebChessActivity : ComponentActivity() {
                             markLiveAdapted(botUiText("Smart Timing ${if (next) "ON" else "OFF"}", "স্মার্ট টাইমিং ${if (next) "চালু" else "বন্ধ"}"))
                             scheduleLiveTuningAdaptation(reanalyze = false, debounceMs = 0L)
                         },
-                        onApplyBotPreset = { presetId -> applyBotPreset(presetId) },
-                        onSaveCustomBotPreset = { name -> saveCustomBotPreset(name) },
-                        onDeleteCustomBotPreset = { presetId -> deleteCustomBotPreset(presetId) },
                         onResetBotSettings = { resetBotSettingsToDefault() },
                         onSetTrapTendency = { value ->
                             val v = value.coerceIn(0, 100)
@@ -2853,9 +2823,6 @@ class WebChessActivity : ComponentActivity() {
                 stealthDotMode = snapshot.stealthDotMode,
                 blunderVibrationEnabled = snapshot.blunderVibrationEnabled,
                 blunderShieldEnabled = snapshot.blunderShieldEnabled,
-                maiaHumanLookahead = snapshot.maiaHumanLookahead,
-                maiaLookaheadCandidates = snapshot.maiaLookaheadCandidates,
-                maiaLookaheadPolicyPct = snapshot.maiaLookaheadPolicyPct,
                 maiaValueScoring = snapshot.maiaValueScoring,
                 batterySaverAnimations = snapshot.batterySaverAnimations,
                 showMoveTrailRipple = snapshot.showMoveTrailRipple,
@@ -2948,15 +2915,6 @@ class WebChessActivity : ComponentActivity() {
             "maia" -> {
                 cycleNextInstalledSlot()
             }
-            "lookahead" -> {
-                val next = !currentPrefs.maiaHumanLookahead
-                currentPrefs = currentPrefs.copy(maiaHumanLookahead = next)
-                hudState = hudState.copy(prefs = currentPrefs)
-                persistVisibilityAndRedraw()
-                updateHudFromAnalysis(lastAnalysis)
-                restartBotTurnWithCurrentSettings(reanalyze = true)
-                Toast.makeText(this, botUiText("2-Ply Lookahead: ${if (next) "ON" else "OFF"}", "2-Ply লুকঅ্যাহেড: ${if (next) "চালু" else "বন্ধ"}"), Toast.LENGTH_SHORT).show()
-            }
             "governor" -> {
                 val next = !currentPrefs.humanAccuracyGovernor
                 updateBotPrefs { it.copy(humanAccuracyGovernor = next) }
@@ -3022,7 +2980,7 @@ class WebChessActivity : ComponentActivity() {
         val nextElo = (currentPrefs.maiaElo1 + delta).coerceIn(600, 2600)
         if (nextElo == currentPrefs.maiaElo1) return
         currentPrefs = currentPrefs.copy(maiaElo1 = nextElo)
-        hudState = hudState.copy(prefs = currentPrefs, activeBotPresetId = "")
+        hudState = hudState.copy(prefs = currentPrefs)
         updateHudFromAnalysis(lastAnalysis)
         markLiveAdapted(botUiText("Master ELO $nextElo", "মাস্টার ELO $nextElo"))
         scheduleLiveTuningAdaptation(
@@ -3037,9 +2995,6 @@ class WebChessActivity : ComponentActivity() {
         val updated = when (mode) {
             "ultra_human" -> currentPrefs.copy(
                 botEngineStyle = BotEngineStyle.MAIA_HUMAN,
-                maiaHumanLookahead = true,
-                maiaLookaheadCandidates = 5,
-                maiaLookaheadPolicyPct = 80,
                 humanAccuracyGovernor = true,
                 botHumanTimeManagement = true,
                 botHumanVariation = true,
@@ -3053,9 +3008,6 @@ class WebChessActivity : ComponentActivity() {
             )
             "sharp" -> currentPrefs.copy(
                 botEngineStyle = BotEngineStyle.MAIA_VALUE,
-                maiaHumanLookahead = true,
-                maiaLookaheadCandidates = 4,
-                maiaLookaheadPolicyPct = 55,
                 humanAccuracyGovernor = true,
                 botHumanTimeManagement = true,
                 botHumanVariation = true,
@@ -3068,9 +3020,6 @@ class WebChessActivity : ComponentActivity() {
             )
             else -> currentPrefs.copy(
                 botEngineStyle = BotEngineStyle.MAIA_BALANCED,
-                maiaHumanLookahead = true,
-                maiaLookaheadCandidates = 4,
-                maiaLookaheadPolicyPct = 70,
                 humanAccuracyGovernor = true,
                 botHumanTimeManagement = true,
                 botHumanVariation = true,
@@ -3084,7 +3033,7 @@ class WebChessActivity : ComponentActivity() {
             )
         }
         currentPrefs = updated
-        hudState = hudState.copy(prefs = updated, activeBotPresetId = "")
+        hudState = hudState.copy(prefs = updated)
         persistBotPrefs()
         persistVisibilityAndRedraw()
         updateHudFromAnalysis(lastAnalysis)
@@ -3413,7 +3362,6 @@ class WebChessActivity : ComponentActivity() {
         currentPrefs = updater(currentPrefs)
         hudState = hudState.copy(
             prefs = currentPrefs,
-            activeBotPresetId = if (markCustom) "" else hudState.activeBotPresetId,
             realismSnapshot = buildLiveRealismSnapshot()
         )
         if (persist) persistBotPrefs()
@@ -3536,7 +3484,6 @@ class WebChessActivity : ComponentActivity() {
                     botInstantMoveAnim = true
                 )
             }
-            hudState = hudState.copy(activeBotPresetId = "")
             lifecycleScope.launch { prefsRepo.setSpeedPreset(SpeedPreset.BULLET) }
         } else {
             updateBotPrefs { it.copy(bulletTurboMode = false) }
@@ -3899,9 +3846,9 @@ class WebChessActivity : ComponentActivity() {
         }
 
         val styleName = when (currentPrefs.botEngineStyle) {
-            BotEngineStyle.MAIA_HUMAN -> if (currentPrefs.botHumanEnhance) "Maia Human" else "Maia Policy"
+            BotEngineStyle.MAIA_HUMAN -> "Maia Human"
             BotEngineStyle.MAIA_VALUE -> "Maia Value"
-            BotEngineStyle.MAIA_BALANCED -> if (currentPrefs.botHumanEnhance) "Maia Balanced" else "Maia Policy"
+            BotEngineStyle.MAIA_BALANCED -> "Maia Balanced"
         }
         val justLeftBook = wasInOpeningBookLastTurn
         wasInOpeningBookLastTurn = false
@@ -4609,7 +4556,7 @@ class WebChessActivity : ComponentActivity() {
     private fun analysisPrefsForCurrentMode(): OverlayPreferences {
         return if (hudState.botEnabled) {
             currentPrefs.copy(
-                blunderShieldEnabled = currentPrefs.blunderShieldEnabled || currentPrefs.botBlunderGuard,
+                blunderShieldEnabled = currentPrefs.blunderShieldEnabled,
                 botActiveForEngine = true,
                 bulletBotFastPath = currentPrefs.bulletTurboMode || isTimeScrambleMode
             )
@@ -4835,98 +4782,12 @@ class WebChessActivity : ComponentActivity() {
         ).show()
     }
 
-    private fun applyBotPreset(presetId: String) {
-        val spec = (BotProfiles.builtIns + hudState.customBotProfiles).firstOrNull { it.id == presetId } ?: return
-        val speed = when {
-            spec.bulletTurbo -> SpeedPreset.BULLET
-            spec.id == "bullet_human" -> SpeedPreset.BULLET
-            spec.id == "blitz_safe" -> SpeedPreset.BLITZ
-            spec.isCustom -> if (spec.bulletTurbo) SpeedPreset.BULLET else currentPrefs.speedPreset
-            else -> SpeedPreset.AUTO
-        }
-        val updated = currentPrefs.copy(
-            botPlayMode = spec.playMode,
-            botEngineStyle = spec.engineStyle,
-            botMoveDelayMs = spec.moveDelayMs,
-            botBlunderGuard = spec.blunderGuard,
-            botHumanVariation = spec.humanVariation,
-            bulletTurboMode = spec.bulletTurbo,
-            botHumanEnhance = spec.humanEnhance,
-            botInstantMoveAnim = spec.instantAnim,
-            botOpeningBookEnabled = spec.openingBook,
-            botOpeningVariety = spec.openingVariety,
-            botHumanTimeManagement = spec.humanTimeManagement,
-            humanAccuracyGovernor = spec.humanAccuracyGovernor,
-            eloScaledBookDepth = spec.eloScaledBookDepth,
-            humanTouchPhysics = spec.humanTouchPhysics,
-            speedPreset = speed,
-            pollingIntervalMs = if (speed != SpeedPreset.AUTO) speed.pollingMs else currentPrefs.pollingIntervalMs
-        )
-        currentPrefs = updated
-        cancelBotTimerOnly()
-        hudState = hudState.copy(
-            prefs = updated,
-            activeBotPresetId = spec.id,
-            botStatusDetail = botUiText("Profile applied: ${spec.title}", "প্রোফাইল বসেছে: ${spec.title}")
-        )
-        lifecycleScope.launch {
-            prefsRepo.applyFullBotConfig(updated)
-            prefsRepo.setSpeedPreset(speed)
-        }
-        restartBotTurnWithCurrentSettings(reanalyze = true)
-        Toast.makeText(this, "${spec.title} ✓", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun saveCustomBotPreset(rawName: String) {
-        val clean = rawName.trim().take(28)
-        if (clean.isEmpty()) {
-            Toast.makeText(this, "Preset name লিখুন / enter a name", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val p = currentPrefs
-        val spec = BotProfileSpec(
-            id = "custom_${System.currentTimeMillis()}",
-            title = clean,
-            playMode = p.botPlayMode,
-            engineStyle = p.botEngineStyle,
-            moveDelayMs = p.botMoveDelayMs,
-            blunderGuard = p.botBlunderGuard,
-            humanVariation = p.botHumanVariation,
-            bulletTurbo = p.bulletTurboMode,
-            humanEnhance = p.botHumanEnhance,
-            instantAnim = p.botInstantMoveAnim,
-            openingBook = p.botOpeningBookEnabled,
-            openingVariety = p.botOpeningVariety,
-            humanTimeManagement = p.botHumanTimeManagement,
-            humanAccuracyGovernor = p.humanAccuracyGovernor,
-            eloScaledBookDepth = p.eloScaledBookDepth,
-            humanTouchPhysics = p.humanTouchPhysics,
-            isCustom = true
-        )
-        val updatedList = (hudState.customBotProfiles.filter { it.title != clean } + spec).takeLast(8)
-        val sp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
-        BotProfiles.saveCustom(sp, updatedList)
-        hudState = hudState.copy(customBotProfiles = updatedList, activeBotPresetId = spec.id)
-        Toast.makeText(this, botUiText("Saved preset: $clean", "প্রিসেট সেভ হয়েছে: $clean"), Toast.LENGTH_SHORT).show()
-    }
-
-    private fun deleteCustomBotPreset(presetId: String) {
-        val updatedList = hudState.customBotProfiles.filter { it.id != presetId }
-        val sp = getSharedPreferences("maia_studio_lite", Context.MODE_PRIVATE)
-        BotProfiles.saveCustom(sp, updatedList)
-        hudState = hudState.copy(
-            customBotProfiles = updatedList,
-            activeBotPresetId = if (hudState.activeBotPresetId == presetId) "" else hudState.activeBotPresetId
-        )
-    }
-
     private fun resetBotSettingsToDefault() {
         val d = OverlayPreferences()
         val reset = currentPrefs.copy(
             botPlayMode = d.botPlayMode,
             botEngineStyle = d.botEngineStyle,
             botMoveDelayMs = d.botMoveDelayMs,
-            botBlunderGuard = d.botBlunderGuard,
             botHumanVariation = d.botHumanVariation,
             botAutoStartNewGame = d.botAutoStartNewGame,
             autoNextMatchMode = d.autoNextMatchMode,
@@ -4936,14 +4797,10 @@ class WebChessActivity : ComponentActivity() {
             blitzTiming = d.blitzTiming,
             rapidTiming = d.rapidTiming,
             bulletTurboMode = d.bulletTurboMode,
-            botHumanEnhance = d.botHumanEnhance,
             botInstantMoveAnim = d.botInstantMoveAnim,
             botOpeningBookEnabled = d.botOpeningBookEnabled,
             botOpeningVariety = d.botOpeningVariety,
             botHumanTimeManagement = d.botHumanTimeManagement,
-            maiaHumanLookahead = d.maiaHumanLookahead,
-            maiaLookaheadCandidates = d.maiaLookaheadCandidates,
-            maiaLookaheadPolicyPct = d.maiaLookaheadPolicyPct,
             maiaValueScoring = d.maiaValueScoring,
             blunderShieldEnabled = d.blunderShieldEnabled,
             premoveMode = d.premoveMode,
@@ -4969,7 +4826,6 @@ class WebChessActivity : ComponentActivity() {
         hudState = hudState.copy(
             prefs = reset,
             trapTendency = 50,
-            activeBotPresetId = "",
             botStatusDetail = botUiText("Bot settings reset to defaults", "বট সেটিংস ডিফল্টে ফিরেছে")
         )
         forceResetPremoveTracking()
@@ -4980,9 +4836,6 @@ class WebChessActivity : ComponentActivity() {
             prefsRepo.setKeepScreenOnMode(reset.keepScreenOnMode)
             prefsRepo.setArrowVisibility(
                 blunderShieldEnabled = reset.blunderShieldEnabled,
-                maiaHumanLookahead = reset.maiaHumanLookahead,
-                maiaLookaheadCandidates = reset.maiaLookaheadCandidates,
-                maiaLookaheadPolicyPct = reset.maiaLookaheadPolicyPct,
                 maiaValueScoring = reset.maiaValueScoring,
                 dualEloConsensusEnabled = reset.dualEloConsensusEnabled
             )
@@ -5555,6 +5408,7 @@ class WebChessActivity : ComponentActivity() {
                         Toast.LENGTH_SHORT
                     ).show()
                 }
+                refreshRootTelemetryAsync()
             }
         }
     }
@@ -5571,6 +5425,10 @@ class WebChessActivity : ComponentActivity() {
 
     private fun refreshRootTelemetryAsync() {
         lifecycleScope.launch(Dispatchers.IO) {
+            // Android 12-15 AMS can reset oom_score_adj back to 0 on focus/resume; re-apply if lock is enabled.
+            if (rootAntiKillRam && RootTurboManager.isRootAvailable == true && RootTurboManager.readSelfOomScoreAdj() > -400) {
+                RootTurboManager.applyAntiKillRamLock(true)
+            }
             @Suppress("DEPRECATION")
             val display = windowManager?.defaultDisplay
             val maxHz = RootTurboManager.resolveMaxRefreshRateHz(display)
@@ -5616,7 +5474,7 @@ class WebChessActivity : ComponentActivity() {
                 refreshRootTelemetryAsync()
                 return@launch
             }
-            if (next && RootTurboManager.thermalGuardShouldThrottle(tempC)) {
+            if (next && RootTurboManager.thermalGuardShouldThrottle(socTempC = -1f, batteryTempC = tempC)) {
                 runOnUiThread {
                     Toast.makeText(this@WebChessActivity, "Thermal Guard (${tempC.toInt()}°C): Boost paused for safety", Toast.LENGTH_SHORT).show()
                 }
@@ -6342,20 +6200,8 @@ class WebChessActivity : ComponentActivity() {
         }
 
         SessionStatsStore.updateActiveSite(applicationContext, site)
-        hangingPieces = TacticalScanner.findHangingOpponentPieces(parsed, viewerColor)
-        dangerPieces = TacticalScanner.findDangerFriendlyPieces(parsed, viewerColor)
-        immediateThreats = TacticalScanner.findOpponentThreats(parsed, viewerColor, maxThreats = 2)
-        tacticalMotifs = TacticalScanner.findTacticalMotifs(parsed, viewerColor)
         val matchingAnalysis = if (lastAnalysis.fen == positionKey) lastAnalysis else com.maiavision.engine.AnalysisResult()
         recomputeTrapGuidance(parsed, matchingAnalysis)
-        val insights = BoardInsightsAnalyzer.analyze(parsed)
-        kingEscapeInfos = TacticalScanner.findKingEscapeInfo(parsed, viewerColor, insights)
-
-        if (dangerPieces.isNotEmpty() && positionKey != lastDangerAlertFen) {
-            lastDangerAlertFen = positionKey
-            if (currentPrefs.blunderVibrationEnabled) triggerSubtleAlertHaptic()
-            playMicroAlert(3)
-        }
 
         hudState = hudState.copy(
             site = site,
@@ -6366,9 +6212,37 @@ class WebChessActivity : ComponentActivity() {
             lastBadge = activeMoveBadge,
             opponentRating = oppRating ?: hudState.opponentRating,
             whitePlayerName = domWhiteName ?: hudState.whitePlayerName,
-            blackPlayerName = domBlackName ?: hudState.blackPlayerName,
-            boardInsights = insights
+            blackPlayerName = domBlackName ?: hudState.blackPlayerName
         )
+
+        // v35.5: Offload tactical & board insight scanning off the main UI thread for smooth 144Hz Bullet/Blitz play.
+        tacticalScanJob?.cancel()
+        val scanFenKey = positionKey
+        val scanBoard = parsed
+        val scanViewer = viewerColor
+        tacticalScanJob = lifecycleScope.launch(Dispatchers.Default) {
+            val hanging = TacticalScanner.findHangingOpponentPieces(scanBoard, scanViewer)
+            val danger = TacticalScanner.findDangerFriendlyPieces(scanBoard, scanViewer)
+            val threats = TacticalScanner.findOpponentThreats(scanBoard, scanViewer, maxThreats = 2)
+            val motifs = TacticalScanner.findTacticalMotifs(scanBoard, scanViewer)
+            val insights = BoardInsightsAnalyzer.analyze(scanBoard)
+            val escapes = TacticalScanner.findKingEscapeInfo(scanBoard, scanViewer, insights)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (isDestroyed || lastFen != scanFenKey) return@withContext
+                hangingPieces = hanging
+                dangerPieces = danger
+                immediateThreats = threats
+                tacticalMotifs = motifs
+                kingEscapeInfos = escapes
+                if (danger.isNotEmpty() && scanFenKey != lastDangerAlertFen) {
+                    lastDangerAlertFen = scanFenKey
+                    if (currentPrefs.blunderVibrationEnabled) triggerSubtleAlertHaptic()
+                    playMicroAlert(3)
+                }
+                hudState = hudState.copy(boardInsights = insights)
+                pushCanvasState()
+            }
+        }
         updateArrowCanvasVisibility()
         pushCanvasState()
         onBotPositionChanged(transitionMove?.toUci(), positionKey)
@@ -6415,8 +6289,13 @@ class WebChessActivity : ComponentActivity() {
             if (hudState.rootAvailable == true) {
                 val maxHz = RootTurboManager.resolveMaxRefreshRateHz(activeDisplay).coerceAtLeast(appliedHz)
                 lifecycleScope.launch(Dispatchers.IO) {
-                    RootTurboManager.applyRefreshRate144Lock(true, maxHz)
+                    RootTurboManager.applyRefreshRate144Lock(true, maxHz, applicationContext)
                 }
+            }
+        }
+        if (rootAntiKillRam && hudState.rootAvailable == true) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                RootTurboManager.applyAntiKillRamLock(true)
             }
         }
         refreshRootTelemetryAsync()

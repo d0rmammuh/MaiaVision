@@ -138,11 +138,12 @@ class Wave3And4UpgradeTest {
     }
 
     @Test
-    fun `rootTurboManager thermalGuard steps down cleanly at 75C threshold`() {
+    fun `rootTurboManager thermalGuard steps down cleanly at 82C SoC or 45C Battery threshold`() {
         assertFalse(RootTurboManager.thermalGuardShouldThrottle(-1f))
         assertFalse(RootTurboManager.thermalGuardShouldThrottle(58.5f))
-        assertFalse(RootTurboManager.thermalGuardShouldThrottle(74.9f))
-        assertTrue(RootTurboManager.thermalGuardShouldThrottle(75.0f))
+        assertFalse(RootTurboManager.thermalGuardShouldThrottle(81.9f, batteryTempC = 44.5f))
+        assertTrue(RootTurboManager.thermalGuardShouldThrottle(82.0f))
         assertTrue(RootTurboManager.thermalGuardShouldThrottle(84.2f))
+        assertTrue(RootTurboManager.thermalGuardShouldThrottle(50.0f, batteryTempC = 45.0f))
     }
 }
