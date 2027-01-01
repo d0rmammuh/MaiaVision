@@ -324,12 +324,12 @@ class EngineCoordinator(
         lookaheadOutcome?.candidateEvaluations?.forEach { evaluatedByMove[it.move] = it }
 
         val needCandidateValues = true
-        val scorePool = (refinedTop + mergedTop + listOfNotNull(maiaRes.maia1, maiaRes.maia2))
+        val scorePool = (refinedTop + mergedTop + maiaRes.maia1BotPool + listOfNotNull(maiaRes.maia1, maiaRes.maia2))
             .distinctBy { it.move }
         val maxExtraEvals = when {
-            lightweight || isTimeScramble -> 3
-            prefs.bulletBotFastPath || prefs.bulletTurboMode -> 3
-            else -> 5
+            lightweight || isTimeScramble -> 5
+            prefs.bulletBotFastPath || prefs.bulletTurboMode -> 6
+            else -> 10
         }
         val missingPool = scorePool.filter { it.move !in evaluatedByMove }.take(maxExtraEvals)
         val extraEvals = if (needCandidateValues && missingPool.isNotEmpty()) {
@@ -369,6 +369,7 @@ class EngineCoordinator(
             maia1 = refinedTop.firstOrNull() ?: maiaRes.maia1,
             maia2 = maiaRes.maia2,
             maiaTopMoves = refinedTop,
+            maiaBotPool = maiaRes.maia1BotPool,
             dualEloAgreedOnTop = dualAgreed,
             maiaWdl = maiaRes.maiaWdl,
             maiaEvalWhiteCp = maiaRes.maiaEvalWhiteCp,

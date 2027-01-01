@@ -24,6 +24,7 @@ data class AnalysisResult(
     val maia1: EngineMoveRecommendation? = null,
     val maia2: EngineMoveRecommendation? = null,
     val maiaTopMoves: List<EngineMoveRecommendation> = emptyList(),
+    val maiaBotPool: List<EngineMoveRecommendation> = emptyList(),
     val threatMove: Move? = null,
     val pvLine: List<String> = emptyList(),
     val isAnalyzing: Boolean = false,

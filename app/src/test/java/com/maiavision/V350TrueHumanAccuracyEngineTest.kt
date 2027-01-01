@@ -24,7 +24,7 @@ class V350TrueHumanAccuracyEngineTest {
         assertTrue(elo60 < elo75)
         assertTrue(elo75 < elo85)
         assertTrue(elo85 < elo92)
-        assertEquals(1450, elo75)
+        assertEquals(1150, elo75)
     }
 
     @Test
@@ -142,5 +142,43 @@ class V350TrueHumanAccuracyEngineTest {
         assertNotNull(pick)
         assertEquals("Losing position should take 3-fold repetition draw", nf3, pick!!.move)
         assertEquals("Draw Save", pick.reasonTag)
+    }
+
+    @Test
+    fun zeroBlunderGuardAllowsMistakesToHitTargetButStrictlyBlocksBlunders() {
+        val board = ChessBoard.startingPosition()
+        val legal = MoveGenerator.generateLegalMoves(board)
+        val e4 = Move.fromUci("e2e4")!!
+        val d4 = Move.fromUci("d2d4")!!
+        val c3 = Move.fromUci("c2c3")!! // natural 12% Mistake (human)
+        val f3 = Move.fromUci("f2f3")!! // 24% Blunder -> MUST be blocked!
+
+        val topOnly = AnalysisResult(
+            maia1 = EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "55%", probability = 0.55f),
+            maiaTopMoves = listOf(EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "55%", probability = 0.55f)),
+            maiaBotPool = listOf(
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, e4, "55%", probability = 0.55f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, d4, "25%", probability = 0.25f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, c3, "12%", probability = 0.12f),
+                EngineMoveRecommendation(EngineSource.MAIA_ELO_1, f3, "8%", probability = 0.08f)
+            ),
+            maiaMoveWinProbs = mapOf(
+                e4 to 0.56f,
+                d4 to 0.55f,
+                c3 to 0.44f, // 12% drop -> Mistake band (ALLOWED!)
+                f3 to 0.30f  // 26% drop -> Blunder (>= 18.5%, BLOCKED!)
+            )
+        )
+
+        val session = TrueHumanGameSession(Random(33))
+        val cfg = TrueHumanConfig(enabled = true, targetAccuracyPct = 68, zeroBlunderGuard = true)
+        var pickedMistake = 0
+        repeat(20) { idx ->
+            val pick = session.selectMove(board, topOnly, cfg, legal, rng = Random(idx + 200))
+            assertNotNull(pick)
+            assertNotEquals("Zero-Blunder Guard must NEVER play >= 18.5% blunder", f3, pick!!.move)
+            if (pick.move == c3) pickedMistake++
+        }
+        assertTrue("Controller should use natural Mistake moves to reach 68% target, got $pickedMistake", pickedMistake >= 1)
     }
 }

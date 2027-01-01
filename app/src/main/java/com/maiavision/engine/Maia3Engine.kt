@@ -79,6 +79,7 @@ data class MaiaDualResult(
     val maia2: EngineMoveRecommendation? = null,
     val maia1Top3: List<EngineMoveRecommendation> = emptyList(),
     val maia2Top3: List<EngineMoveRecommendation> = emptyList(),
+    val maia1BotPool: List<EngineMoveRecommendation> = emptyList(),
     val maiaWdl: WdlProbs? = null,
     val maiaEvalWhiteCp: Int? = null
 )
@@ -394,7 +395,7 @@ class Maia3Engine : AutoCloseable {
                     elo = cElo1,
                     oppoElo = cOppo,
                     source = EngineSource.MAIA_ELO_1,
-                    k = 4
+                    k = 10
                 )
                 top3Elo1 = res1.first
                 valueLogits0 = res1.second
@@ -434,8 +435,9 @@ class Maia3Engine : AutoCloseable {
         MaiaDualResult(
             maia1 = top1,
             maia2 = rec2,
-            maia1Top3 = top3Elo1,
-            maia2Top3 = top3Elo2,
+            maia1Top3 = top3Elo1.take(4),
+            maia2Top3 = top3Elo2.take(4),
+            maia1BotPool = top3Elo1,
             maiaWdl = wdlAndCp?.first,
             maiaEvalWhiteCp = wdlAndCp?.second
         )
@@ -1422,7 +1424,7 @@ class Maia3Engine : AutoCloseable {
                 if (batchArr.size < 2) return null
                 val logits0 = batchArr[0] as? FloatArray ?: return null
                 val logits1 = batchArr[1] as? FloatArray ?: return null
-                val top1List = selectTopKLegalMoves(logits0, legalMoves, mirrorForBlack, elo1, EngineSource.MAIA_ELO_1, 4)
+                val top1List = selectTopKLegalMoves(logits0, legalMoves, mirrorForBlack, elo1, EngineSource.MAIA_ELO_1, 10)
                 val top2List = selectTopKLegalMoves(logits1, legalMoves, mirrorForBlack, elo2, EngineSource.MAIA_ELO_2, 4)
                 val valLogits0 = valueOutputName?.let { vn ->
                     val rawV = result.get(vn).orElse(null)?.value

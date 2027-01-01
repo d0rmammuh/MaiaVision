@@ -47,6 +47,7 @@ enum class TrueHumanArchetype(
 enum class AccuracyControllerState(val shortLabel: String) {
     FLOW("FLOW"),
     RELAX("RELAX"),
+    DEEP_RELAX("RELAX+"),
     LOCK_IN("LOCK-IN")
 }
 
@@ -54,7 +55,8 @@ data class TrueHumanConfig(
     val enabled: Boolean = true,
     val targetAccuracyPct: Int = 76,
     val archetype: TrueHumanArchetype = TrueHumanArchetype.SOLID_CLUB,
-    val autoMapMaiaElo: Boolean = true
+    val autoMapMaiaElo: Boolean = true,
+    val zeroBlunderGuard: Boolean = true
 ) {
     fun clamped(): TrueHumanConfig = copy(
         targetAccuracyPct = targetAccuracyPct.coerceIn(55, 95)
@@ -94,12 +96,23 @@ object TrueHumanAccuracyEngine {
     fun recommendedMaiaEloForAccuracy(targetAccuracyPct: Int): Int {
         val acc = targetAccuracyPct.coerceIn(55, 95)
         val raw = when {
-            acc <= 65 -> 950 + ((acc - 55) * 20)
-            acc <= 75 -> 1150 + ((acc - 65) * 30)
-            acc <= 85 -> 1450 + ((acc - 75) * 40)
-            else -> 1850 + ((acc - 85) * 50)
+            acc <= 65 -> 700 + ((acc - 55) * 20)
+            acc <= 75 -> 900 + ((acc - 65) * 25)
+            acc <= 85 -> 1150 + ((acc - 75) * 43)
+            else -> 1580 + ((acc - 85) * 57)
         }
-        return ((raw + 25) / 50 * 50).coerceIn(900, 2400)
+        return ((raw + 25) / 50 * 50).coerceIn(700, 2300)
+    }
+
+    /** Pure Softmax temperature calibrated to Target Accuracy % (higher T = wider natural human variety). */
+    fun softmaxTemperatureForAccuracy(targetAccuracyPct: Int): Double {
+        val acc = targetAccuracyPct.coerceIn(55, 95)
+        return when {
+            acc <= 65 -> 1.60 - ((acc - 55) * 0.015)
+            acc <= 78 -> 1.45 - ((acc - 65) * 0.020)
+            acc <= 88 -> 1.19 - ((acc - 78) * 0.027)
+            else -> 0.92 - ((acc - 88) * 0.032)
+        }.coerceIn(0.68, 1.65)
     }
 
     internal fun pieceValue(type: PieceType?): Int = when (type) {
@@ -304,7 +317,8 @@ class TrueHumanGameSession(
         val isObviousRecapture: Boolean,
         val isMateInOne: Boolean,
         val continuesPlan: Boolean,
-        val repCountAfter: Int
+        val repCountAfter: Int,
+        val allowsOppMate1: Boolean
     )
     private val moveAccuracies = ArrayList<Float>(64)
     private var gameTargetOffsetPct: Float = drawGameOffset(random)
@@ -371,7 +385,8 @@ class TrueHumanGameSession(
         // Map Maia candidates onto verified legal moves
 
         val legalByUci = legalMoves.associateBy { it.toUci() }
-        val rawRecs = analysis.maiaTopMoves.mapNotNull { rec ->
+        val sourcePool = analysis.maiaBotPool.ifEmpty { analysis.maiaTopMoves }
+        val rawRecs = sourcePool.mapNotNull { rec ->
             val lm = legalByUci[rec.move.toUci()] ?: return@mapNotNull null
             lm to (rec.probability ?: 0.05f).coerceIn(0.001f, 1.0f)
         }.ifEmpty {
@@ -400,6 +415,7 @@ class TrueHumanGameSession(
             val repAfter = if (recentPositionCounts.isNotEmpty()) {
                 (recentPositionCounts[after.repetitionKey()] ?: 0) + 1
             } else 1
+            val oppMate1 = !isM1 && allowsOpponentMateIn1(after)
             Candidate(
                 move = mv,
                 policy = pol,
@@ -411,7 +427,8 @@ class TrueHumanGameSession(
                 isObviousRecapture = isObvRecap,
                 isMateInOne = isM1,
                 continuesPlan = contPlan,
-                repCountAfter = repAfter
+                repCountAfter = repAfter,
+                allowsOppMate1 = oppMate1
             )
         }
 
@@ -455,49 +472,67 @@ class TrueHumanGameSession(
             return finalizeChoice(topPol.move, topPol.moveAcc, AccuracyControllerState.FLOW, topPol.continuesPlan, analysis, "Recapture")
         }
 
-        // 2. Determine Closed-Loop Accuracy Controller State
+        // 2. Determine Closed-Loop 4-State Accuracy Controller (FLOW / RELAX / DEEP_RELAX / LOCK_IN)
         val runningAcc = if (moveAccuracies.isEmpty()) effTarget else moveAccuracies.average().toFloat()
         val delta = runningAcc - effTarget
-        val inDecisiveEndgame = bestWinProb >= 0.92f || bestWinProb <= 0.08f
+        val inDecisiveEndgame = bestWinProb >= 0.93f || bestWinProb <= 0.07f
+        val complexity = TrueHumanAccuracyEngine.computePositionComplexity(board)
+        val isComplexPosition = complexity >= 34
 
         val state = when {
             moveAccuracies.size < 2 || inDecisiveEndgame -> AccuracyControllerState.FLOW
-            delta > 3.0f -> AccuracyControllerState.RELAX
-            delta < -4.0f -> AccuracyControllerState.LOCK_IN
+            delta > 6.5f -> AccuracyControllerState.DEEP_RELAX
+            delta > 2.0f -> AccuracyControllerState.RELAX
+            delta < -3.5f -> AccuracyControllerState.LOCK_IN
             else -> AccuracyControllerState.FLOW
         }
         lastState = state
 
-        // 3. Probabilistic Oversight for catastrophic blunders (Elo-calibrated, NOT a 100% hard robot block)
-        val effElo = TrueHumanAccuracyEngine.recommendedMaiaEloForAccuracy(cfg.targetAccuracyPct)
-        val blunderAvoidProb = ((effElo - 800) / 1200f).coerceIn(0.40f, 0.96f)
-        val plausibleBase = activeCandidates.filter { it.policy >= 0.07f }.ifEmpty { listOf(topPol) }
+        // 3. Hard Zero-Blunder Ceiling (strictly blocks winLoss >= 18.5% or opponent Mate-in-1!)
+        //    Allows natural Inaccuracies (3.6..8.5%) and Mistakes (8.5..18.0%) freely while preventing Blunders.
+        val blunderCeiling = if (cfg.zeroBlunderGuard) 18.5f else 28.0f
+        val plausibleBase = activeCandidates.filter { it.policy >= 0.015f }.ifEmpty { listOf(topPol) }
         val safePool = plausibleBase.filter { cand ->
-            val isCatastrophic = cand.winLossPct >= 24f && cand.move != topPol.move
-            if (!isCatastrophic) true else rng.nextFloat() > blunderAvoidProb
-        }.ifEmpty { listOf(plausibleBase.minByOrNull { it.winLossPct } ?: topPol) }
+            val isBlunder = cand.winLossPct >= blunderCeiling || cand.allowsOppMate1
+            !isBlunder
+        }.ifEmpty {
+            // If every single candidate is bad, pick the safest non-mate-allowing move
+            listOf(plausibleBase.sortedWith(compareBy<Candidate> { it.allowsOppMate1 }.thenBy { it.winLossPct }).first())
+        }
 
-        // 4. Select candidate based on Controller State
+        // 4. Select candidate based on Controller State (Inaccuracy/Mistake powered, ZERO Blunders!)
+        val temp = TrueHumanAccuracyEngine.softmaxTemperatureForAccuracy(cfg.targetAccuracyPct)
         val chosen: Candidate = when (state) {
+            AccuracyControllerState.DEEP_RELAX -> {
+                // Strongly prefer genuine human Mistakes (8.5..17.8%) — NEVER Blunders (< 18.5%)!
+                val mistakePool = safePool.filter { it.winLossPct in 8.5f..17.8f && it.policy >= 0.015f }
+                val inaccPool = safePool.filter { it.winLossPct in 3.6f..8.5f && it.policy >= 0.015f }
+                when {
+                    mistakePool.isNotEmpty() -> weightedSample(mistakePool, rng) { c ->
+                        (c.policy.toDouble() + 0.02) * (if (c.continuesPlan) 1.15 else 1.0)
+                    }
+                    inaccPool.isNotEmpty() -> weightedSample(inaccPool, rng) { c ->
+                        (c.policy.toDouble() + 0.02) * (if (c.continuesPlan) 1.15 else 1.0)
+                    }
+                    else -> samplePureSoftmax(safePool, cfg.archetype, temp * 1.15, rng)
+                }
+            }
+
             AccuracyControllerState.RELAX -> {
-                // Pick ONLY genuine human Maia moves (policy >= 9%) with a natural inaccuracy/mistake drop
-                val maxDrop = if (cfg.targetAccuracyPct <= 65) 18f else if (cfg.targetAccuracyPct <= 78) 11f else 7f
-                val minDrop = if (delta > 8f) 3.5f else 1.8f
-                val relaxPool = safePool.filter { it.policy >= 0.09f && it.winLossPct in minDrop..maxDrop }
-                if (relaxPool.isNotEmpty()) {
+                // In complex positions (or when delta > 4%), pick natural Inaccuracies (3.6..8.5%) & light Mistakes (8.5..13.5%)
+                val upperDrop = if (isComplexPosition || delta > 4.0f) 13.5f else 8.5f
+                val relaxPool = safePool.filter { it.winLossPct in 3.6f..upperDrop && it.policy >= 0.018f }
+                if (relaxPool.isNotEmpty() && (isComplexPosition || delta > 4.0f || rng.nextFloat() < 0.65f)) {
                     weightedSample(relaxPool, rng) { c ->
-                        var w = c.policy.toDouble()
-                        if (c.continuesPlan) w *= 1.15
-                        w
+                        (c.policy.toDouble() + 0.02) * (if (c.continuesPlan) 1.15 else 1.0)
                     }
                 } else {
-                    // No natural human inaccuracy exists here -> stay in clean Top-P flow (NEVER fake a nonsense move!)
-                    sampleTopP(safePool, cfg.archetype, rng)
+                    samplePureSoftmax(safePool, cfg.archetype, temp * 1.08, rng)
                 }
             }
 
             AccuracyControllerState.LOCK_IN -> {
-                // Focus like a human who just noticed a mistake: pick among top-2 safest Maia moves
+                // Focus like a human who noticed a slip: pick among top-2 safest Maia moves
                 val tightPool = safePool.sortedBy { it.winLossPct }.take(2)
                 weightedSample(tightPool, rng) { c ->
                     var w = (c.policy * 1.4).toDouble() * exp(-c.winLossPct * 0.25)
@@ -507,13 +542,14 @@ class TrueHumanGameSession(
             }
 
             AccuracyControllerState.FLOW -> {
-                sampleTopP(safePool, cfg.archetype, rng)
+                samplePureSoftmax(safePool, cfg.archetype, temp, rng)
             }
         }
 
         val tag = when (state) {
             AccuracyControllerState.FLOW -> if (chosen.continuesPlan) "Human Plan" else "Maia Flow"
-            AccuracyControllerState.RELAX -> "Human Relax"
+            AccuracyControllerState.RELAX -> "Human Inacc"
+            AccuracyControllerState.DEEP_RELAX -> "Human Mistake"
             AccuracyControllerState.LOCK_IN -> "Human Focus"
         }
         return finalizeChoice(
@@ -538,35 +574,41 @@ class TrueHumanGameSession(
         return items.last()
     }
 
-    private fun sampleTopP(
+    /** Fast 1-ply check: does playing this move hand the opponent an immediate checkmate-in-1? */
+    private fun allowsOpponentMateIn1(boardAfterOurMove: ChessBoard): Boolean {
+        val oppMoves = MoveGenerator.generateLegalMoves(boardAfterOurMove)
+        for (om in oppMoves) {
+            val afterOpp = boardAfterOurMove.applyMove(om)
+            if (afterOpp.isInCheck(afterOpp.sideToMove) && MoveGenerator.generateLegalMoves(afterOpp).isEmpty()) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Pure Maia-3 Softmax Temperature Sampling over the safe Top-10 human pool.
+     * No artificial Top-1 boost — temperature naturally widens/tightens variety to match Target %.
+     */
+    private fun samplePureSoftmax(
         pool: List<Candidate>,
         archetype: TrueHumanArchetype,
+        temperature: Double,
         rng: Random
     ): Candidate {
-        val sorted = pool.sortedByDescending { it.policy }
-        val totalP = sorted.sumOf { it.policy.toDouble() }.coerceAtLeast(1e-6)
-        val nucleus = ArrayList<Candidate>(sorted.size)
-        var cum = 0.0
-        for (c in sorted) {
-            nucleus.add(c)
-            cum += c.policy.toDouble() / totalP
-            if (cum >= archetype.topP.toDouble() && nucleus.size >= 1) break
-        }
-        return weightedSample(nucleus, rng) { c ->
-            var w = c.policy.toDouble()
-            if (c.repCountAfter >= 2 && c.winProb >= 0.56f) w *= 0.30
-            // Plan / Intent Persistence: gentle natural preference for continuing Maia's 3-4 ply idea
-            if (c.continuesPlan) w *= 1.18
-            // Archetype flavor without ever overriding human plausibility
+        val safeT = temperature.coerceIn(0.65, 1.85)
+        return weightedSample(pool, rng) { c ->
+            val p = c.policy.toDouble().coerceIn(0.005, 1.0)
+            var w = exp(ln(p) / safeT)
+            if (c.repCountAfter >= 2 && c.winProb >= 0.56f) w *= 0.25
+            if (c.continuesPlan) w *= 1.14
             when (archetype) {
-                TrueHumanArchetype.SOLID_CLUB -> {
-                    if (c.winLossPct <= 2.5f) w *= 1.12
-                }
+                TrueHumanArchetype.SOLID_CLUB -> { /* pure balanced distribution */ }
                 TrueHumanArchetype.AGGRESSIVE_TACTICIAN -> {
-                    if (c.isCheck || c.isCapture) w *= 1.15
+                    if (c.isCheck || c.isCapture) w *= 1.18
                 }
                 TrueHumanArchetype.INSTINCTIVE_BLITZER -> {
-                    if (c.continuesPlan || c.isCapture) w *= 1.10
+                    if (c.continuesPlan || c.isCapture) w *= 1.12
                 }
             }
             w

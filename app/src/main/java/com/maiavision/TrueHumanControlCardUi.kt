@@ -47,6 +47,7 @@ internal fun TrueHumanAccuracyControlCard(
     val stateColor = when (liveStats.controllerState) {
         AccuracyControllerState.FLOW -> Color(0xFF22C55E)
         AccuracyControllerState.RELAX -> Color(0xFFF59E0B)
+        AccuracyControllerState.DEEP_RELAX -> Color(0xFFFB923C)
         AccuracyControllerState.LOCK_IN -> Color(0xFF38BDF8)
     }
 
@@ -286,6 +287,53 @@ internal fun TrueHumanAccuracyControlCard(
                                     maxLines = 1
                                 )
                             }
+                        }
+                    }
+
+                    // Zero-Blunder Guard Toggle Row (Inaccuracies & Mistakes OK, ZERO Blunders!)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pal.elevatedSurface)
+                            .border(
+                                0.75.dp,
+                                if (cfg.zeroBlunderGuard) Color(0xFF22C55E).copy(alpha = 0.45f) else pal.subtleBorder,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onUpdateConfig(cfg.copy(zeroBlunderGuard = !cfg.zeroBlunderGuard)) }
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (uiLanguageBn) "জিরো-ব্লান্ডার গার্ড (শুধু ইনএকুরেসি ও মিসটেক)" else "Zero-Blunder Guard (Inacc/Mistake Only)",
+                                color = pal.textPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (uiLanguageBn) "ব্লান্ডার (≥18.5% ড্রপ বা Mate-in-1) সম্পূর্ণ ব্লক রাখবে" else "Blocks blunders (≥18.5% drop or Mate-in-1) strictly",
+                                color = pal.textMuted,
+                                fontSize = 9.5.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (cfg.zeroBlunderGuard) Color(0xFF22C55E).copy(alpha = 0.18f)
+                                    else pal.cardSurface
+                                )
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (cfg.zeroBlunderGuard) "ON" else "OFF",
+                                color = if (cfg.zeroBlunderGuard) Color(0xFF22C55E) else pal.textMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         }
                     }
 

@@ -535,7 +535,8 @@ class WebChessActivity : ComponentActivity() {
                 enabled = studioSp.getBoolean("true_human_enabled", true),
                 targetAccuracyPct = studioSp.getInt("true_human_target_acc", 76).coerceIn(55, 95),
                 archetype = TrueHumanArchetype.fromName(studioSp.getString("true_human_archetype", null)),
-                autoMapMaiaElo = studioSp.getBoolean("true_human_auto_elo", true)
+                autoMapMaiaElo = studioSp.getBoolean("true_human_auto_elo", true),
+                zeroBlunderGuard = studioSp.getBoolean("true_human_zero_blunder", true)
             ),
             savedMasterFabX = savedMasterFabX,
             savedMasterFabY = savedMasterFabY,
@@ -1166,6 +1167,7 @@ class WebChessActivity : ComponentActivity() {
                                 .putInt("true_human_target_acc", cleanCfg.targetAccuracyPct)
                                 .putString("true_human_archetype", cleanCfg.archetype.name)
                                 .putBoolean("true_human_auto_elo", cleanCfg.autoMapMaiaElo)
+                                .putBoolean("true_human_zero_blunder", cleanCfg.zeroBlunderGuard)
                                 .apply()
                             hudState = hudState.copy(
                                 trueHumanConfig = cleanCfg,
@@ -2171,7 +2173,7 @@ class WebChessActivity : ComponentActivity() {
         val tiltBadge = when (trueHumanSession.liveStats(hudState.trueHumanConfig).controllerState) {
             AccuracyControllerState.LOCK_IN -> botUiText("🎯 Focus", "🎯 ফোকাসড")
             AccuracyControllerState.FLOW -> botUiText("🔥 Flow", "🔥 ফ্লো")
-            AccuracyControllerState.RELAX -> null
+            AccuracyControllerState.RELAX, AccuracyControllerState.DEEP_RELAX -> null
         }
         val diag = engineCoordinator.getMaiaDiagnostics()
         val accWhite = effectiveAccuracySideIsWhite()
@@ -6660,7 +6662,8 @@ class WebChessActivity : ComponentActivity() {
                     enabled = sp.getBoolean("true_human_enabled", true),
                     targetAccuracyPct = sp.getInt("true_human_target_acc", 76).coerceIn(55, 95),
                     archetype = TrueHumanArchetype.fromName(sp.getString("true_human_archetype", null)),
-                    autoMapMaiaElo = sp.getBoolean("true_human_auto_elo", true)
+                    autoMapMaiaElo = sp.getBoolean("true_human_auto_elo", true),
+                    zeroBlunderGuard = sp.getBoolean("true_human_zero_blunder", true)
                 )
             )
             applyKeepScreenOn()
