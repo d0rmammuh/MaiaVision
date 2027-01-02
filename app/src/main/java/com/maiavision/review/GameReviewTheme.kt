@@ -164,8 +164,7 @@ internal fun semanticColorForClassification(
     MoveClassification.BEST,
     MoveClassification.EXCELLENT,
     MoveClassification.GOOD -> pal.positive
-    MoveClassification.BOOK,
-    MoveClassification.FORCED -> pal.textSecondary
+    MoveClassification.BOOK -> pal.textSecondary
     MoveClassification.INACCURACY,
     MoveClassification.MISTAKE,
     MoveClassification.MISS,
